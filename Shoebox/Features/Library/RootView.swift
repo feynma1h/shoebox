@@ -1,0 +1,160 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Window root: sidebar + browser. Collapses to a stack on iPhone, opening on
+/// the library grid with the sidebar one step back.
+struct RootView: View {
+    @Environment(Library.self) private var library
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var appState = AppState()
+    @State private var compactColumn = NavigationSplitViewColumn.detail
+    @Namespace private var thumbnailNamespace
+
+    var body: some View {
+        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+            SidebarView()
+        } detail: {
+            DetailView()
+        }
+        .environment(appState)
+        .environment(\.thumbnailNamespace, thumbnailNamespace)
+        .focusedSceneValue(\.appState, appState)
+        .sourceManagement(appState: appState, library: library)
+        .viewerPresentation(appState: appState, library: library, namespace: thumbnailNamespace)
+        #if os(macOS)
+        .frame(minWidth: 720, minHeight: 460)
+        #else
+        .sheet(isPresented: $appState.isShowingSettings) {
+            SettingsSheet()
+        }
+        #endif
+        .onChange(of: scenePhase, initial: true) {
+            if scenePhase == .active { library.refreshAvailability() }
+        }
+        .onChange(of: appState.selection) {
+            appState.path = []
+        }
+        #if DEBUG
+        // Test hook: SHOEBOX_DEBUG_OPEN=<filename fragment> opens the viewer on the
+        // first matching item once the library has loaded (for scripted screenshots).
+        .task {
+            guard let fragment = ProcessInfo.processInfo.environment["SHOEBOX_DEBUG_OPEN"] else { return }
+            try? await Task.sleep(for: .seconds(2))
+            await library.waitUntilIdle()
+            let items = library.items(in: .everything)
+            if let item = items.first(where: { $0.relativePath.contains(fragment) }) {
+                appState.openViewer(items: items, at: item.id)
+            }
+        }
+        #endif
+    }
+}
+
+/// Detail column: a stack of browser pages rooted at the sidebar selection.
+/// On macOS the viewer replaces this content in place (like Photos); the
+/// browser stays alive underneath so its scroll position survives.
+struct DetailView: View {
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        #if os(macOS)
+        ZStack {
+            BrowserStack()
+                .opacity(appState.isViewerOpen ? 0 : 1)
+                .allowsHitTesting(!appState.isViewerOpen)
+                .accessibilityHidden(appState.isViewerOpen)
+            if let session = appState.viewer {
+                @Bindable var appState = appState
+                MediaViewerView(items: session.items, currentID: $appState.viewerCurrentID) {
+                    appState.closeViewer()
+                }
+                .id(session.id)
+            }
+        }
+        #else
+        BrowserStack()
+        #endif
+    }
+}
+
+struct BrowserStack: View {
+    @Environment(Library.self) private var library
+    @Environment(AppState.self) private var appState
+
+    var body: some View {
+        @Bindable var appState = appState
+        if library.sources.isEmpty {
+            // First run: nothing to browse, search or group yet, so no browser chrome.
+            BrowserPlaceholderView(placeholder: .welcome)
+        } else {
+            let root = BrowseTarget(appState.selection ?? .library)
+            NavigationStack(path: $appState.path) {
+                MediaBrowserPage(target: root)
+                    .id(root)
+                    .navigationDestination(for: FolderRef.self) { folder in
+                        MediaBrowserPage(target: .folder(folder))
+                    }
+            }
+        }
+    }
+}
+
+private extension View {
+    /// Folder picker, add errors and the remove confirmation.
+    func sourceManagement(appState: AppState, library: Library) -> some View {
+        @Bindable var appState = appState
+        return self
+            .fileImporter(isPresented: $appState.isPickingFolder, allowedContentTypes: [.folder]) { result in
+                switch result {
+                case .success(let url):
+                    Task { await appState.addSource(at: url, to: library) }
+                case .failure(let error):
+                    if (error as? CocoaError)?.code != .userCancelled {
+                        appState.errorMessage = error.localizedDescription
+                    }
+                }
+            }
+            .fileDialogDefaultDirectory(appState.pickerDirectory)
+            .fileDialogMessage("Choose a drive or folder of photos and videos. Shoebox only reads it.")
+            .fileDialogConfirmationLabel("Add")
+            .alert(
+                "Couldn’t Add Folder",
+                isPresented: Binding(get: { appState.errorMessage != nil }, set: { if !$0 { appState.errorMessage = nil } }),
+                presenting: appState.errorMessage
+            ) { _ in
+                Button("OK", role: .cancel) {}
+            } message: { message in
+                Text(message)
+            }
+            .confirmationDialog(
+                "Remove “\(appState.sourcePendingRemoval?.name ?? "")” from Shoebox?",
+                isPresented: Binding(get: { appState.sourcePendingRemoval != nil }, set: { if !$0 { appState.sourcePendingRemoval = nil } }),
+                titleVisibility: .visible,
+                presenting: appState.sourcePendingRemoval
+            ) { source in
+                Button("Remove from Shoebox", role: .destructive) {
+                    appState.remove(source, from: library)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("Shoebox will forget this drive. Nothing on the drive is deleted or changed, and you can add it again at any time.")
+            }
+    }
+
+    /// iOS / iPadOS: the viewer covers the screen, zooming out of the tapped cell.
+    @ViewBuilder
+    func viewerPresentation(appState: AppState, library: Library, namespace: Namespace.ID) -> some View {
+        #if os(iOS)
+        @Bindable var appState = appState
+        self.fullScreenCover(item: appState.viewerBinding) { session in
+            MediaViewerView(items: session.items, currentID: $appState.viewerCurrentID) {
+                appState.closeViewer()
+            }
+            .environment(library)
+            .navigationTransition(.zoom(sourceID: appState.viewerCurrentID, in: namespace))
+        }
+        #else
+        self
+        #endif
+    }
+}

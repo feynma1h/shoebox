@@ -1,0 +1,147 @@
+import SwiftUI
+
+// Small value types shared by the library UI. The module defaults to MainActor
+// isolation, so plain data types are explicitly `nonisolated` + `Sendable`.
+
+/// What the sidebar can select.
+nonisolated enum SidebarItem: Hashable, Sendable {
+    case library
+    case source(UUID)
+    case folder(sourceID: UUID, path: String)
+}
+
+/// A folder on a source; `path` is relative to the source root ("" = the root).
+nonisolated struct FolderRef: Hashable, Sendable {
+    var sourceID: UUID
+    var path: String
+
+    var name: String { (path as NSString).lastPathComponent }
+}
+
+/// What one browser page shows.
+nonisolated enum BrowseTarget: Hashable, Sendable {
+    case library
+    case folder(FolderRef)
+
+    init(_ item: SidebarItem) {
+        switch item {
+        case .library: self = .library
+        case .source(let id): self = .folder(FolderRef(sourceID: id, path: ""))
+        case .folder(let id, let path): self = .folder(FolderRef(sourceID: id, path: path))
+        }
+    }
+
+    var folder: FolderRef? {
+        if case .folder(let ref) = self { ref } else { nil }
+    }
+
+    func scope(recursive: Bool) -> LibraryScope {
+        switch self {
+        case .library: .everything
+        case .folder(let ref): .folder(sourceID: ref.sourceID, path: ref.path, recursive: recursive)
+        }
+    }
+}
+
+/// Date grouping of the grid, ordered like the Photos segmented control.
+nonisolated enum GridGrouping: String, CaseIterable, Identifiable, Sendable {
+    case years
+    case months
+    case days
+    case all
+
+    var id: String { rawValue }
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .years: "Years"
+        case .months: "Months"
+        case .days: "Days"
+        case .all: "All"
+        }
+    }
+
+    var calendarComponent: Calendar.Component? {
+        switch self {
+        case .years: .year
+        case .months: .month
+        case .days: .day
+        case .all: nil
+        }
+    }
+}
+
+/// Grid density. A level maps to a target cell width; the column count follows
+/// from the available width, so one persisted level works on every device.
+nonisolated enum GridZoom {
+    static let storageKey = "grid.zoomLevel"
+    /// Target cell widths in points, smallest (densest) first.
+    static let targets: [CGFloat] = [56, 80, 128, 190, 320]
+    static let defaultLevel = 2
+    static var maxLevel: Int { targets.count - 1 }
+
+    static func clamp(_ level: Int) -> Int { min(max(level, 0), maxLevel) }
+
+    static func columns(forWidth width: CGFloat, level: Int) -> Int {
+        max(1, Int((width / targets[clamp(level)]).rounded()))
+    }
+}
+
+nonisolated enum GridMetrics {
+    /// Gap between thumbnails, like Photos.
+    static let spacing: CGFloat = 2
+}
+
+nonisolated enum ThumbnailTier {
+    static let all = [256, 512, 1024]
+
+    /// Pixel size to request for a square cell of `points`: points x display
+    /// scale, rounded up to a cache-friendly tier.
+    static func pixelSize(points: CGFloat, scale: CGFloat) -> Int {
+        let pixels = points * scale
+        if pixels <= 256 { return 256 }
+        if pixels <= 512 { return 512 }
+        return 1024
+    }
+}
+
+nonisolated enum StorageKeys {
+    static let grouping = "grid.grouping"
+    static let includeSubfolders = "folders.includeSubfolders"
+}
+
+extension EnvironmentValues {
+    /// Namespace linking grid cells to the viewer's zoom transition (iOS).
+    @Entry var thumbnailNamespace: Namespace.ID?
+}
+
+extension MediaFilter {
+    var title: LocalizedStringKey {
+        switch self {
+        case .all: "All Items"
+        case .photos: "Photos"
+        case .videos: "Videos"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .all: "photo.on.rectangle"
+        case .photos: "photo"
+        case .videos: "video"
+        }
+    }
+}
+
+extension Library {
+    func source(_ id: UUID) -> MediaSource? { sources.first { $0.id == id } }
+
+    /// Files found so far by running scans (of one source, or all); nil when nothing is scanning.
+    func scanningFound(in sourceID: UUID? = nil) -> Int? {
+        var total: Int?
+        for source in sources where sourceID == nil || source.id == sourceID {
+            if case .scanning(let found) = status(of: source.id) { total = (total ?? 0) + found }
+        }
+        return total
+    }
+}

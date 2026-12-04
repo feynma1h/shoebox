@@ -1,0 +1,3 @@
+// Project-wide signing settings. Put your own team in Config/Local.xcconfig (git-ignored):
+//   DEVELOPMENT_TEAM = XXXXXXXXXX
+#include? "Local.xcconfig"
