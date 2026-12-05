@@ -14,36 +14,60 @@ struct ViewerPager: UIViewControllerRepresentable {
     /// Passed explicitly so SwiftUI calls `updateUIViewController` when they change.
     let currentID: MediaItem.ID?
     let itemsVersion: Int
-    let onClose: () -> Void
+    /// A swipe down was let go: `true` closes the viewer (with the finger's velocity),
+    /// `false` takes the drag back.
+    let onDismissRelease: (_ dismiss: Bool, _ velocity: CGPoint) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(model: model, library: library) }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
-        let controller = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
-                                              options: [.interPageSpacing: 24])
+        let controller = ViewerPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
+                                                  options: [.interPageSpacing: 24])
+        controller.onAppearing = { [coordinator = context.coordinator] view in coordinator.holdBackPresentationGestures(above: view) }
+        controller.onPresented = { [coordinator = context.coordinator] in
+            coordinator.isPresented = true
+            DebugHooks.trace("viewer presented")
+        }
         controller.dataSource = context.coordinator
         controller.delegate = context.coordinator
         controller.view.backgroundColor = .clear
 
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDismissPan(_:)))
+        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleVerticalPan(_:)))
         pan.delegate = context.coordinator
-        pan.maximumNumberOfTouches = 1
+        // Two fingers side by side drag the same way; a pinch during the drag is ignored.
+        pan.maximumNumberOfTouches = 2
         controller.view.addGestureRecognizer(pan)
         context.coordinator.pageController = controller
         return controller
     }
 
+    static func dismantleUIViewController(_ controller: UIPageViewController, coordinator: Coordinator) {
+        coordinator.releasePresentationGestures()
+    }
+
     func updateUIViewController(_ controller: UIPageViewController, context: Context) {
-        context.coordinator.onClose = onClose
+        context.coordinator.onDismissRelease = onDismissRelease
         context.coordinator.sync(controller, itemsVersion: itemsVersion)
     }
 
     final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate, UIGestureRecognizerDelegate {
         let model: ViewerModel
         let library: Library
-        var onClose: () -> Void = {}
+        var onDismissRelease: (Bool, CGPoint) -> Void = { _, _ in }
         weak var pageController: UIPageViewController?
         private var syncedVersion = -1
+
+        /// What the vertical drag in progress does.
+        private enum VerticalPan { case dismiss, revealInfo, hideInfo }
+        private var verticalPan = VerticalPan.dismiss
+        /// False until the presentation reports that it has finished opening. The viewer
+        /// reaches full size in about a quarter of a second, but the system's transition
+        /// keeps its rounded corners and the dimming behind it until its spring has
+        /// settled, most of a second later, and a drag begun in that tail keeps them on
+        /// screen for as long as it lasts: the dark card again. So the swipe down waits
+        /// for the transition to report its end, which comes right after.
+        var isPresented = false
+        private var dismissDirection = ViewerMath.DismissDirection()
 
         init(model: ViewerModel, library: Library) {
             self.model = model
@@ -93,12 +117,42 @@ struct ViewerPager: UIViewControllerRepresentable {
             model.show(id: page.itemID)
         }
 
-        // MARK: Swipe down to dismiss
+        // MARK: Vertical swipes: down to dismiss, up for info
 
+        /// A mostly-vertical drag begins: downward it dismisses the viewer (or, with the
+        /// info showing, under the media or beside it, puts the info away first); upward
+        /// it reveals the info, as in Photos. A zoomed photo keeps its drags for panning, unless it is
+        /// already at its top edge (or is shorter than the screen): then there is nothing
+        /// to pan down to and the swipe dismisses. Decided once, when the drag starts.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !model.isZoomed else { return false }
+            guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !model.dismissal.isLeaving else { return false }
             let velocity = pan.velocity(in: pan.view)
-            return velocity.y > 0 && velocity.y > abs(velocity.x) * 1.5
+            DebugHooks.trace("pan asks to begin, velocity=\(velocity) touches=\(pan.numberOfTouches)")
+            guard abs(velocity.y) > abs(velocity.x) * 1.5 else { return false }
+            if velocity.y > 0 {
+                if model.showInfo {
+                    verticalPan = .hideInfo
+                    return true
+                }
+                if let zoomView = currentZoomView, zoomView.isZooming || zoomView.isZoomBouncing {
+                    // A pinch that is already under way stays a pinch.
+                    DebugHooks.trace("pan refused: pinch in progress")
+                    return false
+                }
+                if model.isZoomed, currentZoomView?.canScrollUp != false {
+                    DebugHooks.trace("pan refused: zoomed photo can still pan down")
+                    return false
+                }
+                guard isPresented else {
+                    DebugHooks.trace("pan refused: still opening")
+                    return false
+                }
+                verticalPan = .dismiss
+                return true
+            }
+            guard velocity.y < 0, !model.showInfo, !model.isZoomed else { return false }
+            verticalPan = .revealInfo
+            return true
         }
 
         func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -106,35 +160,200 @@ struct ViewerPager: UIViewControllerRepresentable {
             true
         }
 
-        @objc func handleDismissPan(_ pan: UIPanGestureRecognizer) {
+        /// While the info is stacked under the media, a downward drag on the media puts the
+        /// info away. Any other pan outside the pager's own scroll views must then wait for
+        /// ours, so the same drag cannot do two things. Otherwise nothing is held back.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            model.infoCoversChrome && other is UIPanGestureRecognizer && !(other.view is UIScrollView)
+        }
+
+        @objc func handleVerticalPan(_ pan: UIPanGestureRecognizer) {
+            switch verticalPan {
+            case .dismiss: handleDismissPan(pan)
+            case .revealInfo: handleInfoPan(pan, revealing: true)
+            case .hideInfo: handleInfoPan(pan, revealing: false)
+            }
+        }
+
+        /// The media follows the finger a little; letting go far or fast enough shows or
+        /// hides the info panel (the info button mirrors it: both drive `model.showInfo`).
+        private func handleInfoPan(_ pan: UIPanGestureRecognizer, revealing: Bool) {
             let translation = pan.translation(in: pan.view)
             switch pan.state {
-            case .began:
-                setPagingEnabled(false) // a diagonal drag must not also nudge the pages sideways
-                model.isDismissDragging = true
-                model.dismissTranslation = CGSize(width: translation.x, height: translation.y)
-            case .changed:
-                model.dismissTranslation = CGSize(width: translation.x, height: translation.y)
+            case .began, .changed:
+                if pan.state == .began { setPagingEnabled(false) }
+                model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
             case .ended, .cancelled, .failed:
                 setPagingEnabled(true)
                 let velocity = pan.velocity(in: pan.view)
-                if pan.state == .ended, ViewerMath.shouldDismiss(translationY: translation.y, velocityY: velocity.y) {
-                    onClose() // keep the dragged pose; the presenter animates the rest away
-                } else {
-                    withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                        model.dismissTranslation = .zero
-                        model.isDismissDragging = false
-                    }
+                let toggle = pan.state == .ended
+                    && ViewerMath.shouldToggleInfo(translationY: translation.y, velocityY: velocity.y, revealing: revealing)
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                    if toggle { model.showInfo = revealing }
+                    model.infoDragOffset = 0
                 }
             default:
                 break
             }
         }
 
+        private func handleDismissPan(_ pan: UIPanGestureRecognizer) {
+            // Measured in the window: the pager's own view is scaled and moved by this
+            // very drag, which would feed back into a translation taken in it.
+            let translation = pan.translation(in: pan.view?.window)
+            switch pan.state {
+            case .began:
+                setPagingEnabled(false) // a diagonal drag must not also nudge the pages sideways
+                freezeZoomView() // nor pan or pinch the photo under the finger
+                dismissDirection = ViewerMath.DismissDirection()
+                let geometry = mediaGeometry(in: pan.view)
+                model.beginDismissDrag(grab: pan.location(in: pan.view), mediaRect: geometry?.media, visibleRect: geometry?.visible)
+                fallthrough
+            case .changed:
+                dismissDirection.track(translationY: translation.y)
+                model.updateDismissDrag(translation: CGSize(width: translation.x, height: translation.y))
+            case .ended, .cancelled, .failed:
+                setPagingEnabled(true)
+                let dismiss = pan.state == .ended && dismissDirection.shouldDismiss
+                onDismissRelease(dismiss, pan.velocity(in: pan.view?.window))
+                if model.dismissal.phase == .flying {
+                    // A zoomed photo returns to its fitted size on the way into the cell.
+                    currentZoomView?.zoomOutForDismissal(duration: 0.12)
+                } else if !model.dismissal.isLeaving {
+                    unfreezeZoomView()
+                }
+            default:
+                break
+            }
+        }
+
+        // MARK: The presentation's own dismissal gestures
+
+        private var gates: [PresentationGestureGate] = []
+
+        /// The presentation the viewer sits in brings its own pull-down, pinch and
+        /// edge-swipe dismissal, which shrinks the whole viewer into a card. The presenter
+        /// turns that off, but a touch that lands while the viewer is still zooming open
+        /// gets through regardless. Every view above the pager that carries recognisers
+        /// therefore gets a gate they have to wait for, and which never lets them through.
+        func holdBackPresentationGestures(above view: UIView) {
+            guard gates.isEmpty else { return }
+            var ancestor = view.superview
+            while let host = ancestor, !(host is UIWindow) {
+                if host.gestureRecognizers?.contains(where: PresentationGestureGate.holdsBack) == true {
+                    let gate = PresentationGestureGate()
+                    host.addGestureRecognizer(gate)
+                    gates.append(gate)
+                }
+                ancestor = host.superview
+            }
+        }
+
+        func releasePresentationGestures() {
+            for gate in gates { gate.view?.removeGestureRecognizer(gate) }
+            gates = []
+        }
+
+        // MARK: The page under the finger
+
+        private var currentPageView: UIView? { pageController?.viewControllers?.first?.view }
+
+        private var currentZoomView: ZoomingScrollView? {
+            currentPageView?.firstDescendant(of: ZoomingScrollView.self)
+        }
+
+        /// The zoom view's own pan starts on the same touch and may already have pulled
+        /// the photo a little: its gestures are switched off and the photo put back.
+        private func freezeZoomView() {
+            guard let zoomView = currentZoomView else { return }
+            zoomView.isFrozen = true
+            zoomView.settleContentOffset()
+        }
+
+        private func unfreezeZoomView() {
+            currentZoomView?.isFrozen = false
+        }
+
+        /// Where the photo or video frame is drawn right now, in `view`'s coordinates:
+        /// its frame at rest (unzoomed) and the part of it actually on screen.
+        private func mediaGeometry(in view: UIView?) -> (media: CGRect, visible: CGRect)? {
+            guard let view, let page = currentPageView else { return nil }
+            if let zoomView = page.firstDescendant(of: ZoomingScrollView.self) {
+                guard let rects = zoomView.imageRects else { return nil }
+                let visible = zoomView.convert(rects.visible, to: view).intersection(view.bounds)
+                guard !visible.isNull else { return nil }
+                return (zoomView.convert(rects.fitted, to: view), visible)
+            }
+            if let host = page.firstDescendant(of: PlayerLayerHostView.self) {
+                let video = host.playerLayer.videoRect
+                guard video.width > 1, video.height > 1 else { return nil }
+                let rect = host.convert(video, to: view)
+                return (rect, rect)
+            }
+            return nil
+        }
+
         private func setPagingEnabled(_ enabled: Bool) {
             guard let view = pageController?.view else { return }
             for case let scrollView as UIScrollView in view.subviews { scrollView.isScrollEnabled = enabled }
         }
+    }
+}
+
+/// Tells the pager when its view has joined the presentation's view hierarchy, and
+/// when the presentation has finished opening.
+private final class ViewerPageViewController: UIPageViewController {
+    var onAppearing: (UIView) -> Void = { _ in }
+    /// The presentation's opening transition has finished (or there was none).
+    var onPresented: () -> Void = {}
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        DebugHooks.trace("viewer appearing")
+        onAppearing(view)
+        let isQueued = transitionCoordinator?.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.onPresented()
+        }
+        if isQueued != true { onPresented() }
+    }
+}
+
+/// Never recognises anything itself. The other recognisers on its view (hover aside)
+/// must wait for it to fail, and it only fails once every finger has lifted, so they
+/// never begin.
+private final class PresentationGestureGate: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    static func holdsBack(_ recognizer: UIGestureRecognizer) -> Bool {
+        !(recognizer is PresentationGestureGate) && !(recognizer is UIHoverGestureRecognizer)
+    }
+
+    init() {
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if event.allTouches?.allSatisfy({ $0.phase == .ended || $0.phase == .cancelled }) != false { state = .failed }
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        state = .failed
+    }
+
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+        other.view === view && Self.holdsBack(other)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        true
     }
 }
 
@@ -153,6 +372,15 @@ final class ViewerPageController: UIHostingController<AnyView> {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }
 
+private extension UIView {
+    func firstDescendant<T: UIView>(of type: T.Type) -> T? {
+        for subview in subviews {
+            if let match = subview as? T ?? subview.firstDescendant(of: type) { return match }
+        }
+        return nil
+    }
+}
+
 #elseif os(macOS)
 import AppKit
 
@@ -163,7 +391,6 @@ struct ViewerPager: View {
     let library: Library
     let currentID: MediaItem.ID?
     let itemsVersion: Int
-    let onClose: () -> Void
 
     @State private var isHovering = false
 

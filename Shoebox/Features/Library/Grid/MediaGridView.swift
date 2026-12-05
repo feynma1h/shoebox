@@ -19,6 +19,11 @@ struct MediaGridView: View {
     @State private var selectedIndexHint: Int?
     @State private var pinchReference: CGFloat = 1
     @State private var tracker = ScrollTracker()
+    /// Tells this grid's cells apart from another page's showing the same items.
+    @State private var gridID = UUID()
+    /// The viewer session whose opening has been dealt with (iOS).
+    @State private var followedSession: UUID?
+    @State private var scrollPosition = ScrollPosition()
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -41,6 +46,7 @@ struct MediaGridView: View {
                                     columns: columns,
                                     side: side,
                                     pixelSize: pixelSize,
+                                    gridID: gridID,
                                     selectedID: Self.showsSelection ? selectedID : nil,
                                     onOpen: open,
                                     onSelect: select
@@ -59,23 +65,45 @@ struct MediaGridView: View {
                 ScrollTracker.Metrics(
                     offset: geometry.contentOffset.y + geometry.contentInsets.top,
                     contentHeight: geometry.contentSize.height,
-                    containerHeight: geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+                    containerHeight: Self.visibleHeight(of: geometry)
                 )
             } action: { old, new in
                 tracker.record(old: old, new: new)
+                DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
             }
             .simultaneousGesture(pinchGesture)
             .onChange(of: columns) {
                 restorePosition(after: layout, proxy: proxy)
             }
+            #if os(iOS)
+            // The scroll view is laid out inside the bars (its content shows through
+            // them): its frame is the part of the grid that nothing covers.
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { tracker.unobscuredFrame = $0 }
+            .scrollPosition($scrollPosition)
+            .task(id: ViewerFollowKey(session: appState.viewer?.id, item: appState.viewerCurrentID, columns: columns, width: width)) {
+                await followViewerItem(layout: layout, proxy: proxy)
+            }
+            #else
             .onChange(of: appState.viewerCurrentID) {
                 revealViewerItem(layout: layout, proxy: proxy)
             }
+            #endif
             .gridKeyboardNavigation(isEnabled: !appState.isViewerOpen, isFocused: $isFocused,
                                     onMove: { move($0, layout: layout, proxy: proxy) }, onOpen: openSelection)
         }
         .accessibilityAction(named: "Zoom In") { stepZoom(1) }
         .accessibilityAction(named: "Zoom Out") { stepZoom(-1) }
+    }
+
+    /// Height of the part of the scroll view that no bar covers.
+    private static func visibleHeight(of geometry: ScrollGeometry) -> CGFloat {
+        #if os(iOS)
+        // The container is already the area inside the bars (the content merely shows
+        // through them), although the insets are still reported.
+        geometry.containerSize.height
+        #else
+        geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
+        #endif
     }
 
     /// A selection ring only makes sense with a pointer and keyboard.
@@ -91,7 +119,7 @@ struct MediaGridView: View {
 
     private func open(_ item: MediaItem) {
         selectedID = item.id
-        appState.openViewer(items: snapshot.items, at: item.id)
+        appState.openViewer(items: snapshot.items, at: item.id, fromGrid: gridID)
     }
 
     private func select(_ item: MediaItem) {
@@ -105,8 +133,9 @@ struct MediaGridView: View {
         open(snapshot.items[index])
     }
 
+    #if os(macOS)
     /// Keeps the grid on the item the viewer is showing, so closing the viewer
-    /// (and its zoom transition) lands on the right cell.
+    /// lands on the right cell.
     private func revealViewerItem(layout: GridLayout, proxy: ScrollViewProxy) {
         guard appState.isViewerOpen else { return }
         let id = appState.viewerCurrentID
@@ -114,6 +143,50 @@ struct MediaGridView: View {
         selectedID = id
         proxy.scrollTo(row, anchor: .center)
     }
+    #else
+    private struct ViewerFollowKey: Hashable {
+        var session: UUID?
+        var item: MediaItem.ID
+        /// A rotation or resize under the viewer lays the grid out afresh, which can
+        /// leave the cell under a bar or off screen: it is looked for again.
+        var columns: Int
+        var width: CGFloat
+    }
+
+    /// Keeps the cell of the item the viewer is showing on screen and clear of the
+    /// bars while the viewer covers the grid, as Photos does: a cell already in the
+    /// clear is left alone, any other is brought to the middle. Swiping the viewer
+    /// down (or closing it) then always finds the cell where the media can land.
+    private func followViewerItem(layout: GridLayout, proxy: ScrollViewProxy) async {
+        guard let session = appState.viewer?.id, appState.viewerGridID == nil || appState.viewerGridID == gridID else { return }
+        let id = appState.viewerCurrentID
+        // Just opened: not while the viewer is still zooming out of the cell. After
+        // paging or a new layout: once the cell has had a chance to report where it is.
+        let justOpened = followedSession != session
+        try? await Task.sleep(for: .milliseconds(justOpened ? 450 : 120))
+        guard !Task.isCancelled, appState.viewer?.id == session, appState.viewerCurrentID == id else { return }
+        followedSession = session
+        selectedID = id
+        guard let visible = tracker.unobscuredFrame, tracker.isScrollable else { return }
+        if let cell = appState.viewerCellFrame {
+            guard !visible.insetBy(dx: -1, dy: -1).contains(cell) else { return }
+            // The cell is laid out, so where it has to go is known exactly. (Scrolling
+            // to a row by anchor is avoided where possible: near the end of the grid it
+            // comes to rest past the last row by the height of the bottom bar.)
+            let offset = tracker.clampedOffset(tracker.offset + cell.midY - visible.midY)
+            DebugHooks.trace("grid scrollTo y=\(offset) from=\(tracker.offset) cell=\(cell) clear=\(visible)")
+            scrollPosition.scrollTo(y: offset)
+        } else if let row = row(ofItem: id, layout: layout) {
+            // Too far away to be laid out: jump to its row, then see where it landed.
+            DebugHooks.trace("grid scrollTo row=\(row)")
+            proxy.scrollTo(row, anchor: .center)
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, tracker.offset > tracker.maximumOffset + 0.5 else { return }
+            DebugHooks.trace("grid scrollTo corrected from=\(tracker.offset) to=\(tracker.maximumOffset)")
+            scrollPosition.scrollTo(y: tracker.maximumOffset)
+        }
+    }
+    #endif
 
     private func row(ofItem id: MediaItem.ID, layout: GridLayout) -> Int? {
         guard let index = index(of: id),
@@ -200,11 +273,24 @@ final class ScrollTracker {
         var containerHeight: CGFloat
     }
 
+    /// The part of the grid no bar covers, in window coordinates (iOS).
+    var unobscuredFrame: CGRect?
+    /// The content is taller than the viewport.
+    private(set) var isScrollable = true
+    /// How far the content is scrolled (0 at the top) and how far it can be.
+    private(set) var offset: CGFloat = 0
+    private(set) var maximumOffset: CGFloat = 0
+
+    func clampedOffset(_ proposed: CGFloat) -> CGFloat { min(max(proposed, 0), maximumOffset) }
+
     private(set) var centerFraction = 1.0
     private(set) var isAtBottom = true
     private(set) var isAtTop = true
 
     func record(old: Metrics, new: Metrics) {
+        isScrollable = new.contentHeight > new.containerHeight + 1
+        offset = new.offset
+        maximumOffset = max(0, new.contentHeight - new.containerHeight)
         // A pure relayout (content height changed, offset did not) would give a
         // misleading fraction; keep the last scroll-driven value instead.
         if new.contentHeight != old.contentHeight, new.offset == old.offset, old.contentHeight > 0 { return }

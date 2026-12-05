@@ -124,11 +124,11 @@ struct VideoPageView: View {
             } else if playback?.failed == true {
                 ViewerPlaceholder(kind: .unreadable, filename: item.filename)
             } else {
+                // The poster stays underneath: the player layer is clear until its first frame.
                 if let poster {
                     Image(decorative: poster, scale: 1)
                         .resizable()
                         .scaledToFit()
-                        .opacity(playback?.hasStarted == true ? 0 : 1)
                 }
                 if let playback {
                     PlayerLayerView(player: playback.player)
@@ -142,26 +142,6 @@ struct VideoPageView: View {
         .accessibilityElement()
         .accessibilityLabel("Video, \(item.filename)")
         .accessibilityValue(item.date.formatted(date: .long, time: .shortened))
-        .overlay {
-            if let playback, !playback.hasStarted, !playback.failed, !isUnavailable {
-                Button {
-                    model.playCurrentVideo()
-                } label: {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 76, height: 76)
-                        .background(.ultraThinMaterial, in: Circle())
-                        .environment(\.colorScheme, .dark)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Play video")
-            }
-        }
-        .onChange(of: playback?.isPlaying) { _, playing in
-            // Playback ran to the end: bring the controls back, like Photos.
-            if playing == false, playback?.isAtEnd == true { model.chromeVisible = true }
-        }
         .onChange(of: playback?.failed) { _, failed in
             // A player error is often the first sign of a pulled drive (iOS sends no unmount
             // notice). If the source is gone, the task below swaps in the placeholder.
@@ -181,9 +161,10 @@ struct VideoPageView: View {
                 return
             }
             isUnavailable = false
-            // The player is created paused: nothing plays (and no sound is made) until the user asks.
-            if isCurrent { model.preparePlayback(for: item, url: url) }
+            // Plays as soon as the page is the current one; a neighbour only shows its poster.
+            if isCurrent { model.startPlayback(for: item, url: url) }
             if poster == nil {
+                if DebugHooks.loadDelay > 0 { try? await Task.sleep(for: .seconds(DebugHooks.loadDelay)) }
                 let image = await library.thumbnail(for: item, maxPixelSize: 1600)
                 if !Task.isCancelled { poster = image }
             }

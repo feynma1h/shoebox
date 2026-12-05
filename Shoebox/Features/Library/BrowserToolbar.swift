@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Toolbar of a browser page: grouping control, view options, zoom.
+/// Toolbar of a browser page: grouping control, zoom, and the sort menu at the
+/// top right, which (as in Photos) also carries the filter and view options.
 struct BrowserToolbar: ToolbarContent {
+    @Binding var sort: MediaSort
     @Binding var grouping: GridGrouping
     @Binding var zoomLevel: Int
     @Binding var includeSubfolders: Bool
@@ -19,6 +21,8 @@ struct BrowserToolbar: ToolbarContent {
             }
             .pickerStyle(.segmented)
             .fixedSize()
+            // Date sections need a chronological order.
+            .disabled(!sort.groupsByDate)
             .help("Group photos by date")
         }
 
@@ -44,7 +48,7 @@ struct BrowserToolbar: ToolbarContent {
         #endif
 
         ToolbarItem(placement: .primaryAction) {
-            optionsMenu
+            sortMenu
         }
     }
 
@@ -56,26 +60,42 @@ struct BrowserToolbar: ToolbarContent {
         #endif
     }
 
-    private var optionsMenu: some View {
+    private var sortMenu: some View {
         @Bindable var appState = appState
         return Menu {
-            Picker("Show", selection: $appState.filter) {
-                ForEach(MediaFilter.allCases, id: \.self) { filter in
-                    Label(filter.title, systemImage: filter.systemImage).tag(filter)
+            // Same layout as the Photos menu: sort choices as a row of icons on top,
+            // then the filter with checkmarks, then a View Options submenu.
+            ControlGroup {
+                ForEach(MediaSort.allCases, id: \.self) { option in
+                    Toggle(isOn: Binding(get: { sort == option }, set: { if $0 { sort = option } })) {
+                        Label(option.shortTitle, systemImage: option.systemImage)
+                    }
                 }
             }
-            .pickerStyle(.inline)
+            .controlGroupStyle(.menu)
+
+            Section("Filter:") {
+                ForEach(MediaFilter.allCases, id: \.self) { filter in
+                    Toggle(isOn: Binding(get: { appState.filter == filter }, set: { if $0 { appState.filter = filter } })) {
+                        Label(filter.title, systemImage: filter.systemImage)
+                    }
+                }
+            }
 
             if isFolder {
-                Toggle("Include Subfolders", systemImage: "square.stack.3d.down.right", isOn: $includeSubfolders)
+                Section {
+                    Toggle("Include Subfolders", systemImage: "square.stack.3d.down.right", isOn: $includeSubfolders)
+                }
             }
 
             #if os(iOS)
             Section {
-                Button("Zoom In", systemImage: "plus.magnifyingglass") { stepZoom(1) }
-                    .disabled(zoomLevel >= GridZoom.maxLevel)
-                Button("Zoom Out", systemImage: "minus.magnifyingglass") { stepZoom(-1) }
-                    .disabled(zoomLevel <= 0)
+                Menu("View Options") {
+                    Button("Zoom In", systemImage: "plus.magnifyingglass") { stepZoom(1) }
+                        .disabled(zoomLevel >= GridZoom.maxLevel)
+                    Button("Zoom Out", systemImage: "minus.magnifyingglass") { stepZoom(-1) }
+                        .disabled(zoomLevel <= 0)
+                }
             }
             Section {
                 Button("Add Drive or Folder", systemImage: "externaldrive.badge.plus") { appState.presentFolderPicker() }
@@ -83,9 +103,10 @@ struct BrowserToolbar: ToolbarContent {
             }
             #endif
         } label: {
-            Label("View Options", systemImage: appState.filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+            // Filled while a filter is hiding part of the page.
+            Label("Sort and Filter", systemImage: appState.filter == .all ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
         }
-        .help("Filter and view options")
+        .help("Sort, filter and view options")
     }
 
     private func stepZoom(_ delta: Int) {

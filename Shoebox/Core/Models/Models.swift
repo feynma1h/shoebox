@@ -84,6 +84,18 @@ nonisolated enum MediaFilter: String, CaseIterable, Sendable {
     case videos
 }
 
+/// Order of a grid, and of the viewer opened from it.
+nonisolated enum MediaSort: String, CaseIterable, Sendable {
+    /// Date taken, ascending: the library's natural order, like the Photos timeline.
+    case oldestFirst
+    /// Date taken, descending.
+    case newestFirst
+    /// File modification date, most recently changed first.
+    case recentlyModified
+    /// File name, A to Z, with numbers in numeric order ("IMG_9" before "IMG_10").
+    case name
+}
+
 nonisolated enum LibraryScope: Hashable, Sendable {
     /// Every item from every connected source.
     case everything

@@ -13,14 +13,25 @@ final class ViewerModel {
 
     var chromeVisible = true
     var showInfo = false
+    /// The info panel is stacked under the media (iPhone portrait) rather than beside it.
+    /// Set by the viewer's layout; the media then shares the screen with the panel.
+    var infoIsInline = false
+    /// How far the media is pulled by a swipe that reveals or hides the info panel (iOS).
+    var infoDragOffset: CGFloat = 0
     private(set) var isZoomed = false
 
-    /// Interactive swipe-down dismissal (iOS).
-    var dismissTranslation: CGSize = .zero
-    var isDismissDragging = false
+    /// Swipe-down dismissal (iOS); see `ViewerDismissal.swift`.
+    var dismissal = ViewerDismissalState()
+    /// When the spring-back of a cancelled drag is over, and until when a drag that
+    /// caught it mid-air is eased in.
+    @ObservationIgnored var settledAt = Date.distantPast
+    @ObservationIgnored var blendDragUntil = Date.distantPast
 
     /// Player for the current item when it is a video. At most one exists.
     private(set) var playback: VideoPlayback?
+    /// Videos start silent, like Photos. Unmuting one keeps the following ones audible
+    /// for as long as this viewer stays open.
+    private(set) var videosMuted = true
 
     /// Evicts by itself under memory pressure; nothing here pins decoded bitmaps.
     @ObservationIgnored private let filmstripCache: NSCache<NSString, CGImage> = {
@@ -87,12 +98,22 @@ final class ViewerModel {
 
     private func currentItemDidChange() {
         isZoomed = false
+        // Geometry measured on the previous page no longer applies.
+        dismissal.mediaRect = nil
+        dismissal.visibleRect = nil
         releasePlayback()
     }
 
     // MARK: Chrome / zoom
 
-    func toggleChrome() { chromeVisible.toggle() }
+    /// Info stacked under the media needs the chrome (it holds the way back out),
+    /// so a tap on the media does nothing there, as in Photos.
+    var infoCoversChrome: Bool { showInfo && infoIsInline }
+
+    func toggleChrome() {
+        guard !infoCoversChrome else { return }
+        chromeVisible.toggle()
+    }
 
     func setZoomed(_ zoomed: Bool) {
         guard zoomed != isZoomed else { return }
@@ -106,17 +127,19 @@ final class ViewerModel {
 
     // MARK: Video
 
-    /// Creates the (paused) player for the current item. Nothing plays until the user asks.
-    func preparePlayback(for item: MediaItem, url: URL) {
+    /// Creates the player for the current item and starts it: a video plays as soon as it
+    /// is on screen (opened from the grid or paged onto), muted and looping, like Photos.
+    func startPlayback(for item: MediaItem, url: URL) {
         guard currentItem?.id == item.id, playback?.itemID != item.id else { return }
         playback?.teardown()
-        playback = VideoPlayback(item: item, url: url)
+        let playback = VideoPlayback(item: item, url: url, muted: videosMuted)
+        self.playback = playback
+        playback.play()
     }
 
-    func playCurrentVideo() {
-        guard let playback else { return }
-        playback.play()
-        chromeVisible = false
+    func toggleMuted() {
+        videosMuted.toggle()
+        playback?.isMuted = videosMuted
     }
 
     func togglePlayback() {

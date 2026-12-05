@@ -102,15 +102,183 @@ nonisolated enum ViewerMath {
         return CGPoint(x: axis(anchor.x, contentSize.width, bounds.width), y: axis(anchor.y, contentSize.height, bounds.height))
     }
 
-    // MARK: Swipe-down dismissal
+    // MARK: Swipe-down dismissal (curves measured against Photos)
 
-    /// 0...1 progress of the interactive dismissal for a downward drag of `translationY` points.
-    static func dismissProgress(translationY: CGFloat) -> CGFloat {
-        min(max(translationY / 400, 0), 1)
+    /// Hermite ease between 0 and 1, clamped outside.
+    static func smoothstep(_ x: CGFloat) -> CGFloat {
+        let t = min(max(x, 0), 1)
+        return t * t * (3 - 2 * t)
     }
 
-    static func shouldDismiss(translationY: CGFloat, velocityY: CGFloat) -> Bool {
-        translationY > 140 || (translationY > 30 && velocityY > 900)
+    /// Scale of the media `translationY` points into a downward drag: 0.95 after 100 pt,
+    /// 0.75 after 350 pt, levelling off towards 0.6. The same in points on every screen.
+    /// Horizontal travel and upward travel do not scale.
+    static func dismissScale(translationY: CGFloat) -> CGFloat {
+        let travel = max(translationY, 0)
+        return 1 - 0.40 * travel * travel / (travel * travel + 265 * 265)
+    }
+
+    /// Opacity of the viewer's background over the grid: opaque for the first 15 pt,
+    /// clear by 390 pt. Vertical distance only, the same in both directions.
+    static func dismissBackgroundOpacity(translationY: CGFloat) -> CGFloat {
+        1 - smoothstep((translationY - 15) / 375)
+    }
+
+    /// Opacity of the top and bottom bars: gone 100 pt into the drag.
+    static func dismissBarOpacity(translationY: CGFloat) -> CGFloat {
+        min(max(1 - translationY / 100, 0), 1)
+    }
+
+    /// Opacity of the filmstrip. On an iPhone it is the first thing to go, 20 pt into
+    /// the drag; on an iPad it fades together with the bars.
+    static func dismissFilmstripOpacity(translationY: CGFloat, fadesWithBars: Bool) -> CGFloat {
+        fadesWithBars ? dismissBarOpacity(translationY: translationY) : min(max(1 - translationY / 20, 0), 1)
+    }
+
+    /// How far the media moves for a finger translation: 1:1 vertically, damped sideways.
+    static func dismissOffset(translation: CGSize) -> CGSize {
+        CGSize(width: translation.width / (1 + abs(translation.width) / 240), height: translation.height)
+    }
+
+    /// Scale about the centre of the container, and the offset of that centre.
+    struct DismissPose: Equatable, Sendable {
+        var scale: CGFloat = 1
+        var offset: CGSize = .zero
+
+        static let rest = DismissPose()
+
+        /// Where `rect` (in the container's coordinates) is drawn under this pose.
+        func apply(to rect: CGRect, container: CGSize) -> CGRect {
+            let center = CGPoint(x: container.width / 2, y: container.height / 2)
+            return CGRect(x: center.x + (rect.minX - center.x) * scale + offset.width,
+                          y: center.y + (rect.minY - center.y) * scale + offset.height,
+                          width: rect.width * scale, height: rect.height * scale)
+        }
+    }
+
+    /// Pose of the media while it is dragged: scaled about the point that was grabbed
+    /// (so that point stays under the finger), then moved with the finger.
+    static func dismissDragPose(container: CGSize, grab: CGPoint, translation: CGSize) -> DismissPose {
+        let scale = dismissScale(translationY: translation.height)
+        let moved = dismissOffset(translation: translation)
+        let center = CGPoint(x: container.width / 2, y: container.height / 2)
+        return DismissPose(scale: scale,
+                           offset: CGSize(width: (grab.x - center.x) * (1 - scale) + moved.width,
+                                          height: (grab.y - center.y) * (1 - scale) + moved.height))
+    }
+
+    /// Decides what lifting the finger does: the viewer closes if the finger was last
+    /// travelling downward and the drag is taken back if it was last travelling upward.
+    /// A reversal only counts once it exceeds `hysteresis`, so the wobble of a finger
+    /// at rest does not flip the outcome. Distance and speed play no part.
+    struct DismissDirection: Equatable, Sendable {
+        static let hysteresis: CGFloat = 4
+
+        /// A dismiss drag always starts downward.
+        private(set) var isDownward = true
+        /// Furthest point reached in the current direction.
+        private var extreme: CGFloat = 0
+
+        init() {}
+
+        mutating func track(translationY y: CGFloat) {
+            if isDownward {
+                if y >= extreme {
+                    extreme = y
+                } else if extreme - y > Self.hysteresis {
+                    isDownward = false
+                    extreme = y
+                }
+            } else {
+                if y <= extreme {
+                    extreme = y
+                } else if y - extreme > Self.hysteresis {
+                    isDownward = true
+                    extreme = y
+                }
+            }
+        }
+
+        var shouldDismiss: Bool { isDownward }
+    }
+
+    // MARK: Flight into the grid cell
+
+    static func interpolate(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
+        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    }
+
+    /// Pose that draws the media (resting at `media` in the container) aspect-filling
+    /// `rect`: its centre on the rect's centre, covering it on both axes.
+    static func fillPose(media: CGRect, filling rect: CGRect, container: CGSize) -> DismissPose {
+        guard media.width > 0, media.height > 0 else { return .rest }
+        let scale = max(rect.width / media.width, rect.height / media.height)
+        let center = CGPoint(x: container.width / 2, y: container.height / 2)
+        // The media's own centre may sit off the container's centre (stacked layouts).
+        return DismissPose(scale: scale,
+                           offset: CGSize(width: rect.midX - center.x - (media.midX - center.x) * scale,
+                                          height: rect.midY - center.y - (media.midY - center.y) * scale))
+    }
+
+    /// One moment of the flight from the dragged pose into the grid cell. The visible
+    /// rectangle goes in a straight line from the media's dragged frame to the cell,
+    /// and the media stays aspect-filled inside it, so the picture morphs from its own
+    /// shape into the cell's square crop.
+    /// - Parameters:
+    ///   - media: the media's frame at rest, in the container's coordinates.
+    ///   - visible: the part of it on screen at rest (differs from `media` when zoomed in).
+    ///   - start: the pose the finger left it in.
+    ///   - cell: the grid cell's frame, in the container's coordinates.
+    ///   - progress: 0 at release, 1 on the cell (a spring may overshoot either end).
+    static func flight(media: CGRect, visible: CGRect, start: DismissPose, cell: CGRect,
+                       container: CGSize, progress: CGFloat) -> (pose: DismissPose, clip: CGRect) {
+        let frame = interpolate(start.apply(to: media, container: container), cell, progress)
+        let clip = interpolate(start.apply(to: visible, container: container), cell, progress)
+        return (fillPose(media: media, filling: frame, container: container), clip)
+    }
+
+    /// Initial velocity for a spring that animates a 0...1 progress along the line from
+    /// `start` to `end`, for a finger leaving at `velocity` points per second: the part of
+    /// the velocity along that line, as a fraction of its length per second.
+    static func flightInitialVelocity(from start: CGPoint, to end: CGPoint, velocity: CGPoint) -> CGFloat {
+        let dx = end.x - start.x, dy = end.y - start.y
+        let lengthSquared = dx * dx + dy * dy
+        guard lengthSquared > 1 else { return 0 }
+        // Bounded so a hard flick away from the cell cannot throw the media far off first.
+        return min(max((velocity.x * dx + velocity.y * dy) / lengthSquared, -10), 30)
+    }
+
+    /// Whether the cell is on screen enough to fly into: at least half of it inside `bounds`.
+    static func isFlightTarget(_ cell: CGRect, in bounds: CGRect) -> Bool {
+        guard cell.width > 1, cell.height > 1 else { return false }
+        let shown = cell.intersection(bounds)
+        guard !shown.isNull else { return false }
+        return shown.width * shown.height >= cell.width * cell.height * 0.5
+    }
+
+    // MARK: Swipe up for info
+
+    /// How far the media follows a vertical drag that reveals (upward) or hides (downward)
+    /// the info panel. It resists, so the drag reads as a pull rather than a move.
+    static func infoDragOffset(translationY: CGFloat, revealing: Bool) -> CGFloat {
+        let travel = revealing ? min(translationY, 0) : max(translationY, 0)
+        return max(min(travel * 0.4, 80), -80)
+    }
+
+    /// Whether a finished drag should reveal (upward) or hide (downward) the info panel.
+    static func shouldToggleInfo(translationY: CGFloat, velocityY: CGFloat, revealing: Bool) -> Bool {
+        let distance = revealing ? -translationY : translationY
+        let speed = revealing ? -velocityY : velocityY
+        return distance > 70 || (distance > 20 && speed > 600)
+    }
+
+    /// Height of the media above the info panel when the two are stacked (iPhone portrait):
+    /// what the item needs at full width, kept between 25% and 48% of the screen.
+    static func infoMediaHeight(container: CGSize, aspectRatio: CGFloat?) -> CGFloat {
+        guard container.width > 0, container.height > 0 else { return 0 }
+        let natural = aspectRatio.flatMap { $0 > 0 ? container.width / $0 : nil } ?? container.height * 0.4
+        return (min(max(natural, container.height * 0.25), container.height * 0.48)).rounded()
     }
 
     // MARK: Filmstrip

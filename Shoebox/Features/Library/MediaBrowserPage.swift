@@ -7,6 +7,7 @@ struct MediaBrowserPage: View {
     @Environment(Library.self) private var library
     @Environment(AppState.self) private var appState
     @AppStorage(StorageKeys.grouping) private var grouping: GridGrouping = .all
+    @AppStorage(StorageKeys.sort) private var sort: MediaSort = .oldestFirst
     @AppStorage(GridZoom.storageKey) private var zoomLevel = GridZoom.defaultLevel
     @AppStorage(StorageKeys.includeSubfolders) private var includeSubfolders = false
     @State private var model = GridModel()
@@ -24,6 +25,7 @@ struct MediaBrowserPage: View {
         GridQuery(
             scope: target.scope(recursive: includeSubfolders),
             filter: appState.filter,
+            sort: sort,
             grouping: grouping,
             search: searchText
         )
@@ -60,8 +62,9 @@ struct MediaBrowserPage: View {
         .toolbar(removing: appState.isViewerOpen ? .title : nil)
         #endif
         .toolbar {
-            if !appState.isViewerOpen {
+            if showsBrowserToolbar {
                 BrowserToolbar(
+                    sort: $sort,
                     grouping: $grouping,
                     zoomLevel: $zoomLevel,
                     includeSubfolders: $includeSubfolders,
@@ -72,6 +75,16 @@ struct MediaBrowserPage: View {
         .task(id: LoadKey(revision: library.revision, query: query, status: sourceStatus)) {
             await reload()
         }
+    }
+
+    /// The Mac viewer takes over the window toolbar. On iOS the viewer covers the page,
+    /// and its swipe down reveals the grid as it was, bars included.
+    private var showsBrowserToolbar: Bool {
+        #if os(macOS)
+        !appState.isViewerOpen
+        #else
+        true
+        #endif
     }
 
     private func reload() async {
@@ -106,7 +119,7 @@ struct MediaBrowserPage: View {
                 snapshot: model.snapshot,
                 folders: folders,
                 width: contentWidth,
-                startsAtNewest: target == .library,
+                startsAtNewest: target == .library && sort.endsAtNewest,
                 zoomLevel: $zoomLevel,
                 onOpenFolder: { appState.path.append(FolderRef(sourceID: $0.sourceID, path: $0.path)) }
             )

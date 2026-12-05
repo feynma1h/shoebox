@@ -61,6 +61,10 @@ final class PhotoLoader {
 
     func load(item: MediaItem, library: Library, viewSize: CGSize, displayScale: CGFloat, wantsFullResolution: Bool) async {
         guard viewSize.width > 0, viewSize.height > 0 else { return }
+        if DebugHooks.loadDelay > 0, image == nil {
+            try? await Task.sleep(for: .seconds(DebugHooks.loadDelay))
+            if Task.isCancelled { return }
+        }
         guard let url = library.url(for: item) else {
             image = nil
             isPreview = true

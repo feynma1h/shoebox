@@ -120,14 +120,214 @@ struct ViewerMathTests {
         #expect(ViewerMath.clampedOffset(anchor: CGPoint(x: 0.9, y: 0.9), contentSize: CGSize(width: 100, height: 100), bounds: bounds) == .zero)
     }
 
-    @Test func dismissThresholds() {
-        #expect(ViewerMath.dismissProgress(translationY: -50) == 0)
-        #expect(ViewerMath.dismissProgress(translationY: 200) == 0.5)
-        #expect(ViewerMath.dismissProgress(translationY: 4000) == 1)
-        #expect(ViewerMath.shouldDismiss(translationY: 200, velocityY: 0))
-        #expect(ViewerMath.shouldDismiss(translationY: 60, velocityY: 1500))
-        #expect(!ViewerMath.shouldDismiss(translationY: 60, velocityY: 100))
-        #expect(!ViewerMath.shouldDismiss(translationY: 5, velocityY: 3000))
+    // MARK: Swipe-down dismissal, against values measured in Photos
+
+    @Test func dismissScaleMatchesMeasuredTable() {
+        // iPhone, portrait.
+        let phone: [(CGFloat, CGFloat)] = [
+            (10, 1.000), (20, 0.997), (30, 0.993), (40, 0.990), (50, 0.983), (75, 0.967), (90, 0.957),
+            (100, 0.947), (125, 0.924), (140, 0.910), (150, 0.900), (190, 0.864), (200, 0.854),
+            (240, 0.819), (250, 0.811), (300, 0.776), (350, 0.748),
+        ]
+        // iPad, portrait, where the taller screen allows longer drags: no floor at 0.75.
+        let pad: [(CGFloat, CGFloat)] = [
+            (20, 0.997), (50, 0.985), (100, 0.946), (150, 0.900), (200, 0.853), (250, 0.812),
+            (350, 0.748), (450, 0.703), (550, 0.671),
+        ]
+        for (travel, scale) in phone + pad {
+            #expect(abs(ViewerMath.dismissScale(translationY: travel) - scale) < 0.006, "travel \(travel)")
+        }
+        // Levels off above 0.6; upward travel does not scale.
+        #expect(ViewerMath.dismissScale(translationY: 5000) > 0.6)
+        #expect(ViewerMath.dismissScale(translationY: 0) == 1)
+        #expect(ViewerMath.dismissScale(translationY: -80) == 1)
+    }
+
+    @Test func dismissBackgroundMatchesMeasuredTable() {
+        let measured: [(CGFloat, CGFloat)] = [
+            (40, 0.99), (50, 0.98), (75, 0.94), (90, 0.90), (100, 0.88), (125, 0.81), (140, 0.75),
+            (150, 0.72), (190, 0.55), (200, 0.50), (240, 0.34), (250, 0.31), (300, 0.13), (350, 0.05), (395, 0.01),
+        ]
+        for (travel, opacity) in measured {
+            #expect(abs(ViewerMath.dismissBackgroundOpacity(translationY: travel) - opacity) < 0.02, "travel \(travel)")
+        }
+        #expect(ViewerMath.dismissBackgroundOpacity(translationY: 0) == 1)
+        #expect(ViewerMath.dismissBackgroundOpacity(translationY: 15) == 1)
+        #expect(ViewerMath.dismissBackgroundOpacity(translationY: -40) == 1)
+        #expect(ViewerMath.dismissBackgroundOpacity(translationY: 390) == 0)
+    }
+
+    @Test func dismissChromeFadesWithDistance() {
+        let measured: [(CGFloat, CGFloat)] = [(0, 1.0), (10, 0.87), (20, 0.76), (30, 0.71), (50, 0.49), (75, 0.29), (100, 0.1)]
+        for (travel, opacity) in measured {
+            #expect(abs(ViewerMath.dismissBarOpacity(translationY: travel) - opacity) < 0.11, "travel \(travel)")
+        }
+        #expect(ViewerMath.dismissBarOpacity(translationY: 400) == 0)
+        #expect(ViewerMath.dismissBarOpacity(translationY: -30) == 1)
+        // iPhone: the filmstrip is still there at 10 pt and gone by 20.
+        #expect(ViewerMath.dismissFilmstripOpacity(translationY: 10, fadesWithBars: false) > 0)
+        #expect(ViewerMath.dismissFilmstripOpacity(translationY: 20, fadesWithBars: false) == 0)
+        #expect(ViewerMath.dismissFilmstripOpacity(translationY: 0, fadesWithBars: false) == 1)
+        // iPad: about half at 50 pt, with the toolbar.
+        #expect(ViewerMath.dismissFilmstripOpacity(translationY: 50, fadesWithBars: true) == 0.5)
+        #expect(ViewerMath.dismissFilmstripOpacity(translationY: 100, fadesWithBars: true) == 0)
+    }
+
+    @Test func dismissTrackingIsOneToOneDownAndDampedSideways() {
+        #expect(ViewerMath.dismissOffset(translation: CGSize(width: 0, height: 252)).height == 252)
+        #expect(ViewerMath.dismissOffset(translation: CGSize(width: 0, height: -40)).height == -40)
+        // Media travel measured for sideways finger travel (iPhone and iPad, both orientations).
+        let measured: [(CGFloat, CGFloat)] = [(25, 22), (50, 40.7), (100, 69.3), (150, 91.3), (200, 109.3), (200, 110)]
+        for (finger, media) in measured {
+            #expect(abs(ViewerMath.dismissOffset(translation: CGSize(width: finger, height: 100)).width - media) < 2.5)
+            #expect(abs(ViewerMath.dismissOffset(translation: CGSize(width: -finger, height: 100)).width + media) < 2.5)
+        }
+    }
+
+    @Test func dismissScaleIsAnchoredAtTheFinger() {
+        // Measured: a 402-wide photo grabbed 60 pt from its left edge has that edge at
+        // x = 6.0 when scaled to 0.900 and at 11.3 when scaled to 0.813. (On an iPad,
+        // grabbed 200 pt in: 20.0 at 0.900 and 50.5 at 0.748.)
+        let container = CGSize(width: 402, height: 874)
+        let media = CGRect(x: 0, y: 324, width: 402, height: 226)
+        let grab = CGPoint(x: 60, y: 340)
+        let at150 = ViewerMath.dismissDragPose(container: container, grab: grab, translation: CGSize(width: 0, height: 150))
+        #expect(abs(at150.apply(to: media, container: container).minX - 6.0) < 0.5)
+        let at250 = ViewerMath.dismissDragPose(container: container, grab: grab, translation: CGSize(width: 0, height: 250))
+        #expect(abs(at250.apply(to: media, container: container).minX - 11.3) < 0.5)
+        let padPose = ViewerMath.dismissDragPose(container: CGSize(width: 820, height: 1180), grab: CGPoint(x: 200, y: 400),
+                                                 translation: CGSize(width: 0, height: 350))
+        let padMedia = CGRect(x: 0, y: 282, width: 820, height: 615.5)
+        #expect(abs(padPose.apply(to: padMedia, container: CGSize(width: 820, height: 1180)).minX - 50.5) < 1)
+        // The grabbed point itself moves exactly with the finger.
+        let point = at250.apply(to: CGRect(origin: grab, size: .zero), container: container)
+        #expect(abs(point.minX - 60) < 0.001)
+        #expect(abs(point.minY - 590) < 0.001)
+        // Nothing dragged: nothing moves.
+        #expect(ViewerMath.dismissDragPose(container: container, grab: grab, translation: .zero) == .rest)
+    }
+
+    @Test func releaseFollowsTheLastDirection() {
+        func outcome(_ path: [CGFloat]) -> Bool {
+            var direction = ViewerMath.DismissDirection()
+            for y in path { direction.track(translationY: y) }
+            return direction.shouldDismiss
+        }
+        // Held still after any downward travel, or a short flick: dismiss. No distance threshold.
+        #expect(outcome([0, 10, 20]))
+        #expect(outcome([0, 5]))
+        #expect(outcome([0, 100, 190, 190, 190]))
+        // The probes made in Photos.
+        #expect(!outcome([0, 100, 200, 190, 180]))            // down 200, up 20
+        #expect(!outcome([0, 200, 195]))                      // up 5
+        #expect(outcome([0, 240, 239.5]))                     // up 0.5
+        #expect(!outcome([0, 200, 180, 183]))                 // up 20, down 3
+        #expect(outcome([0, 200, 180, 190]))                  // up 20, down 10
+        #expect(!outcome([0, 100, 50, 0, -40]))               // up to 40 above the start
+        #expect(outcome([0, 100, 0, -40, -30]))               // ...then down 10: dismisses from above
+        // A slow creep back up counts as soon as it adds up.
+        #expect(!outcome([0, 100, 99, 98, 97, 96, 95]))
+        // A fresh tracker starts downward: one drag's outcome never leaks into the next.
+        #expect(ViewerMath.DismissDirection().shouldDismiss)
+    }
+
+    @Test func flightMorphsFromFittedMediaToTheSquareCell() {
+        let container = CGSize(width: 402, height: 874)
+        let media = CGRect(x: 0, y: 324, width: 402, height: 226) // 16:9, fitted
+        let cell = CGRect(x: 134.67, y: 385.33, width: 132.67, height: 132.67)
+        let start = ViewerMath.dismissDragPose(container: container, grab: CGPoint(x: 201, y: 437),
+                                               translation: CGSize(width: 0, height: 200))
+        let from = start.apply(to: media, container: container)
+
+        // Leaves from exactly where the drag held it, unclipped.
+        let begin = ViewerMath.flight(media: media, visible: media, start: start, cell: cell, container: container, progress: 0)
+        #expect(abs(begin.pose.scale - start.scale) < 1e-9)
+        #expect(abs(begin.pose.offset.width - start.offset.width) < 1e-9)
+        #expect(abs(begin.pose.offset.height - start.offset.height) < 1e-9)
+        #expect(begin.clip == from)
+
+        // Lands exactly on the cell, the media aspect-filling it.
+        let end = ViewerMath.flight(media: media, visible: media, start: start, cell: cell, container: container, progress: 1)
+        #expect(end.clip == cell)
+        let landed = end.pose.apply(to: media, container: container)
+        #expect(abs(landed.height - cell.height) < 0.001)
+        #expect(landed.width > cell.width)
+        #expect(abs(landed.midX - cell.midX) < 0.001)
+        #expect(abs(landed.midY - cell.midY) < 0.001)
+
+        // On the way the clip moves in a straight line and the media always covers it.
+        for progress in stride(from: CGFloat(0), through: 1, by: 0.125) {
+            let step = ViewerMath.flight(media: media, visible: media, start: start, cell: cell, container: container, progress: progress)
+            let drawn = step.pose.apply(to: media, container: container)
+            #expect(drawn.insetBy(dx: -0.001, dy: -0.001).contains(step.clip))
+            #expect(abs(step.clip.width - (from.width + (cell.width - from.width) * progress)) < 0.001)
+            #expect(abs(step.clip.midY - (from.midY + (cell.midY - from.midY) * progress)) < 0.001)
+        }
+    }
+
+    @Test func flightCropMatchesMeasuredShapes() {
+        // Photos, 16:9 photo: 347x195 -> 327x189 -> 287x177 -> 250x167 -> 133x133.
+        let from = CGRect(x: 0, y: 0, width: 347, height: 195), cell = CGRect(x: 0, y: 0, width: 133, height: 133)
+        for (width, height) in [(327.0, 189.0), (287.0, 177.0), (250.0, 167.0)] {
+            let progress = (347 - width) / (347 - 133)
+            #expect(abs(ViewerMath.interpolate(from, cell, progress).height - height) < 1.5)
+        }
+        // A wide panorama grows in height while its width is cut (343x60 -> 216x87 -> 133x133).
+        let pano = CGRect(x: 0, y: 0, width: 343, height: 60)
+        let middle = ViewerMath.interpolate(pano, cell, (343.0 - 216) / (343 - 133))
+        #expect(abs(middle.height - 87) < 20)
+        #expect(middle.height > 60)
+        let container = CGSize(width: 402, height: 874)
+        let media = CGRect(x: 0, y: 403.5, width: 402, height: 67)
+        let pose = ViewerMath.fillPose(media: media, filling: CGRect(x: 100, y: 100, width: 133, height: 133), container: container)
+        #expect(abs(pose.apply(to: media, container: container).height - 133) < 0.001)
+    }
+
+    @Test func flightVelocityAndTarget() {
+        // Leaving at 600 pt/s straight toward a cell 300 pt away: two lengths per second.
+        #expect(ViewerMath.flightInitialVelocity(from: CGPoint(x: 0, y: 300), to: .zero, velocity: CGPoint(x: 0, y: -600)) == 2)
+        // Moving away from the cell counts against it; sideways motion does not count.
+        #expect(ViewerMath.flightInitialVelocity(from: CGPoint(x: 0, y: 300), to: .zero, velocity: CGPoint(x: 0, y: 600)) == -2)
+        #expect(ViewerMath.flightInitialVelocity(from: CGPoint(x: 0, y: 300), to: .zero, velocity: CGPoint(x: 500, y: 0)) == 0)
+        // Bounded, and safe when already there.
+        #expect(ViewerMath.flightInitialVelocity(from: CGPoint(x: 0, y: 10), to: .zero, velocity: CGPoint(x: 0, y: 9000)) == -10)
+        #expect(ViewerMath.flightInitialVelocity(from: .zero, to: .zero, velocity: CGPoint(x: 0, y: 900)) == 0)
+
+        let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+        #expect(ViewerMath.isFlightTarget(CGRect(x: 134, y: 385, width: 133, height: 133), in: screen))
+        #expect(ViewerMath.isFlightTarget(CGRect(x: 134, y: -40, width: 133, height: 133), in: screen))
+        #expect(!ViewerMath.isFlightTarget(CGRect(x: 134, y: -100, width: 133, height: 133), in: screen))
+        #expect(!ViewerMath.isFlightTarget(CGRect(x: 134, y: 2000, width: 133, height: 133), in: screen))
+        #expect(!ViewerMath.isFlightTarget(.zero, in: screen))
+    }
+
+    @Test func infoSwipeThresholds() {
+        // Revealing: only upward travel counts.
+        #expect(ViewerMath.shouldToggleInfo(translationY: -90, velocityY: 0, revealing: true))
+        #expect(ViewerMath.shouldToggleInfo(translationY: -30, velocityY: -900, revealing: true))
+        #expect(!ViewerMath.shouldToggleInfo(translationY: -30, velocityY: -100, revealing: true))
+        #expect(!ViewerMath.shouldToggleInfo(translationY: -10, velocityY: -2000, revealing: true))
+        #expect(!ViewerMath.shouldToggleInfo(translationY: 200, velocityY: 2000, revealing: true))
+        // Hiding: only downward travel counts.
+        #expect(ViewerMath.shouldToggleInfo(translationY: 90, velocityY: 0, revealing: false))
+        #expect(ViewerMath.shouldToggleInfo(translationY: 30, velocityY: 900, revealing: false))
+        #expect(!ViewerMath.shouldToggleInfo(translationY: -200, velocityY: -2000, revealing: false))
+
+        // The media follows the pull with resistance, in one direction only, up to a limit.
+        #expect(ViewerMath.infoDragOffset(translationY: -100, revealing: true) == -40)
+        #expect(ViewerMath.infoDragOffset(translationY: 50, revealing: true) == 0)
+        #expect(ViewerMath.infoDragOffset(translationY: -1000, revealing: true) == -80)
+        #expect(ViewerMath.infoDragOffset(translationY: 100, revealing: false) == 40)
+        #expect(ViewerMath.infoDragOffset(translationY: -50, revealing: false) == 0)
+    }
+
+    @Test func infoMediaHeightFollowsAspectWithinLimits() {
+        let screen = CGSize(width: 400, height: 800)
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 4.0 / 3) == 300)
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 3) == 200) // panorama: not thinner than 25%
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 9.0 / 16) == 384) // portrait: not taller than 48%
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: nil) == 320)
+        #expect(ViewerMath.infoMediaHeight(container: .zero, aspectRatio: 1) == 0)
     }
 
     @Test func filmstripDragMapsToIndex() {
@@ -160,29 +360,108 @@ struct ViewerFormatTests {
     @Test func infoSectionsHideEmptyRows() {
         let item = MediaItem(sourceID: UUID(), relativePath: "Trips/Iceland/IMG_1.jpg", kind: .photo, fileSize: 2_000_000, date: .now, modificationDate: .now)
         let bare = ViewerFormat.infoSections(item: item, details: nil, sourceName: nil)
-        #expect(bare.map(\.title) == ["Date", "File"])
-        #expect(bare.last?.rows.map(\.label) == ["Folder", "Kind", "Size"])
+        #expect(bare.map(\.title) == ["File"])
+        #expect(bare.last?.rows.map(\.label) == ["Folder", "Kind", "Modified"])
         #expect(bare.last?.rows.first?.value == "Trips/Iceland")
 
         var details = MediaDetails()
-        details.pixelWidth = 6000
-        details.pixelHeight = 4000
-        details.cameraModel = "X100V"
-        details.iso = 400
-        details.exposureTime = 1.0 / 500
+        details.colorProfile = "Display P3"
         details.latitude = 64.1466
         details.longitude = -21.9426
         let full = ViewerFormat.infoSections(item: item, details: details, sourceName: "SD Card")
-        #expect(full.map(\.title) == ["Date", "Camera", "Image", "Location", "File"])
-        let camera = full[1].rows
-        #expect(camera.map(\.label) == ["Camera", "Shutter Speed", "ISO"])
-        #expect(camera[1].value == "1/500 s")
-        #expect(full[3].rows.first?.value.hasSuffix("W") == true)
-        #expect(full[4].rows.first == InfoRow(label: "Drive", value: "SD Card"))
+        #expect(full.map(\.title) == ["Location", "File"])
+        #expect(full[0].rows.first?.value.hasSuffix("W") == true)
+        #expect(full[1].rows.first == InfoRow(label: "Drive", value: "SD Card"))
+        #expect(full[1].rows.map(\.label) == ["Drive", "Folder", "Kind", "Color Profile", "Modified"])
 
         // Only one of the two coordinates: no location section at all.
         details.longitude = nil
         #expect(!ViewerFormat.infoSections(item: item, details: details, sourceName: nil).contains { $0.title == "Location" })
+    }
+
+    // Fixed calendar / locale so the wording does not depend on the machine running the tests.
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        calendar.locale = Locale(identifier: "en_GB")
+        return calendar
+    }
+
+    private func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 12, _ minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    @Test func titleDateFollowsPhotosWording() {
+        let locale = Locale(identifier: "en_GB")
+        let now = date(2026, 12, 4, 17, 30) // a Friday
+        func title(_ date: Date) -> String {
+            ViewerFormat.titleDate(date, relativeTo: now, calendar: calendar, locale: locale)
+        }
+        #expect(title(date(2026, 12, 4, 0, 5)) == "Today")
+        #expect(title(date(2026, 12, 3, 23, 59)) == "Yesterday")
+        #expect(title(date(2026, 12, 2, 17, 28)) == "Wednesday")
+        #expect(title(date(2026, 11, 28)) == "Saturday") // six days back: still a weekday
+        #expect(title(date(2026, 11, 27)) == "27 November") // a week back: day and month
+        #expect(title(date(2026, 10, 30)) == "30 October")
+        #expect(title(date(2023, 3, 5)) == "5 March 2023")
+        #expect(title(date(2025, 12, 31)) == "31 December 2025")
+        // A camera clock set in the future gets a plain date, never "Today".
+        #expect(title(date(2026, 12, 5)) == "5 December")
+        #expect(title(date(2027, 1, 1)) == "1 January 2027")
+
+        #expect(ViewerFormat.titleDate(date(2023, 3, 5), relativeTo: now, calendar: calendar, locale: Locale(identifier: "en_US")) == "March 5, 2023")
+        #expect(ViewerFormat.titleTime(date(2026, 10, 30, 8, 59), calendar: calendar, locale: locale) == "08:59")
+    }
+
+    @Test func infoSummaryForPhoto() {
+        let locale = Locale(identifier: "en_GB")
+        let taken = date(2026, 10, 30, 8, 59)
+        let item = MediaItem(sourceID: UUID(), relativePath: "DCIM/IMG_0043.jpg", kind: .photo, fileSize: 58_000, date: taken,
+                             modificationDate: taken, pixelWidth: 1600, pixelHeight: 1200)
+        let bare = ViewerFormat.infoSummary(item: item, details: nil, calendar: calendar, locale: locale)
+        #expect(bare.dateLine == "Friday • 30 Oct 2026 • 08:59")
+        #expect(bare.filename == "IMG_0043.jpg")
+        #expect(bare.camera == nil)
+        #expect(bare.lens == nil)
+        #expect(bare.badges == ["JPEG"])
+        #expect(bare.specs.hasPrefix("1.9 MP • 1600 × 1200 • "))
+        #expect(bare.exposure.isEmpty)
+
+        var details = MediaDetails()
+        details.cameraMake = "Shoebox"
+        details.cameraModel = "SampleCam 1"
+        details.lensModel = "Sample Lens 24mm"
+        details.iso = 100
+        details.focalLength = 24
+        details.aperture = 1.8
+        details.exposureTime = 1.0 / 120
+        details.captureDate = date(2023, 3, 5, 15, 45)
+        let full = ViewerFormat.infoSummary(item: item, details: details, calendar: calendar, locale: locale)
+        #expect(full.dateLine == "Sunday • 5 Mar 2023 • 15:45") // the EXIF date wins over the file's
+        #expect(full.camera == "Shoebox SampleCam 1")
+        #expect(full.lens == "Sample Lens 24mm")
+        #expect(full.exposure == ["ISO 100", "24 mm", "ƒ/1.8", "1/120 s"])
+    }
+
+    @Test func infoSummaryForVideo() {
+        let item = MediaItem(sourceID: UUID(), relativePath: "Videos/clip.mov", kind: .video, fileSize: 1_000_000, date: date(2026, 12, 2),
+                             modificationDate: .now, pixelWidth: 1280, pixelHeight: 720, duration: 6)
+        let bare = ViewerFormat.infoSummary(item: item, details: nil, calendar: calendar, locale: Locale(identifier: "en_GB"))
+        #expect(bare.badges == ["MOV"])
+        #expect(bare.specs.hasPrefix("720p • 1280 × 720 • "))
+        #expect(bare.exposure == ["0:06"])
+
+        var details = MediaDetails()
+        details.videoCodec = "H.264"
+        details.frameRate = 15
+        let full = ViewerFormat.infoSummary(item: item, details: details, calendar: calendar, locale: Locale(identifier: "en_GB"))
+        #expect(full.badges == ["H.264"])
+        #expect(full.exposure == ["15 fps", "0:06"])
+
+        #expect(ViewerFormat.videoResolution(width: 2160, height: 3840) == "4K")
+        #expect(ViewerFormat.videoResolution(width: 640, height: 360) == nil)
+        #expect(ViewerFormat.formatBadge(filename: "a.HEIC") == "HEIC")
+        #expect(ViewerFormat.formatBadge(filename: "noextension") == nil)
     }
 }
 
@@ -244,5 +523,39 @@ struct ViewerModelTests {
         #endif
         model.step(by: 1)
         #expect(!model.isZoomed)
+    }
+
+    @Test func stackedInfoKeepsTheChrome() {
+        let items = makeItems(2)
+        let model = ViewerModel()
+        model.setItems(items, preferredID: items[0].id)
+
+        // Info beside the media (iPad, Mac): a tap still toggles the chrome.
+        model.showInfo = true
+        model.toggleChrome()
+        #expect(!model.chromeVisible)
+        model.toggleChrome()
+
+        // Info stacked under the media (portrait iPhone): a tap on the media does nothing.
+        model.infoIsInline = true
+        #expect(model.infoCoversChrome)
+        model.toggleChrome()
+        #expect(model.chromeVisible)
+
+        model.showInfo = false
+        #expect(!model.infoCoversChrome)
+        model.toggleChrome()
+        #expect(!model.chromeVisible)
+    }
+
+    @Test func videosStartMutedAndUnmutingSticks() {
+        let model = ViewerModel()
+        #expect(model.videosMuted)
+        model.toggleMuted()
+        #expect(!model.videosMuted)
+        // Paging does not reset the choice.
+        model.setItems(makeItems(3), preferredID: nil)
+        model.step(by: 1)
+        #expect(!model.videosMuted)
     }
 }

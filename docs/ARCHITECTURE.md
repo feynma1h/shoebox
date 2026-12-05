@@ -82,5 +82,15 @@ Environment variables, compiled out of release builds:
   The sandboxed Mac app can only read paths inside its own container this way
   (`~/Library/Containers/com.feynmath.shoebox/Data/tmp/...`).
 - `SHOEBOX_DEBUG_OPEN=<filename fragment>` — opens the viewer on the first matching item.
+- `SHOEBOX_DEBUG_TRACE=1` — prints the viewer's swipe-down dismissal and the grid's scrolling to
+  standard output (`xcrun simctl launch --console-pty …` shows it), for scripted checks.
+- `SHOEBOX_DEBUG_SLOW=<factor>` — stretches the swipe-down flight and spring-back, so a scripted
+  touch can land in the middle of them.
+- `SHOEBOX_DEBUG_LOAD_DELAY=<seconds>` — holds back the viewer's photo and poster loading, as a
+  slow drive would.
+- `SHOEBOX_DEBUG_ZOOM_AFTER=<seconds>` — zooms a photo as a double tap would, that long after it
+  comes on screen.
+- `SHOEBOX_DEBUG_DROP=current|all` with `SHOEBOX_DEBUG_DROP_AFTER=<seconds>` — takes the current
+  item (or every item) away from an open viewer, as a file or drive disappearing would.
 - macOS: `SHOEBOX_DEBUG_ACTIONS=right,info,dblclick@0.3:0.5,drag,click,esc,space` replays input
   events inside the app for scripted screenshots (see `Shoebox/Features/Viewer/ViewerDebugHooks.swift`).

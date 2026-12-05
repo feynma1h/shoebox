@@ -18,7 +18,14 @@ struct MediaViewerView: View {
 
     @Environment(Library.self) private var library
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
     @State private var model = ViewerModel()
+    #if os(iOS)
+    @Environment(\.viewerDismissDestination) private var dismissDestination
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The pager's frame in window coordinates.
+    @State private var stageFrame: CGRect = .zero
+    #endif
 
     init(items: [MediaItem], currentID: Binding<MediaItem.ID>, onClose: @escaping () -> Void) {
         self.items = items
@@ -38,20 +45,28 @@ struct MediaViewerView: View {
         ItemsSignature(count: items.count, first: items.first?.id, last: items.last?.id, revision: library.revision)
     }
 
-    /// Inspector beside the media on Mac and regular-width iPad; a sheet on iPhone.
+    /// Where the info goes, as in Photos: beside the media on Mac, iPad and a landscape
+    /// iPhone; under it on a portrait iPhone.
     private var usesSidePanel: Bool {
         #if os(macOS)
         true
         #else
-        horizontalSizeClass == .regular
+        horizontalSizeClass == .regular || verticalSizeClass == .compact
         #endif
     }
 
-    private var dismissProgress: CGFloat {
-        ViewerMath.dismissProgress(translationY: model.dismissTranslation.height)
+    private var sidePanelWidth: CGFloat {
+        #if os(iOS)
+        if horizontalSizeClass != .regular { return 340 }
+        #endif
+        return 320
     }
 
-    private var chromeShown: Bool { model.chromeVisible && !model.isDismissDragging }
+    /// Info stacked under the media (portrait iPhone).
+    private var inlineInfoShown: Bool { model.showInfo && !usesSidePanel }
+
+    /// The stacked info panel always comes with the chrome: it holds the way back out.
+    private var chromeShown: Bool { model.chromeVisible || inlineInfoShown }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -59,24 +74,17 @@ struct MediaViewerView: View {
             if model.showInfo, usesSidePanel, let item = model.currentItem {
                 Divider()
                 InfoPanelView(item: item)
-                    .frame(width: 320)
-                    .opacity(1 - dismissProgress)
+                    .frame(width: sidePanelWidth)
+                    .dismissFade(.background, model.dismissal)
                     .transition(.move(edge: .trailing))
             }
         }
         .environment(model)
         #if os(iOS)
-        .sheet(isPresented: Binding(get: { model.showInfo && !usesSidePanel }, set: { model.showInfo = $0 })) {
-            if let item = model.currentItem {
-                InfoPanelView(item: item)
-                    .environment(library)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-        }
-        .statusBarHidden(!chromeShown)
+        // Photos hides the status bar under its info as well: the media runs to the top edge.
+        .statusBarHidden(!chromeShown || inlineInfoShown)
         .persistentSystemOverlays(chromeShown ? .automatic : .hidden)
-        // Lets the grid show through while the viewer is dragged down to dismiss.
+        // The viewer draws its own background, which a swipe down fades to reveal the grid.
         .presentationBackground(.clear)
         #else
         .toolbar { ViewerToolbar(model: model, onClose: onClose) }
@@ -84,6 +92,18 @@ struct MediaViewerView: View {
         #if DEBUG && os(macOS)
         .task { await ViewerDebugHooks.runActionsIfRequested() }
         #endif
+        #if DEBUG
+        .task {
+            // Test hook: the current item (or every item) disappears from under the viewer.
+            guard let drop = DebugHooks.drop else { return }
+            try? await Task.sleep(for: .seconds(DebugHooks.dropAfter))
+            guard !Task.isCancelled else { return }
+            let remaining = drop == "all" ? [] : items.filter { $0.id != model.currentItem?.id }
+            DebugHooks.trace("drop \(drop): \(items.count) -> \(remaining.count) items, phase=\(model.dismissal.phase)")
+            if !model.setItems(remaining, preferredID: currentID) { closeWithNothingLeft() }
+        }
+        #endif
+        .onChange(of: usesSidePanel, initial: true) { model.infoIsInline = !usesSidePanel }
         .onAppear { applyItems() }
         .onDisappear { model.releasePlayback() }
         .onChange(of: itemsSignature) { applyItems() }
@@ -97,8 +117,8 @@ struct MediaViewerView: View {
         ZStack {
             // Photos-style: system background with the chrome up, black when immersive.
             Rectangle()
-                .fill(model.chromeVisible ? AnyShapeStyle(.background) : AnyShapeStyle(Color.black))
-                .opacity(1 - dismissProgress)
+                .fill(chromeShown ? AnyShapeStyle(.background) : AnyShapeStyle(Color.black))
+                .dismissFade(.background, model.dismissal)
                 .ignoresSafeArea()
 
             #if os(macOS)
@@ -108,7 +128,7 @@ struct MediaViewerView: View {
                 ZStack {
                     if model.currentItem != nil {
                         ViewerPager(model: model, library: library, currentID: model.currentItem?.id,
-                                    itemsVersion: model.itemsVersion, onClose: onClose)
+                                    itemsVersion: model.itemsVersion)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -119,29 +139,128 @@ struct MediaViewerView: View {
                 }
             }
             #else
-            if model.currentItem != nil {
-                ViewerPager(model: model, library: library, currentID: model.currentItem?.id,
-                            itemsVersion: model.itemsVersion, onClose: onClose)
-                    .scaleEffect(1 - 0.3 * dismissProgress)
-                    .offset(model.dismissTranslation)
-                    .ignoresSafeArea()
+            if let item = model.currentItem {
+                GeometryReader { proxy in
+                    // Swiping up (or the info button) on a portrait iPhone moves the media to
+                    // the top of the screen and brings the info up underneath it.
+                    let mediaHeight = inlineInfoShown
+                        ? ViewerMath.infoMediaHeight(container: proxy.size, aspectRatio: aspectRatio(of: item))
+                        : proxy.size.height
+                    let pagerFrame = CGRect(origin: proxy.frame(in: .global).origin,
+                                            size: CGSize(width: proxy.size.width, height: mediaHeight))
+                    ZStack(alignment: .top) {
+                        ViewerPager(model: model, library: library, currentID: item.id,
+                                    itemsVersion: model.itemsVersion) { dismiss, velocity in
+                            endDismissDrag(dismiss: dismiss, velocity: velocity, item: item)
+                        }
+                            .frame(height: mediaHeight)
+                            .clipped()
+                            .offset(y: model.infoDragOffset)
+                            .modifier(dismissPose(of: item, in: pagerFrame))
+                            .opacity(model.dismissal.phase == .fading ? 1 - model.dismissal.flightProgress : 1)
+                            .allowsHitTesting(!model.dismissal.isLeaving)
+                        if inlineInfoShown {
+                            InfoPanelView(item: item)
+                                .contentMargins(.top, 12, for: .scrollContent)
+                                .contentMargins(.bottom, 32, for: .scrollContent)
+                                .padding(.top, mediaHeight)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
+                    }
+                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                    .onChange(of: pagerFrame, initial: true) {
+                        stageFrame = pagerFrame
+                        // Rotated or resized under the finger: the drag no longer means
+                        // what it did, so it is taken back.
+                        model.cancelDismissDrag()
+                    }
+                }
+                .ignoresSafeArea()
             }
 
-            ViewerChrome(model: model, onClose: onClose)
+            // The bars fade with the distance dragged, not on a timer.
+            ViewerChrome(model: model, onClose: close)
+                .dismissFade(.bars, model.dismissal)
                 .opacity(chromeShown ? 1 : 0)
-                .allowsHitTesting(chromeShown)
-                .accessibilityHidden(!chromeShown)
+                .allowsHitTesting(chromeShown && !model.dismissal.isActive)
+                .accessibilityHidden(!chromeShown || model.dismissal.isActive)
             #endif
 
-            ViewerKeyCommands(model: model, onClose: onClose)
+            ViewerKeyCommands(model: model, onClose: close)
         }
         .animation(.easeInOut(duration: 0.2), value: chromeShown)
         .animation(.easeInOut(duration: 0.2), value: model.chromeVisible)
     }
 
+    #if os(iOS)
+    private func aspectRatio(of item: MediaItem) -> CGFloat? {
+        guard let width = item.pixelWidth, let height = item.pixelHeight, width > 0, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
+    }
+    #endif
+
     private func applyItems() {
         // The current item's drive may have been unplugged: the model moves to the
         // nearest survivor, or reports that nothing is left.
-        if !model.setItems(items, preferredID: currentID) { onClose() }
+        if !model.setItems(items, preferredID: currentID) { closeWithNothingLeft() }
+    }
+
+    private func closeWithNothingLeft() {
+        #if os(iOS)
+        // Mid-swipe the media is off its resting place, where the presenter's own closing
+        // animation cannot start from: leave at once instead.
+        if model.dismissal.isActive, let remove = dismissDestination.removeImmediately {
+            remove()
+            return
+        }
+        #endif
+        onClose()
+    }
+
+    /// The close button and the Esc key. Nothing to do once a swipe is taking the viewer away.
+    private func close() {
+        guard !model.dismissal.isActive else { return }
+        onClose()
     }
 }
+
+#if os(iOS)
+// MARK: - Swipe down to dismiss
+
+private extension MediaViewerView {
+    /// Where the media sits in the pager when nothing was measured on the page itself.
+    func fallbackMediaRect(of item: MediaItem, in size: CGSize) -> CGRect {
+        let fitted = ViewerMath.fittedSize(content: CGSize(width: aspectRatio(of: item) ?? 1, height: 1), in: size)
+        return CGRect(x: (size.width - fitted.width) / 2, y: (size.height - fitted.height) / 2,
+                      width: fitted.width, height: fitted.height)
+    }
+
+    /// Size, place and clipping of the pager for the state of the swipe-down dismissal.
+    /// - Parameter frame: the pager's frame at rest, in window coordinates.
+    func dismissPose(of item: MediaItem, in frame: CGRect) -> DismissPoseEffect {
+        let dismissal = model.dismissal
+        let media = dismissal.mediaRect ?? fallbackMediaRect(of: item, in: frame.size)
+        return DismissPoseEffect(
+            translation: dismissal.translation,
+            progress: dismissal.flightProgress,
+            grab: dismissal.grab,
+            container: frame.size,
+            media: media,
+            visible: dismissal.visibleRect ?? media,
+            cell: dismissal.phase == .flying ? dismissal.cell?.offsetBy(dx: -frame.minX, dy: -frame.minY) : nil
+        )
+    }
+
+    func endDismissDrag(dismiss: Bool, velocity: CGPoint, item: MediaItem) {
+        guard dismiss, let remove = dismissDestination.removeImmediately else {
+            model.cancelDismissDrag(velocity: velocity)
+            // No way to leave without the presenter's own animation: it starts from rest.
+            if dismiss { onClose() }
+            return
+        }
+        model.commitDismissDrag(velocity: velocity, stage: stageFrame,
+                                fallbackMedia: fallbackMediaRect(of: item, in: stageFrame.size),
+                                cell: dismissDestination.cellFrame(), reduceMotion: reduceMotion, remove: remove)
+    }
+}
+#endif

@@ -151,6 +151,13 @@ private extension View {
                 appState.closeViewer()
             }
             .environment(library)
+            .environment(\.viewerDismissDestination, ViewerDismissDestination(
+                cellFrame: { appState.viewerCellFrame },
+                removeImmediately: { appState.closeViewer(animated: false) }
+            ))
+            // The viewer has its own swipe down; the system's pull-down (which shrinks the
+            // whole viewer into a card) would run on top of it.
+            .interactiveDismissDisabled()
             .navigationTransition(.zoom(sourceID: appState.viewerCurrentID, in: namespace))
         }
         #else

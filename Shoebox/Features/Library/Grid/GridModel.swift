@@ -13,6 +13,7 @@ nonisolated struct GridSection: Identifiable, Sendable, Equatable {
 nonisolated struct GridQuery: Hashable, Sendable {
     var scope: LibraryScope
     var filter: MediaFilter
+    var sort: MediaSort = .oldestFirst
     var grouping: GridGrouping
     var search: String
 }
@@ -54,7 +55,9 @@ final class GridModel {
 
     func reload(from library: Library, query: GridQuery) async {
         let base = library.items(in: query.scope, filter: query.filter)
-        let (items, sections) = await Self.build(items: base, grouping: query.grouping, search: query.search)
+        let (items, sections) = await Self.build(
+            items: base, sort: query.sort, grouping: query.grouping, search: query.search
+        )
         guard !Task.isCancelled else { return }
         let token = snapshot.query == query ? snapshot.resetToken : snapshot.resetToken + 1
         snapshot = GridSnapshot(query: query, items: items, sections: sections, resetToken: token)
@@ -64,6 +67,7 @@ final class GridModel {
     @concurrent
     nonisolated static func build(
         items: [MediaItem],
+        sort: MediaSort = .oldestFirst,
         grouping: GridGrouping,
         search: String
     ) async -> ([MediaItem], [GridSection]) {
@@ -77,26 +81,24 @@ final class GridModel {
         }
         guard !items.isEmpty else { return ([], []) }
 
-        // The library hands items back oldest-first; be defensive, since the
-        // sections below rely on it.
-        var isSorted = true
-        for index in 1..<items.count where items[index].date < items[index - 1].date {
-            isSorted = false
-            break
-        }
-        if !isSorted { items.sort { $0.date < $1.date } }
+        // The library hands items back oldest-first, which makes the default
+        // order free; the others are derived here, off the main actor. The
+        // sections below rely on the items being in the chosen order.
+        items = sort.sorted(items)
+        if Task.isCancelled { return ([], []) }
 
-        guard let component = grouping.calendarComponent else {
+        // Date sections only mean something in a chronological order.
+        guard sort.groupsByDate, let component = grouping.calendarComponent else {
             return (items, [GridSection(id: "all", title: "", range: 0..<items.count)])
         }
 
         let calendar = Calendar.current
         var sections: [GridSection] = []
         var sectionStart = 0
-        var interval = calendar.dateInterval(of: component, for: items[0].date)
+        var interval = calendar.dateInterval(of: component, for: sort.sectionDate(of: items[0]))
 
         func close(at end: Int) {
-            let date = interval?.start ?? items[sectionStart].date
+            let date = interval?.start ?? sort.sectionDate(of: items[sectionStart])
             sections.append(GridSection(
                 id: "\(grouping.rawValue)-\(Int(date.timeIntervalSinceReferenceDate))",
                 title: title(for: date, grouping: grouping),
@@ -106,7 +108,7 @@ final class GridModel {
 
         for index in 1..<items.count {
             if index % 4096 == 0, Task.isCancelled { return ([], []) }
-            let date = items[index].date
+            let date = sort.sectionDate(of: items[index])
             if let interval, date >= interval.start, date < interval.end { continue }
             close(at: index)
             sectionStart = index

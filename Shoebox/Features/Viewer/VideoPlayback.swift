@@ -2,7 +2,8 @@ import AVFoundation
 import Observation
 import SwiftUI
 
-/// Owns the AVPlayer for the video currently on screen.
+/// Owns the AVPlayer for the video currently on screen. The video loops until the
+/// user pauses it or pages away.
 ///
 /// Privacy: playback is strictly local. External playback (AirPlay video) is
 /// switched off on the player, and the viewer draws its own transport controls
@@ -14,13 +15,16 @@ final class VideoPlayback {
     let player: AVPlayer
 
     private(set) var isPlaying = false
-    /// The user has played or scrubbed, so the live frame (not the poster) should show.
+    /// Playback or scrubbing has begun, so the live frame is drawn over the poster.
     private(set) var hasStarted = false
     private(set) var duration: Double
     private(set) var currentTime: Double = 0
     private(set) var failed = false
-    var isMuted = false {
-        didSet { player.isMuted = isMuted }
+    var isMuted: Bool {
+        didSet {
+            player.isMuted = isMuted
+            if isPlaying { applyAudioSession() }
+        }
     }
 
     @ObservationIgnored private var timeObserver: Any?
@@ -30,14 +34,17 @@ final class VideoPlayback {
     @ObservationIgnored private var resumeAfterScrub = false
     @ObservationIgnored private var isScrubbing = false
 
-    init(item: MediaItem, url: URL) {
+    init(item: MediaItem, url: URL, muted: Bool = true) {
         itemID = item.id
+        isMuted = muted
         duration = item.duration ?? 0
         // Local file only: never follow references a movie file may carry to other files or URLs.
         let asset = AVURLAsset.localOnly(url: url)
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         player.allowsExternalPlayback = false
-        player.actionAtItemEnd = .pause
+        player.isMuted = muted
+        // The end of the item is handled in `didPlayToEnd`, which loops.
+        player.actionAtItemEnd = .none
         #if os(iOS)
         player.usesExternalPlaybackWhileExternalScreenIsActive = false
         player.audiovisualBackgroundPlaybackPolicy = .pauses
@@ -79,10 +86,7 @@ final class VideoPlayback {
 
     func play() {
         guard !failed else { return }
-        #if os(iOS)
-        // An explicit tap on Play should be audible even with the ring switch off, like Photos.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
-        #endif
+        applyAudioSession()
         if isAtEnd {
             player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
             currentTime = 0
@@ -147,10 +151,31 @@ final class VideoPlayback {
         player.replaceCurrentItem(with: nil)
     }
 
+    /// Muted playback (how every video starts) must not stop the user's music, so it uses
+    /// the ambient category. Unmuting is an explicit request for sound: that is audible even
+    /// with the ring switch off.
+    private func applyAudioSession() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        if isMuted {
+            try? session.setCategory(.ambient, mode: .default, options: .mixWithOthers)
+        } else {
+            try? session.setCategory(.playback, mode: .moviePlayback)
+        }
+        #endif
+    }
+
+    /// Loops: back to the first frame and keep going.
     private func didPlayToEnd() {
         guard timeObserver != nil else { return }
-        isPlaying = false
-        if duration > 0 { currentTime = duration }
+        guard !isScrubbing else {
+            // Dragged to the very end: stay there until the finger lifts.
+            if duration > 0 { currentTime = duration }
+            return
+        }
+        currentTime = 0
+        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        if isPlaying { player.play() }
     }
 
     /// Keeps `isPlaying` honest when playback stops for reasons other than our own buttons

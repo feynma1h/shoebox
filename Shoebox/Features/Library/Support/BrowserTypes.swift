@@ -107,12 +107,46 @@ nonisolated enum ThumbnailTier {
 
 nonisolated enum StorageKeys {
     static let grouping = "grid.grouping"
+    static let sort = "grid.sort"
     static let includeSubfolders = "folders.includeSubfolders"
 }
 
 extension EnvironmentValues {
     /// Namespace linking grid cells to the viewer's zoom transition (iOS).
     @Entry var thumbnailNamespace: Namespace.ID?
+}
+
+extension MediaSort {
+    var title: LocalizedStringKey {
+        switch self {
+        case .oldestFirst: "Oldest First"
+        case .newestFirst: "Newest First"
+        case .recentlyModified: "Recently Modified"
+        case .name: "Name"
+        }
+    }
+
+    /// One-word label for the icon row at the top of the sort menu.
+    var shortTitle: LocalizedStringKey {
+        switch self {
+        case .oldestFirst: "Oldest"
+        case .newestFirst: "Newest"
+        case .recentlyModified: "Modified"
+        case .name: "Name"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .oldestFirst: "arrow.up"
+        case .newestFirst: "arrow.down"
+        case .recentlyModified: "clock"
+        case .name: "textformat"
+        }
+    }
+
+    /// Whether a page in this order opens at its end, on the newest items, like the Photos library.
+    var endsAtNewest: Bool { self == .oldestFirst }
 }
 
 extension MediaFilter {

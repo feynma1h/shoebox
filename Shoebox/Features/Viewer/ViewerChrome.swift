@@ -1,8 +1,9 @@
 import SwiftUI
 
 #if os(iOS)
-/// The auto-hiding bars drawn over the media: close / title / info on top,
-/// video transport, filmstrip and position at the bottom.
+/// The auto-hiding controls drawn over the media, arranged like Photos: back button,
+/// date / time capsule and info button on top; video transport, filmstrip and position
+/// at the bottom. Read-only app: no share, favourite, edit or delete.
 struct ViewerChrome: View {
     let model: ViewerModel
     let onClose: () -> Void
@@ -11,52 +12,52 @@ struct ViewerChrome: View {
         VStack(spacing: 0) {
             topBar
             Spacer(minLength: 0)
-            ViewerBottomBar(model: model)
+            // With the info panel stacked under the media, the panel takes this space.
+            if !model.infoCoversChrome {
+                ViewerBottomBar(model: model)
+                    .transition(.opacity)
+            }
         }
     }
 
     private var topBar: some View {
-        HStack(spacing: 12) {
-            Button(action: onClose) {
-                Image(systemName: "chevron.backward")
-                    .font(.system(size: 17, weight: .semibold))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Close")
-
-            Spacer(minLength: 0)
-
-            Button {
-                withAnimation(.snappy(duration: 0.25)) { model.showInfo.toggle() }
-            } label: {
-                Image(systemName: model.showInfo ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 18, weight: .regular))
-                    .frame(width: 36, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Info")
-            .accessibilityValue(model.showInfo ? "Shown" : "Hidden")
-        }
-        .buttonStyle(.borderless)
-        .overlay {
-            if let item = model.currentItem {
-                VStack(spacing: 1) {
-                    Text(item.date.formatted(date: .long, time: .shortened))
-                        .font(.subheadline.weight(.semibold))
-                    Text(item.filename)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        GlassEffectContainer {
+            HStack(spacing: 12) {
+                Button(action: onClose) {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 17, weight: .semibold))
+                        .frame(width: 30, height: 30)
                 }
-                .lineLimit(1)
-                .padding(.horizontal, 52)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+                .accessibilityLabel("Close")
+
+                Spacer(minLength: 0)
+
+                Button {
+                    withAnimation(.snappy(duration: 0.3)) { model.showInfo.toggle() }
+                } label: {
+                    Image(systemName: model.showInfo ? "info.circle.fill" : "info.circle")
+                        .font(.system(size: 19, weight: .regular))
+                        .frame(width: 30, height: 30)
+                }
+                .accessibilityLabel("Info")
+                .accessibilityValue(model.showInfo ? "Shown" : "Hidden")
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .overlay {
+                // Photos drops the title while its info is up: the date is in the panel then.
+                if let item = model.currentItem, !model.infoCoversChrome {
+                    ViewerTitle(date: item.date)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 6)
+                        .glassEffect(.regular, in: .capsule)
+                        .padding(.horizontal, 58)
+                        .transition(.opacity)
+                }
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .background(.bar)
     }
 }
 
@@ -77,17 +78,8 @@ struct ViewerToolbar: ToolbarContent {
 
         ToolbarItem(placement: .principal) {
             if let item = model.currentItem {
-                VStack(spacing: 1) {
-                    Text(item.date.formatted(date: .long, time: .shortened))
-                        .font(.subheadline.weight(.semibold))
-                    Text(item.filename)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .lineLimit(1)
-                .padding(.horizontal, 12)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
+                ViewerTitle(date: item.date)
+                    .padding(.horizontal, 12)
             }
         }
         .sharedBackgroundVisibility(.hidden)
@@ -105,19 +97,51 @@ struct ViewerToolbar: ToolbarContent {
 }
 #endif
 
+/// The two lines above the media, as in Photos: when it was taken ("Today", "Wednesday",
+/// "30 October", "5 March 2023") over the time of day. The file name is in the info panel.
+struct ViewerTitle: View {
+    let date: Date
+
+    var body: some View {
+        // Re-evaluated at least once a minute, so "Today" turns into "Yesterday" at midnight.
+        TimelineView(.everyMinute) { context in
+            VStack(spacing: 0) {
+                Text(ViewerFormat.titleDate(date, relativeTo: context.date))
+                    .font(.subheadline.weight(.semibold))
+                Text(ViewerFormat.titleTime(date))
+                    .font(.caption)
+            }
+            .lineLimit(1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// Video transport, filmstrip and position. Overlaid on the media on iOS; a strip
 /// below it on the Mac, so a fitted photo is never partly covered.
 struct ViewerBottomBar: View {
     let model: ViewerModel
 
+    /// Swiping the viewer down takes the filmstrip away first on an iPhone; on an iPad
+    /// it goes with the rest of the bars.
+    private static var filmstripFadesWithBars: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        true
+        #endif
+    }
+
     var body: some View {
             VStack(spacing: 6) {
                 if model.currentItem?.kind == .video, let playback = model.playback, !playback.failed {
-                    VideoTransportBar(playback: playback)
+                    VideoTransportBar(playback: playback, onToggleMute: { model.toggleMuted() })
                         .padding(.horizontal, 16)
                         .frame(maxWidth: 640)
                 }
                 FilmstripView(model: model)
+                    .dismissFade(.filmstrip(fadesWithBars: Self.filmstripFadesWithBars), model.dismissal)
                 Text(ViewerFormat.position(index: model.index, count: model.count))
                     .font(.caption2)
                     .monospacedDigit()
@@ -134,6 +158,7 @@ struct ViewerBottomBar: View {
 /// no AirPlay route picker, Picture in Picture or sharing can appear here.
 struct VideoTransportBar: View {
     let playback: VideoPlayback
+    let onToggleMute: () -> Void
 
     var body: some View {
         HStack(spacing: 12) {
@@ -166,7 +191,7 @@ struct VideoTransportBar: View {
                 .foregroundStyle(.secondary)
 
             Button {
-                playback.isMuted.toggle()
+                onToggleMute()
             } label: {
                 Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 15))

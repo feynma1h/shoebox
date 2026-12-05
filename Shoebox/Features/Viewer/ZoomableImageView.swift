@@ -23,7 +23,22 @@ struct ZoomableImageView: UIViewRepresentable {
         view.onZoomChange = onZoomChange
         view.display(image, fullPixelSize: fullPixelSize ?? CGSize(width: image.width, height: image.height))
         if !isCurrent { view.resetZoom() }
+        #if DEBUG
+        if isCurrent, let delay = DebugHooks.zoomAfter, !context.coordinator.didScheduleZoom {
+            context.coordinator.didScheduleZoom = true
+            Task { [weak view] in
+                try? await Task.sleep(for: .seconds(delay))
+                view?.debugToggleZoom()
+            }
+        }
+        #endif
     }
+
+    #if DEBUG
+    final class Coordinator { var didScheduleZoom = false }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    #endif
 }
 
 final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
@@ -132,6 +147,49 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         if imageView.center != center { imageView.center = center }
     }
 
+    // MARK: Geometry for the swipe-down dismissal
+
+    /// While the viewer is being swiped away the photo takes no panning, pinching or
+    /// tapping of its own (a second finger could otherwise zoom it under the first).
+    var isFrozen = false {
+        didSet {
+            isScrollEnabled = !isFrozen
+            pinchGestureRecognizer?.isEnabled = !isFrozen
+        }
+    }
+
+    /// There is more of the zoomed image above what is shown, so a downward drag pans it.
+    var canScrollUp: Bool { contentOffset.y > 0.5 }
+
+    /// Stops any scrolling in progress and returns to the nearest resting offset.
+    func settleContentOffset() {
+        let rest = CGPoint(x: min(max(contentOffset.x, 0), max(0, contentSize.width - bounds.width)),
+                           y: min(max(contentOffset.y, 0), max(0, contentSize.height - bounds.height)))
+        setContentOffset(rest, animated: false)
+    }
+
+    /// In this view's own coordinates: where the image sits when not zoomed, and where
+    /// it is drawn now. Nil before the first image is laid out.
+    var imageRects: (fitted: CGRect, visible: CGRect)? {
+        let fitted = imageView.bounds.size
+        guard fitted.width > 0, fitted.height > 0 else { return nil }
+        let origin = CGPoint(x: bounds.minX + (bounds.width - fitted.width) / 2,
+                             y: bounds.minY + (bounds.height - fitted.height) / 2)
+        return (CGRect(origin: origin, size: fitted), imageView.frame)
+    }
+
+    /// Returns to the fitted size quickly, alongside the flight into the grid cell.
+    func zoomOutForDismissal(duration: TimeInterval) {
+        guard zoomScale != 1 else { return }
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.isAdjusting = true
+            self.zoomScale = 1
+            self.contentOffset = .zero
+            self.centerContent()
+            self.isAdjusting = false
+        }
+    }
+
     // MARK: UIScrollViewDelegate
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { imageView }
@@ -143,17 +201,31 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     // MARK: Gestures
 
-    @objc private func handleSingleTap() { onSingleTap() }
+    @objc private func handleSingleTap() {
+        if !isFrozen { onSingleTap() }
+    }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        if !isFrozen { toggleZoom(at: recognizer.location(in: imageView)) }
+    }
+
+    private func toggleZoom(at point: CGPoint) {
+        guard !isFrozen else { return }
         if zoomScale > 1.01 {
             setZoomScale(1, animated: true)
         } else {
             let target = ViewerMath.doubleTapZoom(fittedSize: imageView.bounds.size, container: bounds.size, maximum: maximumZoomScale)
-            let point = recognizer.location(in: imageView)
             zoom(to: ViewerMath.zoomRect(center: point, scale: target, container: bounds.size), animated: true)
         }
     }
+
+    #if DEBUG
+    /// Test hook: the double-tap zoom, for scripts that cannot tap twice quickly enough.
+    func debugToggleZoom() {
+        DebugHooks.trace("debug double-tap zoom from \(zoomScale)")
+        toggleZoom(at: CGPoint(x: imageView.bounds.midX, y: imageView.bounds.midY))
+    }
+    #endif
 }
 
 #elseif os(macOS)

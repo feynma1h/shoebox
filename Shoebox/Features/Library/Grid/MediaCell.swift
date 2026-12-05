@@ -7,6 +7,7 @@ struct GridRowView: View {
     let columns: Int
     let side: CGFloat
     let pixelSize: Int
+    let gridID: UUID
     let selectedID: MediaItem.ID?
     let onOpen: (MediaItem) -> Void
     let onSelect: (MediaItem) -> Void
@@ -17,6 +18,7 @@ struct GridRowView: View {
                 MediaCell(
                     item: item,
                     pixelSize: pixelSize,
+                    gridID: gridID,
                     isSelected: item.id == selectedID,
                     onOpen: { onOpen(item) },
                     onSelect: { onSelect(item) }
@@ -31,6 +33,7 @@ struct GridRowView: View {
 struct MediaCell: View {
     let item: MediaItem
     let pixelSize: Int
+    let gridID: UUID
     let isSelected: Bool
     let onOpen: () -> Void
     let onSelect: () -> Void
@@ -39,15 +42,32 @@ struct MediaCell: View {
     @Environment(Library.self) private var library
     @Environment(\.thumbnailNamespace) private var namespace
     @State private var isHovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ThumbnailView(item: item, pixelSize: pixelSize)
-            .overlay(alignment: .bottomTrailing) {
-                if item.kind == .video { VideoBadge(duration: item.duration) }
+        let isInViewer = appState.isViewerItem(item.id, inGrid: gridID)
+        thumbnail
+            .zoomTransitionSource(id: item.id, in: namespace)
+            .overlay {
+                // The viewer has taken the item out of its cell, as in Photos: the cell is
+                // empty while the viewer shows the item. The zoom transition hides the cell
+                // it opened from by itself, and goes on hiding it after the viewer has
+                // paged elsewhere. From then on the grid takes over: the current item's
+                // cell is covered (covered, not hidden: the transition will not zoom back
+                // into a source it cannot see), and the cell left behind gets its picture
+                // back as a copy laid over it. (With Reduce Motion the viewer fades in and
+                // out over the grid, and nothing is emptied.)
+                if isInViewer, appState.viewerHasPaged, !reduceMotion {
+                    Rectangle().fill(.background)
+                } else if appState.isLeftBehindByViewer(item.id, inGrid: gridID) {
+                    thumbnail
+                }
             }
             .overlay { highlight }
             .contentShape(.rect)
-            .zoomTransitionSource(id: item.id, in: namespace)
+            .viewerCellFrameReporting(isActive: isInViewer) { frame, reporter in
+                appState.reportViewerCell(frame: frame, for: item.id, reporter: reporter)
+            }
             .cellGestures(onOpen: onOpen, onSelect: onSelect)
             #if os(macOS)
             .onHover { isHovering = $0 }
@@ -57,6 +77,13 @@ struct MediaCell: View {
             .accessibilityLabel(accessibilityLabel)
             .accessibilityAddTraits(isSelected ? [.isButton, .isImage, .isSelected] : [.isButton, .isImage])
             .accessibilityAction { onOpen() }
+    }
+
+    private var thumbnail: some View {
+        ThumbnailView(item: item, pixelSize: pixelSize)
+            .overlay(alignment: .bottomTrailing) {
+                if item.kind == .video { VideoBadge(duration: item.duration) }
+            }
     }
 
     @ViewBuilder
@@ -122,6 +149,21 @@ struct VideoBadge: View {
     }
 }
 
+#if os(iOS)
+private struct ViewerCellFrameReporter: View {
+    let report: (CGRect?, UUID) -> Void
+    @State private var id = UUID()
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onChange(of: proxy.frame(in: .global), initial: true) { _, frame in report(frame, id) }
+                .onDisappear { report(nil, id) }
+        }
+    }
+}
+#endif
+
 private extension View {
     /// iOS: tap opens. macOS: click selects, double-click opens (like Photos).
     @ViewBuilder
@@ -132,6 +174,19 @@ private extension View {
             .simultaneousGesture(TapGesture().onEnded { onSelect() })
         #else
         self.onTapGesture { onOpen() }
+        #endif
+    }
+
+    /// While the viewer shows this cell's item, keeps it told where the cell is in the
+    /// window, so a swiped-down photo can fly back into it (iOS).
+    @ViewBuilder
+    func viewerCellFrameReporting(isActive: Bool, report: @escaping (CGRect?, UUID) -> Void) -> some View {
+        #if os(iOS)
+        self.background {
+            if isActive { ViewerCellFrameReporter(report: report) }
+        }
+        #else
+        self
         #endif
     }
 
