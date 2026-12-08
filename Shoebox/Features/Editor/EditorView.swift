@@ -43,8 +43,6 @@ private struct PhotoEditorView: View {
 
     var body: some View {
         content
-            .environment(\.colorScheme, .dark)
-            .preferredColorScheme(.dark)
             .task {
                 await model.load(library: library, maxPixelSize: Self.previewPixelSize)
                 #if DEBUG
@@ -118,7 +116,7 @@ private struct PhotoEditorView: View {
 
     private func notEditable(_ reason: String) -> some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            EditorStyle.background.ignoresSafeArea()
             ContentUnavailableView {
                 Label("Can’t Edit", systemImage: "photo.badge.exclamationmark")
             } description: {
@@ -128,7 +126,6 @@ private struct PhotoEditorView: View {
                     .buttonStyle(.glass)
                     .keyboardShortcut(.cancelAction)
             }
-            .foregroundStyle(.white)
         }
     }
 
@@ -162,7 +159,7 @@ private struct PhotoEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(EditorStyle.background.ignoresSafeArea())
         .statusBarHidden()
     }
 
@@ -192,40 +189,14 @@ private struct PhotoEditorView: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .controlSize(.large)
-            Button("Done", systemImage: "checkmark", action: done)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .tint(model.hasChanges ? .yellow : .gray)
+            EditorDoneButton(hasChanges: model.hasChanges, action: done)
                 .disabled(model.state != .ready)
         }
     }
 
     private var modePicker: some View {
-        HStack(spacing: 4) {
-            ForEach(EditorModel.Mode.allCases) { mode in
-                let selected = model.mode == mode
-                Button {
-                    withAnimation(.snappy) { model.mode = mode }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: mode.symbol)
-                            .font(.system(size: 17, weight: .medium))
-                        Text(mode.title)
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .frame(width: 76, height: 46)
-                    .foregroundStyle(selected ? .yellow : .white.opacity(0.8))
-                    .background(selected ? Color.white.opacity(0.14) : .clear, in: Capsule())
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .glassEffect(.regular, in: Capsule())
+        EditorModeTabs(modes: EditorModel.Mode.allCases, selection: $model.mode,
+                       title: { $0.title }, symbol: { $0.symbol })
     }
     #endif
 
@@ -269,7 +240,7 @@ private struct PhotoEditorView: View {
                 EditorCanvas(model: model)
                     .padding(model.mode == .crop ? 36 : 20)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
+                    .background(EditorStyle.background)
                 Divider()
                 MacEditorSidebar(model: model)
                     .frame(width: 290)

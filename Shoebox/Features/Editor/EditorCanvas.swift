@@ -92,7 +92,7 @@ struct CropOverlay: View {
                 path.addRect(imageRect.insetBy(dx: -1, dy: -1))
                 path.addRect(rect)
             }
-            .fill(Color.black.opacity(0.6), style: FillStyle(eoFill: true))
+            .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
             .allowsHitTesting(false)
 
             if dragStart != nil {

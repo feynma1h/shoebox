@@ -4,6 +4,8 @@ import SwiftUI
 
 /// Photos' value ruler: tick marks that slide under a fixed centre line.
 struct EditorRuler: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { EditorStyle.ink(colorScheme) }
     @Binding var value: Double
     var range: ClosedRange<Double>
     /// Points of drag per unit of value.
@@ -32,10 +34,10 @@ struct EditorRuler: View {
                 let height: CGFloat = major ? 16 : 9
                 let fade = 1 - min(abs(x - center) / (size.width / 2), 1) * 0.75
                 let rect = CGRect(x: x - 0.5, y: size.height - height - 4, width: 1, height: height)
-                context.fill(Path(rect), with: .color(.white.opacity((major ? 0.8 : 0.45) * fade)))
+                context.fill(Path(rect), with: .color(ink.opacity((major ? 0.8 : 0.45) * fade)))
                 if abs(tick - neutral) < tickStep / 2 {
                     let dot = CGRect(x: x - 2, y: size.height - 26, width: 4, height: 4)
-                    context.fill(Path(ellipseIn: dot), with: .color(.white.opacity(0.9 * fade)))
+                    context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.9 * fade)))
                 }
             }
             let indicator = CGRect(x: center - 1, y: size.height - 28, width: 2, height: 26)
@@ -91,7 +93,7 @@ struct AdjustToolDial: View {
             Text(tool.title.uppercased())
                 .font(.footnote.weight(.semibold))
                 .tracking(0.8)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.secondary)
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 12) {
@@ -146,6 +148,8 @@ struct AdjustToolDial: View {
 
 /// A round tool button: icon, or the value while selected; a ring shows how far it is set.
 struct ToolButton: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { EditorStyle.ink(colorScheme) }
     static let size: CGFloat = 52
 
     let tool: EditorTool
@@ -163,9 +167,9 @@ struct ToolButton: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(.white.opacity(isSelected ? 0.16 : 0.08))
+                .fill(ink.opacity(isSelected ? 0.16 : 0.08))
             Circle()
-                .stroke(.white.opacity(isSelected ? 0.7 : 0.25), lineWidth: 1)
+                .stroke(ink.opacity(isSelected ? 0.7 : 0.25), lineWidth: 1)
             if fraction > 0, !isOff {
                 Circle()
                     .trim(from: 0, to: fraction)
@@ -182,10 +186,10 @@ struct ToolButton: View {
             } else {
                 Image(systemName: tool.symbol)
                     .font(.system(size: 18))
-                    .foregroundStyle(isOff ? .white.opacity(0.35) : tool == .auto && value > 0 ? .yellow : .white)
+                    .foregroundStyle(isOff ? ink.opacity(0.35) : tool == .auto && value > 0 ? .yellow : ink)
             }
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
         .frame(width: Self.size, height: Self.size)
         .contentShape(Circle())
         .accessibilityElement()
@@ -209,7 +213,7 @@ struct FilterStrip: View {
             Text(model.recipe.filter.title.uppercased())
                 .font(.footnote.weight(.semibold))
                 .tracking(0.8)
-                .foregroundStyle(.white.opacity(0.85))
+                .foregroundStyle(.secondary)
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 8) {
@@ -253,6 +257,8 @@ struct FilterStrip: View {
 }
 
 struct FilterTile: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { EditorStyle.ink(colorScheme) }
     let filter: EditFilter
     let image: CGImage?
     let isSelected: Bool
@@ -265,7 +271,7 @@ struct FilterTile: View {
                     .resizable()
                     .scaledToFill()
             } else {
-                Rectangle().fill(.white.opacity(0.1))
+                Rectangle().fill(ink.opacity(0.1))
             }
         }
         .frame(width: side, height: side)
@@ -284,6 +290,8 @@ struct FilterTile: View {
 // MARK: - Crop (iOS)
 
 struct CropToolbar: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { EditorStyle.ink(colorScheme) }
     @Bindable var model: EditorModel
     @Binding var showsAspects: Bool
 
@@ -301,16 +309,18 @@ struct CropToolbar: View {
             }
             Spacer()
             Button("Aspect Ratio", systemImage: "aspectratio") { withAnimation(.snappy) { showsAspects.toggle() } }
-                .foregroundStyle(showsAspects || model.recipe.cropAspect != .freeform ? .yellow : .white)
+                .foregroundStyle(showsAspects || model.recipe.cropAspect != .freeform ? .yellow : ink)
         }
         .labelStyle(.iconOnly)
         .font(.title3)
-        .foregroundStyle(.white)
+        .foregroundStyle(ink)
         .buttonStyle(.plain)
     }
 }
 
 struct CropBottomControls: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private var ink: Color { EditorStyle.ink(colorScheme) }
     @Bindable var model: EditorModel
     let showsAspects: Bool
 
@@ -331,8 +341,8 @@ struct CropBottomControls: View {
                                 .font(.subheadline.weight(selected ? .semibold : .regular))
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 7)
-                                .background(selected ? Color.white.opacity(0.22) : Color.clear, in: Capsule())
-                                .foregroundStyle(selected ? .white : .white.opacity(0.75))
+                                .background(selected ? ink.opacity(0.22) : Color.clear, in: Capsule())
+                                .foregroundStyle(selected ? ink : ink.opacity(0.75))
                                 .buttonStyle(.plain)
                         }
                     }
@@ -345,7 +355,7 @@ struct CropBottomControls: View {
                 Text("STRAIGHTEN  \(Int(model.recipe.straighten.rounded()))°")
                     .font(.footnote.weight(.semibold).monospacedDigit())
                     .tracking(0.8)
-                    .foregroundStyle(.white.opacity(0.85))
+                    .foregroundStyle(.secondary)
                 EditorRuler(value: $model.recipe.straighten, range: -45...45, pointsPerUnit: 6, tickStep: 1,
                             onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
             }
@@ -360,8 +370,8 @@ struct CropBottomControls: View {
         .labelStyle(.iconOnly)
         .font(.title3)
         .frame(width: 40, height: 32)
-        .background(selected ? Color.white.opacity(0.22) : Color.clear, in: Capsule())
-        .foregroundStyle(.white)
+        .background(selected ? ink.opacity(0.22) : Color.clear, in: Capsule())
+        .foregroundStyle(ink)
         .buttonStyle(.plain)
     }
 }

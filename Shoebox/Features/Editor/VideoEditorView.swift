@@ -23,8 +23,6 @@ struct VideoEditorView: View {
 
     var body: some View {
         content
-            .environment(\.colorScheme, .dark)
-            .preferredColorScheme(.dark)
             .task {
                 await model.load(library: library)
                 #if DEBUG
@@ -56,7 +54,7 @@ struct VideoEditorView: View {
     private var content: some View {
         if case .notEditable(let reason) = model.state {
             ZStack {
-                Color.black.ignoresSafeArea()
+                EditorStyle.background.ignoresSafeArea()
                 ContentUnavailableView {
                     Label("Can’t Edit", systemImage: "video.badge.exclamationmark")
                 } description: {
@@ -66,7 +64,6 @@ struct VideoEditorView: View {
                         .buttonStyle(.glass)
                         .keyboardShortcut(.cancelAction)
                 }
-                .foregroundStyle(.white)
             }
         } else {
             layout
@@ -97,7 +94,7 @@ struct VideoEditorView: View {
             .frame(maxWidth: 900)
             #endif
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(EditorStyle.background.ignoresSafeArea())
         #if os(iOS)
         .statusBarHidden()
         #else
@@ -126,7 +123,7 @@ struct VideoEditorView: View {
         Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
             .font(.footnote.weight(.semibold).monospacedDigit())
             .tracking(0.8)
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(.secondary)
     }
 
     private func cancel() {
@@ -187,12 +184,7 @@ struct VideoEditorView: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
             .controlSize(.large)
-            Button("Done", systemImage: "checkmark", action: done)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .tint(model.hasChanges ? .yellow : .gray)
+            EditorDoneButton(hasChanges: model.hasChanges, action: done)
                 .disabled(model.state != .ready || isSavingCopy)
         }
     }
@@ -227,74 +219,87 @@ struct VideoEditorView: View {
     #endif
 }
 
-/// The play button and the strip of frames: yellow handles mark the start and end of
-/// the trim (the parts outside are dimmed), a white line marks the playhead.
+/// Photos' trim bar: a grey rounded bar with the play button at its left and a strip of
+/// frames. A handle at each end of the kept part (grey with white chevrons until the video
+/// is trimmed, then a yellow frame with dark chevrons); outside it the frames are dimmed;
+/// a white line marks the playhead.
 struct VideoTrimBar: View {
     @Bindable var model: VideoTrimModel
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isDragging = false
 
-    private static let handleWidth: CGFloat = 16
-    private static let height: CGFloat = 52
+    private static let handleWidth: CGFloat = 18
+    private static let height: CGFloat = 56
+    private static let inset: CGFloat = 5
+    private static let space = "trimStrip"
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             Button(model.isPlaying ? "Pause" : "Play", systemImage: model.isPlaying ? "pause.fill" : "play.fill") {
                 model.togglePlay()
             }
             .labelStyle(.iconOnly)
-            .font(.title3)
+            .font(.title2)
             .foregroundStyle(.white)
-            .frame(width: 44, height: Self.height)
+            .frame(width: 50, height: Self.height)
             .contentShape(Rectangle())
             .buttonStyle(.plain)
             .keyboardShortcut(.space, modifiers: [])
+            Rectangle()
+                .fill(EditorStyle.background)
+                .frame(width: 2, height: Self.height)
             GeometryReader { geometry in
                 strip(width: geometry.size.width)
             }
             .frame(height: Self.height)
         }
+        .background(EditorStyle.trimBar(colorScheme))
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func strip(width: CGFloat) -> some View {
-        let handle = Self.handleWidth
+        let handle = Self.handleWidth, inset = Self.inset, height = Self.height
         let track = max(width - 2 * handle, 1)
         let duration = max(model.duration, 0.001)
         let x: (Double) -> CGFloat = { handle + CGFloat(min(max($0 / duration, 0), 1)) * track }
         let startX = x(model.trim.start), endX = x(model.trim.end)
-        let height = Self.height
+        let trimmed = model.isTrimmed
+        let frameHeight = height - 2 * inset
 
         return ZStack(alignment: .topLeading) {
-            frames(track: track)
-                .frame(width: track, height: height - 8)
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .offset(x: handle, y: 4)
+            frames(track: track, height: frameHeight)
+                .frame(width: track, height: frameHeight)
+                .offset(x: handle, y: inset)
                 .contentShape(Rectangle())
                 .gesture(scrubGesture(track: track, duration: duration))
 
             // Outside the trim: dimmed.
             Rectangle().fill(.black.opacity(0.6))
-                .frame(width: max(startX - handle, 0), height: height - 8)
-                .offset(x: handle, y: 4)
+                .frame(width: max(startX - handle, 0), height: frameHeight)
+                .offset(x: handle, y: inset)
                 .allowsHitTesting(false)
             Rectangle().fill(.black.opacity(0.6))
-                .frame(width: max(handle + track - endX, 0), height: height - 8)
-                .offset(x: endX, y: 4)
+                .frame(width: max(handle + track - endX, 0), height: frameHeight)
+                .offset(x: endX, y: inset)
                 .allowsHitTesting(false)
 
-            // The yellow frame around the kept part.
-            TrimFrame(handleWidth: handle)
-                .fill(Color.yellow)
-                .frame(width: endX - startX + 2 * handle, height: height)
-                .offset(x: startX - handle)
-                .allowsHitTesting(false)
-            chevron("chevron.compact.left").offset(x: startX - handle)
-            chevron("chevron.compact.right").offset(x: endX)
+            // The frame around the kept part: yellow once trimmed.
+            if trimmed {
+                TrimFrame(handleWidth: handle, bar: inset)
+                    .fill(Color.yellow)
+                    .frame(width: endX - startX + 2 * handle, height: height)
+                    .offset(x: startX - handle)
+                    .allowsHitTesting(false)
+            }
+            chevron("chevron.compact.left", trimmed: trimmed).offset(x: startX - handle)
+            chevron("chevron.compact.right", trimmed: trimmed).offset(x: endX)
 
             // Playhead.
             Capsule()
                 .fill(.white)
-                .frame(width: 3, height: height + 6)
-                .shadow(color: .black.opacity(0.5), radius: 1)
-                .offset(x: x(model.currentTime) - 1.5, y: -3)
+                .frame(width: 4, height: frameHeight + 4)
+                .shadow(color: .black.opacity(0.4), radius: 1)
+                .offset(x: x(model.currentTime) - 2, y: inset - 2)
                 .allowsHitTesting(false)
 
             handleHitArea(.start, centerX: startX - handle / 2, track: track, duration: duration)
@@ -304,12 +309,10 @@ struct VideoTrimBar: View {
         .coordinateSpace(.named(Self.space))
     }
 
-    private static let space = "trimStrip"
-
     @ViewBuilder
-    private func frames(track: CGFloat) -> some View {
+    private func frames(track: CGFloat, height: CGFloat) -> some View {
         if model.frames.isEmpty {
-            Rectangle().fill(.white.opacity(0.12))
+            Rectangle().fill(.black.opacity(0.15))
         } else {
             let count = CGFloat(model.frames.count)
             HStack(spacing: 0) {
@@ -317,17 +320,17 @@ struct VideoTrimBar: View {
                     Image(decorative: model.frames[index], scale: 1)
                         .resizable()
                         .scaledToFill()
-                        .frame(width: track / count, height: Self.height - 8)
+                        .frame(width: track / count, height: height)
                         .clipped()
                 }
             }
         }
     }
 
-    private func chevron(_ name: String) -> some View {
+    private func chevron(_ name: String, trimmed: Bool) -> some View {
         Image(systemName: name)
-            .font(.system(size: 17, weight: .bold))
-            .foregroundStyle(.black)
+            .font(.system(size: 22, weight: .bold))
+            .foregroundStyle(trimmed ? Color.black : Color.white)
             .frame(width: Self.handleWidth, height: Self.height)
             .allowsHitTesting(false)
     }
@@ -344,7 +347,10 @@ struct VideoTrimBar: View {
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
-                        if !isDragging { isDragging = true; model.beginHandleDrag() }
+                        if !isDragging {
+                            isDragging = true
+                            model.beginHandleDrag()
+                        }
                         model.dragHandle(handle, by: Double(value.translation.width / track) * duration)
                     }
                     .onEnded { _ in
@@ -361,8 +367,6 @@ struct VideoTrimBar: View {
             }
     }
 
-    @State private var isDragging = false
-
     private func scrubGesture(track: CGFloat, duration: Double) -> some Gesture {
         DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
             .onChanged { value in
@@ -372,19 +376,21 @@ struct VideoTrimBar: View {
     }
 }
 
-/// The trim frame: a thick handle at each end joined by thin top and bottom bars.
+/// The trim frame: a thick handle at each end joined by bars along the top and bottom.
 private nonisolated struct TrimFrame: Shape {
     let handleWidth: CGFloat
+    let bar: CGFloat
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let bar: CGFloat = 3
+        let corner = CGSize(width: 6, height: 6)
         path.addRoundedRect(in: CGRect(x: rect.minX, y: rect.minY, width: handleWidth, height: rect.height),
-                            cornerSize: CGSize(width: 5, height: 5), style: .continuous)
+                            cornerSize: corner, style: .continuous)
         path.addRoundedRect(in: CGRect(x: rect.maxX - handleWidth, y: rect.minY, width: handleWidth, height: rect.height),
-                            cornerSize: CGSize(width: 5, height: 5), style: .continuous)
-        path.addRect(CGRect(x: rect.minX + handleWidth - 1, y: rect.minY, width: max(rect.width - 2 * handleWidth + 2, 0), height: bar))
-        path.addRect(CGRect(x: rect.minX + handleWidth - 1, y: rect.maxY - bar, width: max(rect.width - 2 * handleWidth + 2, 0), height: bar))
+                            cornerSize: corner, style: .continuous)
+        let inner = max(rect.width - 2 * handleWidth + 2, 0)
+        path.addRect(CGRect(x: rect.minX + handleWidth - 1, y: rect.minY, width: inner, height: bar))
+        path.addRect(CGRect(x: rect.minX + handleWidth - 1, y: rect.maxY - bar, width: inner, height: bar))
         return path
     }
 }

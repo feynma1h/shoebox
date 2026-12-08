@@ -43,7 +43,7 @@ struct EditorUndoControls: View {
             .font(.system(size: 19, weight: .medium))
             .frame(width: 48, height: 48)
             .contentShape(Rectangle())
-            .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.3))
+            .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
             .buttonStyle(.plain)
             .disabled(!enabled)
     }
