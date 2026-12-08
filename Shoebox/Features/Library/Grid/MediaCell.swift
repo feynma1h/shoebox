@@ -8,25 +8,39 @@ struct GridRowView: View {
     let side: CGFloat
     let pixelSize: Int
     let gridID: UUID
-    let selectedID: MediaItem.ID?
+    let selection: GridSelection
+    /// The selection in grid order, for the menu of a selected cell.
+    let selectedItems: [MediaItem]
+    /// Where rows say where they are, for swipe to select (iOS select mode only).
+    let hitTester: GridHitTester?
     let onOpen: (MediaItem) -> Void
     let onSelect: (MediaItem) -> Void
+    let onToggle: (MediaItem) -> Void
+    let onEndSelection: () -> Void
 
     var body: some View {
         HStack(spacing: GridMetrics.spacing) {
             ForEach(items) { item in
+                let isSelected = selection.contains(item.id)
                 MediaCell(
                     item: item,
                     pixelSize: pixelSize,
                     gridID: gridID,
-                    isSelected: item.id == selectedID,
+                    isSelected: isSelected,
+                    isSelecting: selection.isSelecting,
+                    // Right-clicking (long-pressing) a selected item acts on the whole
+                    // selection; any other item, on just that item.
+                    menuItems: isSelected && selectedItems.count > 1 ? selectedItems : [item],
                     onOpen: { onOpen(item) },
-                    onSelect: { onSelect(item) }
+                    onSelect: { onSelect(item) },
+                    onToggle: { onToggle(item) },
+                    onEndSelection: onEndSelection
                 )
                 .frame(width: side, height: side)
             }
         }
         .frame(maxWidth: .infinity, minHeight: side, maxHeight: side, alignment: .leading)
+        .gridRowHitTesting(hitTester, start: items.startIndex, count: items.count, pitch: side + GridMetrics.spacing)
     }
 }
 
@@ -35,8 +49,14 @@ struct MediaCell: View {
     let pixelSize: Int
     let gridID: UUID
     let isSelected: Bool
+    /// iOS select mode: a tap toggles the cell instead of opening it.
+    let isSelecting: Bool
+    /// What the context menu acts on: this item, or the selection it belongs to.
+    let menuItems: [MediaItem]
     let onOpen: () -> Void
     let onSelect: () -> Void
+    let onToggle: () -> Void
+    let onEndSelection: () -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(Library.self) private var library
@@ -68,16 +88,15 @@ struct MediaCell: View {
             .viewerCellFrameReporting(isActive: isInViewer) { frame, reporter in
                 appState.reportViewerCell(frame: frame, for: item.id, reporter: reporter)
             }
-            .cellGestures(onOpen: onOpen, onSelect: onSelect)
+            .cellGestures(isSelecting: isSelecting, onOpen: onOpen, onSelect: onSelect, onToggle: onToggle)
             #if os(macOS)
             .onHover { isHovering = $0 }
             #endif
-            .cellContextMenu(item: item, library: library, onOpen: onOpen)
-            .selectedItemPublishing(item, isSelected: isSelected)
+            .cellContextMenu(item: item, menuItems: menuItems, library: library, onOpen: onOpen, onEndSelection: onEndSelection)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityAddTraits(isSelected ? [.isButton, .isImage, .isSelected] : [.isButton, .isImage])
-            .accessibilityAction { onOpen() }
+            .accessibilityAction { isSelecting ? onToggle() : onOpen() }
     }
 
     private var thumbnail: some View {
@@ -89,11 +108,19 @@ struct MediaCell: View {
 
     @ViewBuilder
     private var highlight: some View {
+        #if os(macOS)
         if isSelected {
             Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
         } else if isHovering {
             Rectangle().fill(.white.opacity(0.12))
         }
+        #else
+        if isSelected {
+            // As in Photos: the picture a little veiled, a blue checkmark in the corner.
+            Rectangle().fill(.white.opacity(0.18))
+                .overlay(alignment: .bottomTrailing) { SelectionCheckmark().padding(5) }
+        }
+        #endif
     }
 
     private var accessibilityLabel: String {
@@ -112,20 +139,34 @@ struct MediaCell: View {
 }
 
 /// The cell's long-press / right-click menu, in Photos' order: Share, Copy,
-/// Duplicate, then where the item lives, then Delete in red.
+/// Duplicate, then where the item lives, then Delete in red. For a cell in a
+/// selection of several items: Share, Copy, Duplicate and Delete for all of them.
 ///
-/// Its own view, with only the item as input, so that the many updates a
+/// Its own view, with only the items as input, so that the many updates a
 /// scanning drive sends through the grid leave an open menu alone.
 private struct MediaCellMenu: View, Equatable {
     let item: MediaItem
+    let menuItems: [MediaItem]
     let onOpen: () -> Void
+    let onEndSelection: () -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(Library.self) private var library
 
-    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.item.id == rhs.item.id }
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.item.id == rhs.item.id && lhs.menuItems.map(\.id) == rhs.menuItems.map(\.id)
+    }
 
     var body: some View {
+        if menuItems.count > 1 {
+            BulkActionMenuItems(items: menuItems, onDone: onEndSelection)
+        } else {
+            singleItemMenu
+        }
+    }
+
+    @ViewBuilder
+    private var singleItemMenu: some View {
         Section {
             ShareButton(item: item)
             CopyButton(item: item)
@@ -151,6 +192,22 @@ private struct MediaCellMenu: View, Equatable {
         }
     }
 }
+
+#if os(iOS)
+/// Photos' selection mark: a white-ringed blue disc with a checkmark.
+struct SelectionCheckmark: View {
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(Circle().fill(Color.accentColor))
+            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
+            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+            .accessibilityHidden(true)
+    }
+}
+#endif
 
 #if os(iOS)
 /// The photo or video, uncropped, above the long-press menu.
@@ -236,15 +293,21 @@ private struct ViewerCellFrameReporter: View {
 #endif
 
 private extension View {
-    /// iOS: tap opens. macOS: click selects, double-click opens (like Photos).
+    /// iOS: tap opens, or in select mode toggles. macOS: click selects (the grid
+    /// reads ⌘ and ⇧), double-click opens (like Photos).
     @ViewBuilder
-    func cellGestures(onOpen: @escaping () -> Void, onSelect: @escaping () -> Void) -> some View {
+    func cellGestures(
+        isSelecting: Bool,
+        onOpen: @escaping () -> Void,
+        onSelect: @escaping () -> Void,
+        onToggle: @escaping () -> Void
+    ) -> some View {
         #if os(macOS)
         self
             .gesture(TapGesture(count: 2).onEnded { onOpen() })
             .simultaneousGesture(TapGesture().onEnded { onSelect() })
         #else
-        self.onTapGesture { onOpen() }
+        self.onTapGesture { isSelecting ? onToggle() : onOpen() }
         #endif
     }
 
@@ -266,27 +329,23 @@ private extension View {
     /// rearranges the grid underneath, and its appearing and disappearing tell
     /// the grid when to hold still.
     @ViewBuilder
-    func cellContextMenu(item: MediaItem, library: Library, onOpen: @escaping () -> Void) -> some View {
+    func cellContextMenu(
+        item: MediaItem,
+        menuItems: [MediaItem],
+        library: Library,
+        onOpen: @escaping () -> Void,
+        onEndSelection: @escaping () -> Void
+    ) -> some View {
         #if os(iOS)
         self.contextMenu {
-            MediaCellMenu(item: item, onOpen: onOpen)
+            MediaCellMenu(item: item, menuItems: menuItems, onOpen: onOpen, onEndSelection: onEndSelection)
         } preview: {
             // The preview is hosted apart from the window's views and inherits no environment.
             MediaCellMenuPreview(item: item)
                 .environment(library)
         }
         #else
-        self.contextMenu { MediaCellMenu(item: item, onOpen: onOpen) }
-        #endif
-    }
-
-    /// Tells the menu commands which item is selected (macOS: Edit ▸ Copy, Image ▸ Duplicate…).
-    @ViewBuilder
-    func selectedItemPublishing(_ item: MediaItem, isSelected: Bool) -> some View {
-        #if os(macOS)
-        self.focusedSceneValue(\.selectedMediaItem, isSelected ? item : nil)
-        #else
-        self
+        self.contextMenu { MediaCellMenu(item: item, menuItems: menuItems, onOpen: onOpen, onEndSelection: onEndSelection) }
         #endif
     }
 

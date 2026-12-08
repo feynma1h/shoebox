@@ -10,13 +10,18 @@ struct MediaGridView: View {
     /// Open scrolled to the newest items (bottom), like the Photos library.
     let startsAtNewest: Bool
     @Binding var zoomLevel: Int
+    /// The page's selection (see `GridSelection`).
+    @Binding var selection: GridSelection
+    /// The selection in grid order, kept by the page.
+    let selectedItems: [MediaItem]
     let onOpenFolder: (FolderNode) -> Void
 
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
-    @State private var selectedID: MediaItem.ID?
-    /// Where `selectedID` was last found, so stepping the selection does not rescan the list.
+    /// Where the selection's lead was last found, so stepping it does not rescan the list.
     @State private var selectedIndexHint: Int?
+    @State private var hitTester = GridHitTester()
+    @State private var autoScroll: Task<Void, Never>?
     @State private var pinchReference: CGFloat = 1
     @State private var tracker = ScrollTracker()
     /// Tells this grid's cells apart from another page's showing the same items.
@@ -47,9 +52,13 @@ struct MediaGridView: View {
                                     side: side,
                                     pixelSize: pixelSize,
                                     gridID: gridID,
-                                    selectedID: Self.showsSelection ? selectedID : nil,
+                                    selection: selection,
+                                    selectedItems: selectedItems,
+                                    hitTester: selection.isSelecting ? hitTester : nil,
                                     onOpen: open,
-                                    onSelect: select
+                                    onSelect: click,
+                                    onToggle: { selection.toggle($0.id) },
+                                    onEndSelection: { selection.endSelecting() }
                                 )
                             }
                         } header: {
@@ -59,6 +68,7 @@ struct MediaGridView: View {
                         }
                     }
                 }
+                .coordinateSpace(.named(GridSpace.content))
             }
             .defaultScrollAnchor(startsAtNewest ? .bottom : .top, for: .initialOffset)
             .onScrollGeometryChange(for: ScrollTracker.Metrics.self) { geometry in
@@ -72,6 +82,14 @@ struct MediaGridView: View {
                 DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
             }
             .simultaneousGesture(pinchGesture)
+            #if os(iOS)
+            .gesture(SwipeToSelectGesture(
+                isEnabled: selection.isSelecting,
+                onBegan: { beginSwipe(at: $0) },
+                onChanged: { continueSwipe(at: $0) },
+                onEnded: endSwipe
+            ))
+            #endif
             .onChange(of: columns) {
                 restorePosition(after: layout, proxy: proxy)
             }
@@ -89,7 +107,8 @@ struct MediaGridView: View {
             }
             #endif
             .gridKeyboardNavigation(isEnabled: !appState.isViewerOpen, isFocused: $isFocused,
-                                    onMove: { move($0, layout: layout, proxy: proxy) }, onOpen: openSelection)
+                                    onMove: { move($0, layout: layout, proxy: proxy) }, onOpen: openSelection,
+                                    onClear: { selection.clear() })
         }
         .accessibilityAction(named: "Zoom In") { stepZoom(1) }
         .accessibilityAction(named: "Zoom Out") { stepZoom(-1) }
@@ -106,32 +125,92 @@ struct MediaGridView: View {
         #endif
     }
 
-    /// A selection ring only makes sense with a pointer and keyboard.
-    private static var showsSelection: Bool {
-        #if os(macOS)
-        true
-        #else
-        false
-        #endif
-    }
-
-    // MARK: Opening
+    // MARK: Opening and selecting
 
     private func open(_ item: MediaItem) {
-        selectedID = item.id
+        #if os(macOS)
+        selection.selectOnly(item.id)
+        #endif
         appState.openViewer(items: snapshot.items, at: item.id, fromGrid: gridID)
     }
 
-    private func select(_ item: MediaItem) {
-        selectedID = item.id
+    /// A click on the Mac: just this item, ⌘ toggles it, ⇧ extends the range to it.
+    private func click(_ item: MediaItem) {
+        #if os(macOS)
+        let modifiers = NSEvent.modifierFlags
+        if modifiers.contains(.command) {
+            selection.toggle(item.id)
+        } else if modifiers.contains(.shift), let index = index(of: item.id) {
+            selection.extend(to: index, in: snapshot.items)
+        } else {
+            selection.selectOnly(item.id)
+        }
         isFocused = true
+        #endif
     }
 
     private func openSelection() {
         // The Mac viewer sits on top of the (still alive) grid: keys belong to it while it is open.
-        guard !appState.isViewerOpen, let selectedID, let index = index(of: selectedID) else { return }
+        guard !appState.isViewerOpen, let lead = selection.lead, let index = index(of: lead) else { return }
         open(snapshot.items[index])
     }
+
+    #if os(iOS)
+    // MARK: Swipe to select
+
+    private func beginSwipe(at point: CGPoint) {
+        guard let index = hitTester.index(at: point) else { return }
+        selection.beginDrag(at: index, in: snapshot.items)
+        hitTester.dragPoint = point
+        autoScroll?.cancel()
+        autoScroll = Task { await scrollWhileSwipingAtAnEdge() }
+    }
+
+    private func continueSwipe(at point: CGPoint) {
+        hitTester.dragPoint = point
+        guard let index = hitTester.index(at: point) else { return }
+        if selection.isDragging {
+            selection.updateDrag(to: index, in: snapshot.items)
+        } else {
+            // Began over a header: starts at the first cell it reaches.
+            beginSwipe(at: point)
+        }
+    }
+
+    private func endSwipe() {
+        selection.endDrag()
+        hitTester.dragPoint = nil
+        autoScroll?.cancel()
+        autoScroll = nil
+    }
+
+    /// While the finger rests near the top or bottom of the grid, the grid scrolls
+    /// on (faster the closer it is), and the cells it brings under the finger are
+    /// added, as in Photos.
+    private func scrollWhileSwipingAtAnEdge() async {
+        let edge: CGFloat = 70
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(16))
+            guard !Task.isCancelled, let point = hitTester.dragPoint, tracker.isScrollable else { continue }
+            let top = tracker.offset
+            let bottom = tracker.offset + tracker.containerHeight
+            var delta: CGFloat = 0
+            if point.y < top + edge {
+                delta = -(top + edge - point.y) / edge * 14
+            } else if point.y > bottom - edge {
+                delta = (point.y - (bottom - edge)) / edge * 14
+            }
+            let target = tracker.clampedOffset(tracker.offset + delta)
+            guard abs(target - tracker.offset) > 0.5 else { continue }
+            let moved = target - tracker.offset
+            scrollPosition.scrollTo(y: target)
+            // The content moved under a still finger.
+            let shifted = CGPoint(x: point.x, y: point.y + moved)
+            hitTester.dragPoint = shifted
+            if let index = hitTester.index(at: shifted) { selection.updateDrag(to: index, in: snapshot.items) }
+        }
+    }
+    #endif
 
     #if os(macOS)
     /// Keeps the grid on the item the viewer is showing, so closing the viewer
@@ -139,8 +218,8 @@ struct MediaGridView: View {
     private func revealViewerItem(layout: GridLayout, proxy: ScrollViewProxy) {
         guard appState.isViewerOpen else { return }
         let id = appState.viewerCurrentID
-        guard id != selectedID, let row = row(ofItem: id, layout: layout) else { return }
-        selectedID = id
+        guard id != selection.lead, let row = row(ofItem: id, layout: layout) else { return }
+        selection.selectOnly(id)
         proxy.scrollTo(row, anchor: .center)
     }
     #else
@@ -166,7 +245,6 @@ struct MediaGridView: View {
         try? await Task.sleep(for: .milliseconds(justOpened ? 450 : 120))
         guard !Task.isCancelled, appState.viewer?.id == session, appState.viewerCurrentID == id else { return }
         followedSession = session
-        selectedID = id
         guard let visible = tracker.unobscuredFrame, tracker.isScrollable else { return }
         if let cell = appState.viewerCellFrame {
             guard !visible.insetBy(dx: -1, dy: -1).contains(cell) else { return }
@@ -237,11 +315,12 @@ struct MediaGridView: View {
         return found
     }
 
+    /// Arrow keys move a single selection; with ⇧ they extend it (macOS).
     private func move(_ direction: GridMoveDirection, layout: GridLayout, proxy: ScrollViewProxy) {
         let items = snapshot.items
         guard !items.isEmpty, !appState.isViewerOpen else { return }
-        guard let selectedID, let current = index(of: selectedID) else {
-            self.selectedID = items[items.count - 1].id
+        guard let lead = selection.lead, let current = index(of: lead) else {
+            selection.selectOnly(items[items.count - 1].id)
             return
         }
         let offset = switch direction {
@@ -252,7 +331,15 @@ struct MediaGridView: View {
         }
         let target = min(items.count - 1, max(0, current + offset))
         guard target != current else { return }
-        self.selectedID = items[target].id
+        #if os(macOS)
+        if NSEvent.modifierFlags.contains(.shift) {
+            selection.extend(to: target, in: items)
+        } else {
+            selection.selectOnly(items[target].id)
+        }
+        #else
+        selection.selectOnly(items[target].id)
+        #endif
         selectedIndexHint = target
         if let section = snapshot.sectionIndex(containing: target) {
             proxy.scrollTo(layout.row(forItem: target, sectionIndex: section))
@@ -280,6 +367,8 @@ final class ScrollTracker {
     /// How far the content is scrolled (0 at the top) and how far it can be.
     private(set) var offset: CGFloat = 0
     private(set) var maximumOffset: CGFloat = 0
+    /// Height of the part of the grid no bar covers.
+    private(set) var containerHeight: CGFloat = 0
 
     func clampedOffset(_ proposed: CGFloat) -> CGFloat { min(max(proposed, 0), maximumOffset) }
 
@@ -290,6 +379,7 @@ final class ScrollTracker {
     func record(old: Metrics, new: Metrics) {
         isScrollable = new.contentHeight > new.containerHeight + 1
         offset = new.offset
+        containerHeight = new.containerHeight
         maximumOffset = max(0, new.contentHeight - new.containerHeight)
         // A pure relayout (content height changed, offset did not) would give a
         // misleading fraction; keep the last scroll-driven value instead.
@@ -337,13 +427,14 @@ struct GridSectionHeader: View {
 }
 
 private extension View {
-    /// macOS: arrow keys move the selection, Return / Space opens it.
+    /// macOS: arrow keys move the selection, Return / Space opens it, Esc clears it.
     @ViewBuilder
     func gridKeyboardNavigation(
         isEnabled: Bool,
         isFocused: FocusState<Bool>.Binding,
         onMove: @escaping (GridMoveDirection) -> Void,
-        onOpen: @escaping () -> Void
+        onOpen: @escaping () -> Void,
+        onClear: @escaping () -> Void
     ) -> some View {
         #if os(macOS)
         self
@@ -361,6 +452,7 @@ private extension View {
             }
             .onKeyPress(.return) { onOpen(); return .handled }
             .onKeyPress(.space) { onOpen(); return .handled }
+            .onKeyPress(.escape) { onClear(); return .handled }
         #else
         self
         #endif

@@ -14,6 +14,9 @@ struct MediaBrowserPage: View {
     @State private var folders: [FolderNode] = []
     @State private var searchText = ""
     @State private var contentWidth: CGFloat = 0
+    @State private var selection = GridSelection()
+    /// The selection in grid order, refreshed when either changes.
+    @State private var selectedItems: [MediaItem] = []
 
     private struct LoadKey: Hashable {
         var revision: Int
@@ -42,10 +45,11 @@ struct MediaBrowserPage: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { contentWidth = $0 }
             content
         }
-        .navigationTitle(title)
-        .navigationSubtitle(subtitle)
+        .navigationTitle(selection.isSelecting ? BulkActionText.selectionTitle(selectedItems) : title)
+        .navigationSubtitle(selection.isSelecting ? "" : subtitle)
         #if os(iOS)
         .toolbarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(selection.isSelecting)
         #endif
         #if os(iOS)
         .searchable(text: $searchText, prompt: "Search names and folders")
@@ -68,9 +72,16 @@ struct MediaBrowserPage: View {
                     grouping: $grouping,
                     zoomLevel: $zoomLevel,
                     includeSubfolders: $includeSubfolders,
+                    selection: $selection,
+                    selectedItems: selectedItems,
+                    allItems: model.snapshot.items,
                     isFolder: target.folder != nil
                 )
             }
+        }
+        .onChange(of: selection) { refreshSelectedItems() }
+        .selectionPublishing(isActive: isTopPage, items: selectedItems) {
+            selection.selectAll(model.snapshot.items)
         }
         .task(id: LoadKey(revision: library.revision, query: query, status: sourceStatus)) {
             await reload()
@@ -99,6 +110,19 @@ struct MediaBrowserPage: View {
             folders = []
         }
         await model.reload(from: library, query: query)
+        // Items that are gone (deleted, their drive disconnected, or hidden by a
+        // filter or search) leave the selection; the rest stay selected.
+        if selection.prune(keeping: model.snapshot.items) == false { refreshSelectedItems() }
+    }
+
+    private func refreshSelectedItems() {
+        let items = selection.selectedItems(in: model.snapshot.items)
+        if items.map(\.id) != selectedItems.map(\.id) { selectedItems = items }
+    }
+
+    /// The page on top of the navigation stack, the one the menu commands act on.
+    private var isTopPage: Bool {
+        appState.path.last.map { BrowseTarget.folder($0) == target } ?? true
     }
 
     // MARK: Content
@@ -121,6 +145,8 @@ struct MediaBrowserPage: View {
                 width: contentWidth,
                 startsAtNewest: target == .library && sort.endsAtNewest,
                 zoomLevel: $zoomLevel,
+                selection: $selection,
+                selectedItems: selectedItems,
                 onOpenFolder: { appState.path.append(FolderRef(sourceID: $0.sourceID, path: $0.path)) }
             )
             .id(model.snapshot.resetToken)
@@ -210,5 +236,20 @@ nonisolated enum BrowserSubtitle {
     /// Applies the `^[…](inflect: true)` grammar agreement ("1 Item", "2 Items").
     private static func inflected(_ value: String.LocalizationValue) -> String {
         String(AttributedString(localized: value).characters)
+    }
+}
+
+private extension View {
+    /// Tells the menu commands what the grid has selected and how to select all
+    /// (macOS: Edit ▸ Copy, Select All, the Image menu).
+    @ViewBuilder
+    func selectionPublishing(isActive: Bool, items: [MediaItem], selectAll: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        self
+            .focusedSceneValue(\.selectedMediaItems, isActive ? items : nil)
+            .focusedSceneValue(\.selectAllMedia, isActive ? SelectAllAction(perform: selectAll) : nil)
+        #else
+        self
+        #endif
     }
 }

@@ -2,17 +2,78 @@ import SwiftUI
 
 /// Toolbar of a browser page: grouping control, zoom, and the sort menu at the
 /// top right, which (as in Photos) also carries the filter and view options.
+/// On iPhone and iPad, Select at the top right turns it into Photos' select-mode
+/// toolbar: Cancel at the top, Share, the count, ⋯ and Delete at the bottom.
+/// On the Mac a Share button shares the grid's selection.
 struct BrowserToolbar: ToolbarContent {
     @Binding var sort: MediaSort
     @Binding var grouping: GridGrouping
     @Binding var zoomLevel: Int
     @Binding var includeSubfolders: Bool
+    @Binding var selection: GridSelection
+    let selectedItems: [MediaItem]
+    let allItems: [MediaItem]
     let isFolder: Bool
 
     @Environment(AppState.self) private var appState
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some ToolbarContent {
+        #if os(iOS)
+        if selection.isSelecting {
+            selectModeItems
+        } else {
+            browseItems
+        }
+        #else
+        browseItems
+        #endif
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private var selectModeItems: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Cancel") { selection.endSelecting() }
+        }
+        ToolbarItem(placement: .bottomBar) {
+            BulkShareButton(items: selectedItems)
+        }
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            Text(BulkActionText.selectionTitle(selectedItems))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItemGroup(placement: .bottomBar) {
+            Menu {
+                Section {
+                    BulkCopyButton(items: selectedItems)
+                    BulkDuplicateButton(items: selectedItems) { selection.endSelecting() }
+                }
+                Section {
+                    if !allItems.isEmpty, selectedItems.count == allItems.count {
+                        Button("Deselect All", systemImage: "circle.dashed") { selection.clear() }
+                    } else {
+                        Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(allItems) }
+                    }
+                }
+                Section {
+                    WriteAccessNotes(items: selectedItems)
+                }
+            } label: {
+                Label("More", systemImage: "ellipsis")
+            }
+            BulkDeleteButton(items: selectedItems, onConfirm: { selection.endSelecting() }, showsCount: false)
+        }
+    }
+    #endif
+
+    @ToolbarContentBuilder
+    private var browseItems: some ToolbarContent {
         ToolbarItem(placement: groupingPlacement) {
             Picker("Group By", selection: $grouping) {
                 ForEach(GridGrouping.allCases) { grouping in
@@ -39,6 +100,10 @@ struct BrowserToolbar: ToolbarContent {
 
         #if os(macOS)
         ToolbarItem(placement: .primaryAction) {
+            BulkShareButton(items: selectedItems)
+                .help("Share the selected photos and videos")
+        }
+        ToolbarItem(placement: .primaryAction) {
             ControlGroup {
                 Button("Zoom Out", systemImage: "minus") { stepZoom(-1) }
                     .disabled(zoomLevel <= 0)
@@ -50,9 +115,20 @@ struct BrowserToolbar: ToolbarContent {
         }
         #endif
 
+        #if os(iOS)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button("Select") { selection.beginSelecting() }
+                .disabled(allItems.isEmpty)
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) {
+            sortMenu
+        }
+        #else
         ToolbarItem(placement: .primaryAction) {
             sortMenu
         }
+        #endif
     }
 
     private var groupingPlacement: ToolbarItemPlacement {

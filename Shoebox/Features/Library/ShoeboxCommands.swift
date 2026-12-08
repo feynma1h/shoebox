@@ -6,7 +6,8 @@ struct ShoeboxCommands: Commands {
 
     @FocusedValue(\.appState) private var appState
     @FocusedValue(\.mediaActions) private var actions
-    @FocusedValue(\.selectedMediaItem) private var selectedItem
+    @FocusedValue(\.selectedMediaItems) private var selectedItems
+    @FocusedValue(\.selectAllMedia) private var selectAll
     @AppStorage(GridZoom.storageKey) private var zoomLevel = GridZoom.defaultLevel
 
     var body: some Commands {
@@ -41,29 +42,30 @@ struct ShoeboxCommands: Commands {
 
     #if os(macOS)
     /// What the Image menu and Edit ▸ Copy act on: the viewer's photo while it
-    /// is open, otherwise the grid's selection.
-    private var target: MediaItem? {
+    /// is open, otherwise the grid's selection, in grid order.
+    private var targets: [MediaItem] {
         if let appState, let viewer = appState.viewer {
-            return viewer.items.first { $0.id == appState.viewerCurrentID }
+            return viewer.items.first { $0.id == appState.viewerCurrentID }.map { [$0] } ?? []
         }
-        return selectedItem
+        return selectedItems ?? []
     }
 
-    private var canChangeTarget: Bool {
-        guard let target else { return false }
-        return library.writeAccess(for: target.sourceID).isAllowed
+    private var canChangeTargets: Bool {
+        library.canChange(targets)
     }
 
-    /// Edit ▸ Cut / Copy / Paste / Select All. Copy puts the selected photo or
-    /// video on the pasteboard (this Mac only); in a text field, and for the
-    /// other items, the standard actions go to whatever has focus.
+    /// Edit ▸ Cut / Copy / Paste / Select All. Copy puts the selected photos and
+    /// videos on the pasteboard (this Mac only) and Select All selects the whole
+    /// grid; in a text field, and for the other items, the standard actions go to
+    /// whatever has focus.
     private var pasteboardCommands: some Commands {
         CommandGroup(replacing: .pasteboard) {
             Button("Cut") { sendToResponder(#selector(NSText.cut(_:))) }
                 .keyboardShortcut("x", modifiers: .command)
             Button("Copy") {
-                if !isEditingText, let target, let actions {
-                    actions.copy(target)
+                let targets = targets
+                if !isEditingText, !targets.isEmpty, let actions {
+                    actions.copy(targets)
                 } else {
                     sendToResponder(#selector(NSText.copy(_:)))
                 }
@@ -71,36 +73,64 @@ struct ShoeboxCommands: Commands {
             .keyboardShortcut("c", modifiers: .command)
             Button("Paste") { sendToResponder(#selector(NSText.paste(_:))) }
                 .keyboardShortcut("v", modifiers: .command)
-            Button("Select All") { sendToResponder(#selector(NSText.selectAll(_:))) }
-                .keyboardShortcut("a", modifiers: .command)
+            Button("Select All") {
+                if !isEditingText, appState?.isViewerOpen != true, let selectAll {
+                    selectAll()
+                } else {
+                    sendToResponder(#selector(NSText.selectAll(_:)))
+                }
+            }
+            .keyboardShortcut("a", modifiers: .command)
         }
     }
 
-    /// Duplicate, Delete and Share for the selected photo or video, like Photos' Image menu.
+    /// Duplicate, Delete and Share for the selected photos and videos, like Photos' Image menu.
     private var imageMenu: some Commands {
         CommandMenu("Image") {
-            if let target, let url = library.url(for: target) {
-                ShareLink(item: url) { Text("Share") }
-            } else {
+            let targets = targets
+            let urls = targets.compactMap { library.url(for: $0) }
+            if urls.isEmpty {
                 Button("Share") {}.disabled(true)
+            } else {
+                ShareLink(items: urls) { Text("Share") }
             }
             Divider()
-            Button("Duplicate") { if let target { actions?.duplicate(target) } }
+            Button("Duplicate") { actions?.duplicate(targets) }
                 .keyboardShortcut("d", modifiers: .command)
-                .disabled(!canChangeTarget || actions == nil)
+                .disabled(!canChangeTargets || actions == nil)
             Divider()
-            Button(target?.kind == .video ? "Delete Video…" : "Delete Photo…") {
-                if let target { actions?.requestDelete(target) }
+            Button(deleteTitle(targets)) {
+                if targets.count == 1 {
+                    actions?.requestDelete(targets[0])
+                } else {
+                    actions?.requestDelete(targets)
+                }
             }
             .keyboardShortcut(.delete, modifiers: [])
-            .disabled(!canChangeTarget || actions == nil || isEditingText)
-            Button("Move to Recently Deleted") { if let target { actions?.delete(target) } }
-                .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(!canChangeTarget || actions == nil || isEditingText)
-            if let target, !canChangeTarget, library.writeAccess(for: target.sourceID) != .unavailable {
-                Divider()
-                Button("Why Can’t I Change This Drive?") { actions?.explainWriteAccess(for: target.sourceID) }
+            .disabled(!canChangeTargets || actions == nil || isEditingText)
+            Button("Move to Recently Deleted") {
+                if targets.count == 1 {
+                    actions?.delete(targets[0])
+                } else {
+                    actions?.delete(targets)
+                }
             }
+            .keyboardShortcut(.delete, modifiers: .command)
+            .disabled(!canChangeTargets || actions == nil || isEditingText)
+            let blocked = library.blockedSources(of: targets).filter { library.writeAccess(for: $0) != .unavailable }
+            if let sourceID = blocked.first {
+                Divider()
+                Button("Why Can’t I Change This Drive?") { actions?.explainWriteAccess(for: sourceID) }
+            }
+        }
+    }
+
+    /// "Delete Photo…", "Delete Video…", "Delete 12 Items…".
+    private func deleteTitle(_ targets: [MediaItem]) -> String {
+        switch targets.count {
+        case 0: String(localized: "Delete…")
+        case 1: targets[0].kind == .video ? String(localized: "Delete Video…") : String(localized: "Delete Photo…")
+        default: String(localized: "\(BulkActionText.deleteButton(targets))…")
         }
     }
 

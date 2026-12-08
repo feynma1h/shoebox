@@ -150,8 +150,15 @@ struct WriteGrantRequest: Equatable {
 extension FocusedValues {
     /// The focused window's action controller, for menu commands.
     @Entry var mediaActions: MediaActionController?
-    /// The item the grid has selected (macOS), for menu commands.
-    @Entry var selectedMediaItem: MediaItem?
+    /// What the grid has selected, in grid order (macOS), for menu commands.
+    @Entry var selectedMediaItems: [MediaItem]?
+    /// Selects everything in the grid (Edit ▸ Select All).
+    @Entry var selectAllMedia: SelectAllAction?
+}
+
+struct SelectAllAction {
+    let perform: () -> Void
+    func callAsFunction() { perform() }
 }
 
 extension View {
