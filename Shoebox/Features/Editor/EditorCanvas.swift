@@ -1,25 +1,42 @@
 import SwiftUI
 
-/// The photo being edited, aspect-fitted. Press and hold shows the original
-/// (outside Crop); in Crop the whole canvas shows with the crop box on top.
+/// The photo being edited, aspect-fitted. Every mode shows the same uncropped canvas
+/// image: outside Crop it is scaled and clipped so only the crop shows; in Crop the
+/// whole canvas shows, with the crop box on top. Changing mode inside an animation is
+/// therefore one continuous zoom, as in Photos. Press and hold shows the original
+/// (outside Crop).
 struct EditorCanvas: View {
     @Bindable var model: EditorModel
+    /// Around the photo outside Crop, and in Crop (room for the crop handles).
+    var insets = EdgeInsets()
+    var cropInsets = EdgeInsets()
+
+    private var isCropping: Bool { model.mode == .crop && !model.showsOriginal }
 
     var body: some View {
         GeometryReader { geometry in
-            if let image = model.displayedImage {
-                let size = CGSize(width: image.width, height: image.height)
-                let fitted = Self.fittedRect(size, in: CGRect(origin: .zero, size: geometry.size))
+            if let displayed = model.displayed {
+                // In Crop the box follows the recipe as it is dragged; the image stays put.
+                let layout = EditorCanvasLayout(
+                    imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
+                    crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, showsWhole: isCropping,
+                    in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
                 ZStack(alignment: .topLeading) {
-                    Image(decorative: image, scale: 1)
+                    Image(decorative: displayed.image, scale: 1)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: fitted.width, height: fitted.height)
-                        .position(x: fitted.midX, y: fitted.midY)
+                        .frame(width: layout.imageRect.width, height: layout.imageRect.height)
+                        .position(x: layout.imageRect.midX, y: layout.imageRect.midY)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                        .mask(alignment: .topLeading) {
+                            Rectangle()
+                                .frame(width: layout.visibleRect.width, height: layout.visibleRect.height)
+                                .offset(x: layout.visibleRect.minX, y: layout.visibleRect.minY)
+                        }
                         .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
-                    if model.mode == .crop, model.previewIsCanvas, !model.showsOriginal {
-                        CropOverlay(model: model, imageRect: fitted)
-                    }
+                    // Always there, so it moves with the image and only fades in and out.
+                    CropOverlay(model: model, imageRect: layout.imageRect, cropRect: layout.cropRect,
+                                isActive: isCropping)
                 }
             } else if model.state == .loading {
                 ProgressView()
@@ -53,19 +70,53 @@ struct EditorCanvas: View {
     }
 }
 
+/// Where the canvas image goes on screen, in the canvas view's coordinates.
+struct EditorCanvasLayout: Equatable {
+    /// The whole (uncropped) image.
+    var imageRect: CGRect
+    /// The crop on screen.
+    var cropRect: CGRect
+    /// What shows of the image: the crop, or in Crop the whole image.
+    var visibleRect: CGRect
+
+    /// `showsWhole` (Crop): the whole image fitted in `container` inset by `insets`.
+    /// Otherwise the crop is fitted there and the image scaled and moved to match it.
+    init(imageSize: CGSize, crop: EditCropRect, showsWhole: Bool, in container: CGRect, insets: EdgeInsets) {
+        let area = CGRect(x: container.minX + insets.leading, y: container.minY + insets.top,
+                          width: max(container.width - insets.leading - insets.trailing, 0),
+                          height: max(container.height - insets.top - insets.bottom, 0))
+        if showsWhole {
+            imageRect = EditorCanvas.fittedRect(imageSize, in: area)
+            cropRect = CGRect(x: imageRect.minX + crop.x * imageRect.width,
+                              y: imageRect.minY + crop.y * imageRect.height,
+                              width: crop.width * imageRect.width, height: crop.height * imageRect.height)
+            visibleRect = imageRect
+        } else {
+            let cropped = CGSize(width: imageSize.width * crop.width, height: imageSize.height * crop.height)
+            cropRect = EditorCanvas.fittedRect(cropped, in: area)
+            let scale = cropped.width > 0 ? cropRect.width / cropped.width : 0
+            imageRect = CGRect(x: cropRect.minX - crop.x * imageSize.width * scale,
+                               y: cropRect.minY - crop.y * imageSize.height * scale,
+                               width: imageSize.width * scale, height: imageSize.height * scale)
+            visibleRect = cropRect
+        }
+    }
+}
+
+/// Press and hold shows the original. The gesture is always attached and only switched
+/// off (in Crop), so the canvas keeps its identity and changing mode animates.
 private struct HoldToCompare: ViewModifier {
     let model: EditorModel
     let isEnabled: Bool
 
+    @GestureState private var isPressing = false
+
     func body(content: Content) -> some View {
-        if isEnabled {
-            content.onLongPressGesture(minimumDuration: 60, maximumDistance: 40) {
-            } onPressingChanged: { pressing in
-                model.showsOriginal = pressing
-            }
-        } else {
-            content
-        }
+        content
+            .gesture(LongPressGesture(minimumDuration: 60, maximumDistance: 40)
+                .updating($isPressing) { pressing, state, _ in state = pressing },
+                     isEnabled: isEnabled)
+            .onChange(of: isPressing) { _, pressing in model.showsOriginal = pressing }
     }
 }
 
@@ -73,27 +124,21 @@ private struct HoldToCompare: ViewModifier {
 struct CropOverlay: View {
     @Bindable var model: EditorModel
     let imageRect: CGRect
+    let cropRect: CGRect
+    /// In Crop: shown and draggable. Otherwise invisible, but laid out with the image so
+    /// that it fades in and out in step with the zoom.
+    let isActive: Bool
 
     @State private var dragStart: EditCropRect?
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
 
-    private var cropRect: CGRect {
-        CGRect(x: imageRect.minX + crop.x * imageRect.width,
-               y: imageRect.minY + crop.y * imageRect.height,
-               width: crop.width * imageRect.width,
-               height: crop.height * imageRect.height)
-    }
-
     var body: some View {
         let rect = cropRect
         ZStack(alignment: .topLeading) {
-            Path { path in
-                path.addRect(imageRect.insetBy(dx: -1, dy: -1))
-                path.addRect(rect)
-            }
-            .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
-            .allowsHitTesting(false)
+            CropDimming(outer: imageRect.insetBy(dx: -1, dy: -1), inner: rect)
+                .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
 
             if dragStart != nil {
                 Path { path in
@@ -120,15 +165,23 @@ struct CropOverlay: View {
                 .stroke(.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .square))
                 .allowsHitTesting(false)
 
-            ForEach(Self.handleOrder, id: \.self) { handle in
-                let zone = hitZone(for: handle, in: rect)
-                Color.clear
-                    .contentShape(Rectangle())
-                    .frame(width: max(zone.width, 1), height: max(zone.height, 1))
-                    .position(x: zone.midX, y: zone.midY)
-                    .gesture(drag(handle))
-                    .accessibilityHidden(true)
+            if isActive {
+                handles(rect)
             }
+        }
+        .opacity(isActive ? 1 : 0)
+        .accessibilityHidden(!isActive)
+    }
+
+    private func handles(_ rect: CGRect) -> some View {
+        ForEach(Self.handleOrder, id: \.self) { handle in
+            let zone = hitZone(for: handle, in: rect)
+            Color.clear
+                .contentShape(Rectangle())
+                .frame(width: max(zone.width, 1), height: max(zone.height, 1))
+                .position(x: zone.midX, y: zone.midY)
+                .gesture(drag(handle))
+                .accessibilityHidden(true)
         }
     }
 
@@ -174,9 +227,33 @@ struct CropOverlay: View {
     }
 }
 
+/// Everything of the image outside the crop box (even-odd filled), animatable so it
+/// moves with the image.
+private nonisolated struct CropDimming: Shape {
+    var outer: CGRect
+    var inner: CGRect
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData> {
+        get { AnimatablePair(outer.animatableData, inner.animatableData) }
+        set { outer.animatableData = newValue.first; inner.animatableData = newValue.second }
+    }
+
+    func path(in _: CGRect) -> Path {
+        var path = Path()
+        path.addRect(outer)
+        path.addRect(inner)
+        return path
+    }
+}
+
 /// The thick L-shaped marks at the crop box's corners.
 private nonisolated struct CornerMarks: Shape {
-    let rect: CGRect
+    var rect: CGRect
+
+    var animatableData: CGRect.AnimatableData {
+        get { rect.animatableData }
+        set { rect.animatableData = newValue }
+    }
 
     func path(in _: CGRect) -> Path {
         let length = min(20, rect.width / 3, rect.height / 3)

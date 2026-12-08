@@ -70,7 +70,10 @@ struct ViewerWithActions: View {
             mediaActions?.duplicate($0)
         }
         #if os(iOS)
-        return ViewerActions(leading: share, center: [edit], trailing: delete, menu: [copy, duplicate])
+        // The trash button asks in a pop-up that grows out of it, as Photos' does.
+        var trash = delete
+        trash.deletesWithPopUp = true
+        return ViewerActions(leading: share, center: [edit], trailing: trash, menu: [copy, duplicate])
         #else
         return ViewerActions(center: [edit])
         #endif

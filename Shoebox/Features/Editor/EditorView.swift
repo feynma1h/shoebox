@@ -49,10 +49,12 @@ private struct PhotoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
+            #if os(macOS)
             .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
                 Button("Discard Changes", role: .destructive) { onClose() }
                 Button("Keep Editing", role: .cancel) {}
             }
+            #endif
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
@@ -133,19 +135,23 @@ private struct PhotoEditorView: View {
 
     #if os(iOS)
     private var phoneLayout: some View {
+        NavigationStack {
+            phoneContent
+                .toolbar { toolbar }
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .statusBarHidden(EditorLayout.hidesStatusBar)
+    }
+
+    private var phoneContent: some View {
         VStack(spacing: 0) {
-            topBar
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            if model.mode == .crop {
-                CropToolbar(model: model, showsAspects: $showsAspects)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-            }
-            EditorCanvas(model: model)
-                .padding(.horizontal, model.mode == .crop ? 28 : 0)
-                .padding(.vertical, model.mode == .crop ? 24 : 12)
+            EditorCanvas(model: model, insets: EditorLayout.phoneInsets, cropInsets: EditorLayout.phoneCropInsets)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if model.mode == .crop {
+                        EditorLayout.cropToolbar(CropToolbar(model: model, showsAspects: $showsAspects))
+                    }
+                }
             Group {
                 switch model.mode {
                 case .adjust: AdjustToolDial(model: model)
@@ -160,37 +166,26 @@ private struct PhotoEditorView: View {
                 .padding(.bottom, 6)
         }
         .background(EditorStyle.background.ignoresSafeArea())
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            Button("Cancel", systemImage: "xmark", action: cancel)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-            EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
-                .disabled(model.state != .ready)
-            Spacer()
-            Menu {
-                Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
-                    .disabled(!canSaveCopy)
-                if model.canRevert {
-                    Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
-                        confirmingRevert = true
-                    }
+    private var toolbar: some ToolbarContent {
+        EditorToolbar(title: model.mode.title, hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
+                      close: onClose, done: done) {
+            Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
+                .disabled(!model.canUndo || model.state != .ready)
+                .keyboardShortcut("z", modifiers: .command)
+            Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
+                .disabled(!model.canRedo || model.state != .ready)
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        } more: {
+            Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
+                .disabled(!canSaveCopy)
+            if model.canRevert {
+                Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
+                    confirmingRevert = true
                 }
-            } label: {
-                Image(systemName: isSavingCopy ? "hourglass" : "ellipsis")
-                    .frame(width: 22, height: 22)
             }
-            .accessibilityLabel("More")
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            EditorDoneButton(hasChanges: model.hasChanges, action: done)
-                .disabled(model.state != .ready)
         }
     }
 
@@ -214,7 +209,7 @@ private struct PhotoEditorView: View {
                 EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
                     .disabled(model.state != .ready)
                 Spacer()
-                Picker("Mode", selection: $model.mode) {
+                Picker("Mode", selection: $model.mode.animation(.snappy)) {
                     ForEach(EditorModel.Mode.allCases) { mode in
                         Text(mode.title).tag(mode)
                     }
@@ -237,8 +232,7 @@ private struct PhotoEditorView: View {
             .padding(.vertical, 10)
             Divider()
             HStack(spacing: 0) {
-                EditorCanvas(model: model)
-                    .padding(model.mode == .crop ? 36 : 20)
+                EditorCanvas(model: model, insets: EditorLayout.macInsets, cropInsets: EditorLayout.macCropInsets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(EditorStyle.background)
                 Divider()
@@ -248,6 +242,33 @@ private struct PhotoEditorView: View {
             }
         }
         .frame(minWidth: 760, minHeight: 520)
+    }
+    #endif
+}
+
+/// Room around the photo, shared by the photo and video editors. The canvas keeps its
+/// size in every mode (the crop toolbar sits in the room Crop leaves above the photo),
+/// so only the photo moves when the mode changes.
+enum EditorLayout {
+    static let phoneInsets = EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
+    /// The crop toolbar's row, then space for the crop handles.
+    static let phoneCropInsets = EdgeInsets(top: 72, leading: 28, bottom: 24, trailing: 28)
+    static let macInsets = EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
+    static let macCropInsets = EdgeInsets(top: 36, leading: 36, bottom: 36, trailing: 36)
+
+    #if os(iOS)
+    /// Photos hides the status bar while editing on iPhone and keeps it on iPad, where
+    /// it also names the tab in the middle of the top bar.
+    static var hidesStatusBar: Bool { UIDevice.current.userInterfaceIdiom != .pad }
+    static var showsTitle: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// The crop toolbar in its row above the photo, fading in and out with Crop.
+    static func cropToolbar(_ toolbar: CropToolbar) -> some View {
+        toolbar
+            .frame(height: 32)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+            .transition(.opacity)
     }
     #endif
 }

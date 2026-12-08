@@ -27,6 +27,9 @@ struct ViewerAction: Identifiable {
     var role: ButtonRole?
     var isEnabled: (MediaItem) -> Bool = { _ in true }
     var perform: (MediaItem) -> Void
+    /// The action deletes the item: the button asks first in a pop-up that grows out of
+    /// it, as Photos' trash button does (`DeletePopUpButton`), and `perform` is not used.
+    var deletesWithPopUp = false
 
     init(id: String, title: String, systemImage: String, role: ButtonRole? = nil,
          isEnabled: @escaping (MediaItem) -> Bool = { _ in true }, perform: @escaping (MediaItem) -> Void) {
@@ -333,18 +336,24 @@ struct ViewerToolbarRow: View {
     @ViewBuilder
     static func circleButton(_ action: ViewerAction, model: ViewerModel, size: CGFloat) -> some View {
         if let item = model.currentItem {
-            Button(role: action.role) {
-                action.perform(item)
-            } label: {
-                Image(systemName: action.systemImage)
-                    .font(.system(size: size > 44 ? 19 : 17))
+            if action.deletesWithPopUp {
+                DeletePopUpButton(item: item, title: action.title, systemImage: action.systemImage,
+                                  isEnabled: action.isEnabled(item))
                     .frame(width: size, height: size)
-                    .contentShape(Circle())
+            } else {
+                Button(role: action.role) {
+                    action.perform(item)
+                } label: {
+                    Image(systemName: action.systemImage)
+                        .font(.system(size: size > 44 ? 19 : 17))
+                        .frame(width: size, height: size)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.isEnabled(item))
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(action.title)
             }
-            .buttonStyle(.plain)
-            .disabled(!action.isEnabled(item))
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(action.title)
         }
     }
 
@@ -395,7 +404,13 @@ struct ViewerToolbarRow: View {
         HStack(spacing: 0) {
             plainButtons(actions.center)
             infoButton
-            plainButtons(actions.trailing.map { [$0] } ?? [])
+            if let trash = actions.trailing, trash.deletesWithPopUp, let item = model.currentItem {
+                DeletePopUpButton(item: item, title: trash.title, systemImage: trash.systemImage,
+                                  isEnabled: trash.isEnabled(item), drawsOwnBackground: false)
+                    .frame(width: Self.height + 4, height: ViewerChromeLayout.topRowHeight)
+            } else {
+                plainButtons(actions.trailing.map { [$0] } ?? [])
+            }
             if !actions.menu.isEmpty {
                 ViewerMenuButton(model: model, actions: actions, width: Self.height + 4)
                     .equatable()

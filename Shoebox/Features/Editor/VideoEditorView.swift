@@ -34,10 +34,12 @@ struct VideoEditorView: View {
                 #endif
             }
             .onDisappear { model.teardown() }
+            #if os(macOS)
             .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
                 Button("Discard Changes", role: .destructive) { onClose() }
                 Button("Keep Editing", role: .cancel) {}
             }
+            #endif
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
@@ -81,29 +83,50 @@ struct VideoEditorView: View {
     // MARK: Shared pieces
 
     /// The video, or in Adjust, Filters and Crop the edited frame at the playhead (the
-    /// video shows again while it plays or is scrubbed).
-    @ViewBuilder
+    /// video shows again while it plays or is scrubbed). The player sits exactly over the
+    /// crop of the frame, so either can show without the picture moving, and going into
+    /// or out of Crop zooms the frame as in the photo editor.
     private var stage: some View {
-        switch model.tab {
-        case .video:
-            playerView
-        case .crop:
-            EditorCanvas(model: editor)
-        case .adjust, .filters:
-            ZStack {
-                if model.isPlaying || model.isScrubbing {
-                    playerView
-                } else {
-                    EditorCanvas(model: editor)
-                }
+        let cropping = model.tab == .crop
+        let insets = Self.stageInsets(model.tab)
+        return GeometryReader { geometry in
+            let container = CGRect(origin: .zero, size: geometry.size)
+            let videoRect = editor.displayed.map {
+                EditorCanvasLayout(imageSize: CGSize(width: $0.image.width, height: $0.image.height), crop: $0.crop,
+                                   showsWhole: cropping, in: container, insets: cropping ? insets.crop : insets.normal).cropRect
+            } ?? EditorCanvasLayout(imageSize: geometry.size, crop: .full, showsWhole: false,
+                                    in: container, insets: insets.normal).cropRect
+            ZStack(alignment: .topLeading) {
+                EditorCanvas(model: editor, insets: insets.normal, cropInsets: insets.crop)
+                    .opacity(model.showsFrame ? 1 : 0)
+                    .allowsHitTesting(model.showsFrame)
+                playerView
+                    .frame(width: videoRect.width, height: videoRect.height)
+                    .position(x: videoRect.midX, y: videoRect.midY)
+                    .opacity(model.showsFrame ? 0 : 1)
+                    .allowsHitTesting(!model.showsFrame)
             }
-            .overlay(alignment: .bottom) {
+            .animation(.easeInOut(duration: 0.15), value: model.showsFrame)
+        }
+        .overlay(alignment: .bottom) {
+            if model.tab == .adjust || model.tab == .filters {
                 VideoInlineScrubber(model: model)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
                     .disabled(model.state != .ready)
+                    .transition(.opacity)
             }
         }
+    }
+
+    /// Room around the frame outside Crop and in Crop.
+    private static func stageInsets(_ tab: VideoEditorModel.Tab) -> (normal: EdgeInsets, crop: EdgeInsets) {
+        #if os(macOS)
+        tab == .video ? (EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0), EditorLayout.macCropInsets)
+            : (EditorLayout.macInsets, EditorLayout.macCropInsets)
+        #else
+        (EditorLayout.phoneInsets, EditorLayout.phoneCropInsets)
+        #endif
     }
 
     private var playerView: some View {
@@ -122,13 +145,23 @@ struct VideoEditorView: View {
         .accessibilityAction { model.togglePlay() }
     }
 
+    private var captionHidden: Bool {
+        #if os(iOS)
+        EditorLayout.showsTitle && !model.isTrimmed
+        #else
+        false
+        #endif
+    }
+
     /// Under the video in the Video tab: the trimmed length, then the trim bar.
     private var videoControls: some View {
         VStack(spacing: 10) {
+            // On iPad the top bar already names the tab; the length shows once trimmed.
             Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
+                .opacity(captionHidden ? 0 : 1)
             VideoTrimBar(model: model)
                 .disabled(model.state != .ready)
         }
@@ -193,19 +226,23 @@ struct VideoEditorView: View {
 
     #if os(iOS)
     private var phoneLayout: some View {
+        NavigationStack {
+            phoneContent
+                .toolbar { toolbar }
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .statusBarHidden(EditorLayout.hidesStatusBar)
+    }
+
+    private var phoneContent: some View {
         VStack(spacing: 0) {
-            phoneTopBar
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            if model.tab == .crop {
-                CropToolbar(model: editor, showsAspects: $showsAspects)
-                    .padding(.horizontal, 24)
-                    .padding(.top, 14)
-            }
             stage
-                .padding(.horizontal, model.tab == .crop ? 28 : 0)
-                .padding(.vertical, model.tab == .crop ? 24 : 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .top) {
+                    if model.tab == .crop {
+                        EditorLayout.cropToolbar(CropToolbar(model: editor, showsAspects: $showsAspects))
+                    }
+                }
             Group {
                 switch model.tab {
                 case .video: videoControls
@@ -222,45 +259,32 @@ struct VideoEditorView: View {
                 .padding(.bottom, 6)
         }
         .background(EditorStyle.background.ignoresSafeArea())
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
-    private var phoneTopBar: some View {
-        HStack(spacing: 12) {
-            Button("Cancel", systemImage: "xmark", action: cancel)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
+    private var toolbar: some ToolbarContent {
+        EditorToolbar(title: model.tab.title, hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
+                      isSaving: isSavingCopy, close: onClose, done: done) {
+            // Mute in the Video tab, Undo / Redo in the others (⌘Z works in every tab).
             if model.tab == .video {
                 muteButton
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
                     .background { undoShortcuts }
             } else {
-                EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
-                    .disabled(model.state != .ready)
+                Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
+                    .disabled(!model.canUndo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: .command)
+                Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
+                    .disabled(!model.canRedo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
-            Spacer()
-            Menu {
-                Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
-                    .disabled(!canSaveCopy)
-                if model.canRevert {
-                    Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
-                        confirmingRevert = true
-                    }
+        } more: {
+            Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
+                .disabled(!canSaveCopy)
+            if model.canRevert {
+                Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
+                    confirmingRevert = true
                 }
-            } label: {
-                Image(systemName: isSavingCopy ? "hourglass" : "ellipsis")
-                    .frame(width: 22, height: 22)
             }
-            .accessibilityLabel("More")
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            EditorDoneButton(hasChanges: model.hasChanges, action: done)
-                .disabled(model.state != .ready || isSavingCopy)
         }
     }
     #endif
@@ -285,7 +309,7 @@ struct VideoEditorView: View {
                         .disabled(model.state != .ready)
                 }
                 Spacer()
-                Picker("Mode", selection: $model.tab) {
+                Picker("Mode", selection: $model.tab.animation(.snappy)) {
                     ForEach(VideoEditorModel.Tab.allCases) { tab in
                         Text(tab.title).tag(tab)
                     }
@@ -310,7 +334,6 @@ struct VideoEditorView: View {
             if model.tab == .video {
                 VStack(spacing: 0) {
                     stage
-                        .padding(.vertical, 12)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     videoControls
                         .frame(maxWidth: 900)
@@ -320,7 +343,6 @@ struct VideoEditorView: View {
             } else {
                 HStack(spacing: 0) {
                     stage
-                        .padding(model.tab == .crop ? 36 : 20)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(EditorStyle.background)
                     Divider()
