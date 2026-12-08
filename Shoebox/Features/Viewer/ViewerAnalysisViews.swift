@@ -18,7 +18,7 @@ extension ViewerModel {
 import UIKit
 
 /// A view carrying the Live Text / subject-lifting interaction over some media: a photo
-/// (`ZoomingImageContainer`) or a paused video frame (`VideoFrameAnalysisView`).
+/// (`PhotoAnalysisLayer`) or a paused video frame (`VideoFrameAnalysisView`).
 /// Subclasses say where the media is drawn; this class keeps the interaction in step.
 class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
     var viewerGestures: () -> ViewerAnalysisGestureContext = { ViewerAnalysisGestureContext() }
@@ -32,32 +32,6 @@ class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
 
     /// Where the media is drawn now, in this view's coordinates (nil: nothing drawn yet).
     var contentRectInSelf: CGRect? { nil }
-
-    /// The view that takes the media's own touches (pan, pinch, taps), when it is a
-    /// subview. The interaction lays its views over everything in this view; touches go
-    /// to them only where the Live Text layer has something to act on, and to the media
-    /// otherwise. The interaction's own recognisers live on this view, so they still see
-    /// every touch either way (a press on a subject lifts it).
-    var mediaTouchView: UIView? { nil }
-
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        let hit = super.hitTest(point, with: event)
-        guard let media = mediaTouchView, let hit, !hit.isDescendant(of: media),
-              hit !== self, liveTextLayerOwnsTouch(at: point) == false else { return hit }
-        return media.hitTest(convert(point, to: media), with: event) ?? hit
-    }
-
-    /// Whether a touch at `point` is for the Live Text layer: its button, a selection
-    /// (and its handles), highlighted text, or a data detector.
-    private func liveTextLayerOwnsTouch(at point: CGPoint) -> Bool {
-        guard let interaction, interaction.analysis != nil else { return false }
-        return !ViewerImageAnalysisRules.tapTogglesChrome(
-            hasActiveTextSelection: interaction.hasActiveTextSelection,
-            textIsSelectable: interaction.selectableItemsHighlighted,
-            textAtPoint: interaction.hasText(at: point),
-            dataDetectorAtPoint: interaction.hasDataDetector(at: point),
-            liveTextButtonAtPoint: interaction.hasSupplementaryInterface(at: point))
-    }
 
     func setAnalysis(_ analysis: ImageAnalysis?) {
         guard let analysis else {
@@ -209,8 +183,16 @@ final class VideoFrameAnalysisView: AnalysisInteractionHostView {
         super.init(frame: frame)
         backgroundColor = .clear
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        tap.delegate = tapCoordination
         addGestureRecognizer(tap)
+        tapCoordination.onTouchDown = { [weak self] touch in
+            guard let self else { return }
+            self.tapTogglesChromeAtTouchDown = self.tapTogglesChrome(at: touch.location(in: self))
+        }
     }
+
+    private let tapCoordination = SimultaneousWithAncestorsDelegate()
+    private var tapTogglesChromeAtTouchDown = true
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -221,7 +203,7 @@ final class VideoFrameAnalysisView: AnalysisInteractionHostView {
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        if tapTogglesChrome(at: recognizer.location(in: self)) { onSingleTap() }
+        if tapTogglesChromeAtTouchDown, tapTogglesChrome(at: recognizer.location(in: self)) { onSingleTap() }
     }
 }
 

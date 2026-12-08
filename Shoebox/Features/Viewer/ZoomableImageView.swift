@@ -23,17 +23,17 @@ struct ZoomableImageView: UIViewRepresentable {
     var onSingleTap: () -> Void
     var onZoomChange: (CGFloat) -> Void
 
-    func makeUIView(context: Context) -> ZoomingImageContainer { ZoomingImageContainer() }
+    func makeUIView(context: Context) -> ZoomingScrollView { ZoomingScrollView() }
 
-    func updateUIView(_ container: ZoomingImageContainer, context: Context) {
-        let view = container.scrollView
+    func updateUIView(_ view: ZoomingScrollView, context: Context) {
         view.onSingleTap = onSingleTap
         view.onZoomChange = onZoomChange
         view.display(image, fullPixelSize: fullPixelSize ?? CGSize(width: image.width, height: image.height))
         if !isCurrent { view.resetZoom() }
-        container.viewerGestures = viewerGestures
-        container.setAnalysis(isCurrent ? analysis : nil)
-        container.setLiveTextButtonVisible(showsLiveTextButton)
+        let layer = view.analysisLayer
+        layer.viewerGestures = viewerGestures
+        layer.setAnalysis(isCurrent ? analysis : nil)
+        layer.setLiveTextButtonVisible(showsLiveTextButton)
         #if DEBUG
         if isCurrent, let delay = DebugHooks.zoomAfter, !context.coordinator.didScheduleZoom {
             context.coordinator.didScheduleZoom = true
@@ -52,40 +52,26 @@ struct ZoomableImageView: UIViewRepresentable {
     #endif
 }
 
-/// Holds the zooming scroll view and, when the device supports it, the Live Text /
-/// subject-lifting interaction. The interaction sits on this still container rather than
-/// on the scrolling or zooming views, so the Live Text button stays put at the bottom
-/// right of the screen while the photo moves; `contentsRect(for:)` follows the photo.
-final class ZoomingImageContainer: AnalysisInteractionHostView {
-    let scrollView = ZoomingScrollView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        scrollView.frame = bounds
-        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        addSubview(scrollView)
-        scrollView.onContentGeometryChange = { [weak self] in self?.contentGeometryDidChange() }
-        scrollView.tapTogglesChrome = { [weak self] point in
-            guard let self else { return true }
-            return self.tapTogglesChrome(at: self.convert(point, from: self.scrollView))
-        }
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+/// The Live Text / subject-lifting layer over a photo. It lives inside the zooming scroll
+/// view, pinned to its visible bounds: the interaction's views sit inside the scroll view,
+/// so both the photo's recognisers (pan, pinch, taps) and the interaction's own (press,
+/// selection) see every touch, while the Live Text button stays put at the bottom right
+/// of the screen as the photo zooms and pans. `contentsRect(for:)` follows the photo.
+final class PhotoAnalysisLayer: AnalysisInteractionHostView {
+    fileprivate weak var scrollView: ZoomingScrollView?
 
     override var contentRectInSelf: CGRect? {
-        scrollView.imageRects.map { convert($0.visible, from: scrollView) }
+        guard let scrollView, let rects = scrollView.imageRects else { return nil }
+        return convert(rects.visible, from: scrollView)
     }
-
-    override var mediaTouchView: UIView? { scrollView }
 
     override func localGestureState() -> ViewerImageAnalysisRules.GestureState {
         var state = super.localGestureState()
-        state.isZooming = scrollView.isZooming
-        state.isZoomBouncing = scrollView.isZoomBouncing
-        state.isFrozen = scrollView.isFrozen
+        if let scrollView {
+            state.isZooming = scrollView.isZooming
+            state.isZoomBouncing = scrollView.isZoomBouncing
+            state.isFrozen = scrollView.isFrozen
+        }
         return state
     }
 }
@@ -93,10 +79,8 @@ final class ZoomingImageContainer: AnalysisInteractionHostView {
 final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onSingleTap: () -> Void = {}
     var onZoomChange: (CGFloat) -> Void = { _ in }
-    /// The photo moved or changed size on screen (zoom, pan, relayout).
-    var onContentGeometryChange: () -> Void = {}
-    /// Asked before a single tap toggles the chrome, with the tap in this view's coordinates.
-    var tapTogglesChrome: (CGPoint) -> Bool = { _ in true }
+    /// Live Text and subject lifting over the photo, pinned to the visible bounds.
+    let analysisLayer = PhotoAnalysisLayer()
 
     private let imageView = UIImageView()
     private var image: CGImage?
@@ -118,6 +102,9 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         imageView.contentMode = .scaleToFill
         imageView.isAccessibilityElement = false
         addSubview(imageView)
+        analysisLayer.scrollView = self
+        analysisLayer.backgroundColor = .clear
+        addSubview(analysisLayer)
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
         doubleTap.numberOfTapsRequired = 2
@@ -127,7 +114,15 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         singleTap.require(toFail: doubleTap)
         singleTap.delegate = tapCoordination
         addGestureRecognizer(singleTap)
+        // Decided as the finger lands: by the time the single tap fires (after the
+        // double-tap window), the interaction has already cleared a selection it took.
+        tapCoordination.onTouchDown = { [weak self] touch in
+            guard let self else { return }
+            self.tapTogglesChromeAtTouchDown = self.analysisLayer.tapTogglesChrome(at: touch.location(in: self.analysisLayer))
+        }
     }
+
+    private var tapTogglesChromeAtTouchDown = true
 
     /// The Live Text interaction on the container has tap recognisers of its own, which
     /// would otherwise keep these from firing; `tapTogglesChrome` sorts out which taps
@@ -162,8 +157,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         super.layoutSubviews()
         if bounds.size != laidOutBoundsSize { relayout(resettingZoom: false) }
         centerContent()
-        // Scrolling lays the view out on every frame, so this also follows panning.
-        onContentGeometryChange()
+        // Scrolling lays the view out on every frame, so the layer follows panning.
+        pinAnalysisLayer()
     }
 
     /// Re-fits the image to the current bounds, preserving zoom and the centred point when zoomed in.
@@ -258,18 +253,28 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
-        onContentGeometryChange()
+        pinAnalysisLayer()
         if !isAdjusting { onZoomChange(zoomScale) }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        onContentGeometryChange()
+        pinAnalysisLayer()
+    }
+
+    /// Keeps the analysis layer over exactly what is on screen, on top of the photo.
+    private func pinAnalysisLayer() {
+        if analysisLayer.frame != bounds { analysisLayer.frame = bounds }
+        if subviews.last !== analysisLayer { bringSubviewToFront(analysisLayer) }
+        analysisLayer.contentGeometryDidChange()
     }
 
     // MARK: Gestures
 
     @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
-        guard !isFrozen, tapTogglesChrome(recognizer.location(in: self)) else { return }
+        // Not when the touch began on the Live Text layer, nor when the press made a
+        // selection (a long press can still end as a tap).
+        guard !isFrozen, tapTogglesChromeAtTouchDown,
+              analysisLayer.tapTogglesChrome(at: recognizer.location(in: analysisLayer)) else { return }
         onSingleTap()
     }
 
@@ -296,12 +301,22 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     #endif
 }
 
-/// Lets a view's recognisers run alongside those of the views around it (not its own).
+/// Lets a view's taps run alongside the recognisers of the views around it and inside it
+/// (not its own: single and double tap still wait for each other).
 final class SimultaneousWithAncestorsDelegate: NSObject, UIGestureRecognizerDelegate {
+    /// Called as each touch lands, before any recogniser has acted on it.
+    var onTouchDown: (UITouch) -> Void = { _ in }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        onTouchDown(touch)
+        return true
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        guard let view = gestureRecognizer.view, let otherView = other.view else { return false }
-        return otherView !== view && view.isDescendant(of: otherView)
+        guard let view = gestureRecognizer.view, let otherView = other.view, otherView !== view else { return false }
+        // The views around this one, and the Live Text layer's views inside it.
+        return view.isDescendant(of: otherView) || otherView.isDescendant(of: view)
     }
 }
 
