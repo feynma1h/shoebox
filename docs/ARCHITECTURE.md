@@ -120,7 +120,10 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
 ## Editor
 
 - `EditorView(item:onClose:)` (`Shoebox/Features/Editor`) opens the photo editor (Adjust, Filters, Crop)
-  or, for a video, `VideoEditorView` (trim only: colour, filters and crop of videos are not offered).
+  or, for a video, `VideoEditorView` (Video: trim and mute; Adjust, Filters, Crop). `VideoEditorModel`
+  keeps the recipe and history in an `EditorModel` that edits the frame at the playhead, and its player
+  renders the same recipe live. As in Photos, the Video tab has a mute button beside × and the other
+  tabs the undo capsule (⌘Z / ⇧⌘Z work in all of them).
   Both follow the system appearance, as Photos' editor does (`EditorStyle`).
 - Edits are non-destructive `EditRecipe`s in `EditStore` (app storage, one JSON file per source).
   Fields added later decode with defaults and are only written when set, so older recipes keep
@@ -131,11 +134,15 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
 - Undo / Redo: `EditHistory` per editing session. Each discrete action is a step; gestures (a dial,
   slider, crop or trim-handle drag, a scroll through the filters) are grouped with
   `beginChange()` / `endChange()`. ⌘Z / ⇧⌘Z on a Mac or iPad keyboard.
-- A video's recipe holds its `VideoTrim`. `VideoPlayback` plays only that range (times count from the
-  trim's start); grid badges, the Info panel and thumbnails use the trimmed length and first frame.
-- Save as Copy: `Library.saveEditedCopy(of:recipe:)` for photos, `Library.saveTrimmedCopy(of:trim:)`
-  for videos (`AVAssetExportSession`, passthrough when possible), both "Name copy.ext" next to the
-  original with its dates.
+- A video's recipe holds its `VideoTrim` and `isMuted` as well as any picture edits.
+  `VideoEditRendering.composition(for:recipe:)` renders the picture edits with the photo chain
+  (`AVVideoComposition(applyingFiltersTo:)`, sized to the crop). `VideoPlayback` plays only the trim
+  (times count from its start), with that composition, silent when muted; grid badges, the Info panel
+  and thumbnails use the trimmed length, the trim's first frame and the picture edits.
+- Save as Copy: `Library.saveEditedCopy(of:recipe:)` for photos, `Library.saveEditedVideoCopy(of:recipe:)`
+  for videos (`AVAssetExportSession`: passthrough when only trim or sound change, re-encoded with the
+  composition for picture edits, without the audio tracks when muted), both "Name copy.ext" next to
+  the original with its dates.
 
 ## Signing
 
@@ -182,7 +189,7 @@ Environment variables, compiled out of release builds:
   screen on iOS, its own window on macOS). With `SHOEBOX_DEBUG_EDIT_MODE=adjust|filters|crop`,
   `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment, e.g. warmth>` and `SHOEBOX_DEBUG_EDIT_DEMO=1` (starts with a
   sample edit). It opens a video's trim editor for a video; `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` presets
-  a trim, `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off, and on macOS
+  a trim, `SHOEBOX_DEBUG_EDIT_MUTE=1` mutes it, `SHOEBOX_DEBUG_EDIT_MODE` also takes `video`, `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off, and on macOS
   `SHOEBOX_DEBUG_APPEARANCE=dark|light` shows the app in that appearance. See
   `Shoebox/Features/Editor/EditorDebugLaunch.swift`.
 - macOS: `SHOEBOX_DEBUG_ACTIONS=right,info,dblclick@0.3:0.5,drag,click,esc,space` replays input
