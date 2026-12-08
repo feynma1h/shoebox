@@ -39,7 +39,6 @@ struct MediaCell: View {
     let onSelect: () -> Void
 
     @Environment(AppState.self) private var appState
-    @Environment(Library.self) private var library
     @Environment(\.thumbnailNamespace) private var namespace
     @State private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,7 +71,8 @@ struct MediaCell: View {
             #if os(macOS)
             .onHover { isHovering = $0 }
             #endif
-            .contextMenu { menu }
+            .contextMenu { MediaCellMenu(item: item, onOpen: onOpen) }
+            .selectedItemPublishing(item, isSelected: isSelected)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
             .accessibilityAddTraits(isSelected ? [.isButton, .isImage, .isSelected] : [.isButton, .isImage])
@@ -95,23 +95,6 @@ struct MediaCell: View {
         }
     }
 
-    @ViewBuilder
-    private var menu: some View {
-        Button("Open", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
-        Button("Show in Folder", systemImage: "folder") {
-            let folder = item.folderPath
-            appState.show(folder.isEmpty ? .source(item.sourceID) : .folder(sourceID: item.sourceID, path: folder))
-        }
-        #if os(macOS)
-        if let url = library.url(for: item) {
-            Divider()
-            Button("Show in Finder", systemImage: "finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
-            }
-        }
-        #endif
-    }
-
     private var accessibilityLabel: String {
         let date = item.date.formatted(date: .long, time: .shortened)
         switch item.kind {
@@ -123,6 +106,47 @@ struct MediaCell: View {
                 return String(localized: "Video, \(length), \(item.filename), \(date)")
             }
             return String(localized: "Video, \(item.filename), \(date)")
+        }
+    }
+}
+
+/// The cell's long-press / right-click menu, in Photos' order: Share, Copy,
+/// Duplicate, then where the item lives, then Delete in red.
+///
+/// Its own view, with only the item as input, so that the many updates a
+/// scanning drive sends through the grid leave an open menu alone.
+private struct MediaCellMenu: View, Equatable {
+    let item: MediaItem
+    let onOpen: () -> Void
+
+    @Environment(AppState.self) private var appState
+    @Environment(Library.self) private var library
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool { lhs.item.id == rhs.item.id }
+
+    var body: some View {
+        Section {
+            ShareButton(item: item)
+            CopyButton(item: item)
+            DuplicateButton(item: item)
+        }
+        Section {
+            Button("Open", systemImage: "arrow.up.left.and.arrow.down.right", action: onOpen)
+            Button("Show in Folder", systemImage: "folder") {
+                let folder = item.folderPath
+                appState.show(folder.isEmpty ? .source(item.sourceID) : .folder(sourceID: item.sourceID, path: folder))
+            }
+            #if os(macOS)
+            if let url = library.url(for: item) {
+                Button("Show in Finder", systemImage: "finder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([url])
+                }
+            }
+            #endif
+        }
+        Section {
+            WriteAccessNote(sourceID: item.sourceID)
+            DeleteButton(item: item)
         }
     }
 }
@@ -185,6 +209,16 @@ private extension View {
         self.background {
             if isActive { ViewerCellFrameReporter(report: report) }
         }
+        #else
+        self
+        #endif
+    }
+
+    /// Tells the menu commands which item is selected (macOS: Edit ▸ Copy, Image ▸ Duplicate…).
+    @ViewBuilder
+    func selectedItemPublishing(_ item: MediaItem, isSelected: Bool) -> some View {
+        #if os(macOS)
+        self.focusedSceneValue(\.selectedMediaItem, isSelected ? item : nil)
         #else
         self
         #endif

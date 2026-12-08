@@ -8,6 +8,8 @@ nonisolated enum SidebarItem: Hashable, Sendable {
     case library
     case source(UUID)
     case folder(sourceID: UUID, path: String)
+    /// Items deleted from connected drives in the last 30 days.
+    case recentlyDeleted
 }
 
 /// A folder on a source; `path` is relative to the source root ("" = the root).
@@ -25,7 +27,7 @@ nonisolated enum BrowseTarget: Hashable, Sendable {
 
     init(_ item: SidebarItem) {
         switch item {
-        case .library: self = .library
+        case .library, .recentlyDeleted: self = .library
         case .source(let id): self = .folder(FolderRef(sourceID: id, path: ""))
         case .folder(let id, let path): self = .folder(FolderRef(sourceID: id, path: path))
         }

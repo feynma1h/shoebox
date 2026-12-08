@@ -15,6 +15,10 @@ final class AppState {
     var filter: MediaFilter = .all
 
     var isPickingFolder = false
+    /// What the folder picker is for.
+    private(set) var folderPickerPurpose = FolderPickerPurpose.addSource
+    /// The drive whose write grant the user is being asked about (once per drive).
+    var writeGrantPrompt: MediaSource?
     /// Where the folder picker opens (macOS volume suggestions).
     var pickerDirectory: URL?
     var errorMessage: String?
@@ -76,8 +80,44 @@ final class AppState {
     }
 
     func presentFolderPicker(startingAt directory: URL? = nil) {
+        folderPickerPurpose = .addSource
         pickerDirectory = directory
         isPickingFolder = true
+    }
+
+    /// Asks the user to pick a source's folder again, which gives Shoebox
+    /// write access to it (sources added by read-only builds). On iOS the
+    /// viewer covers the window, so it is closed first.
+    func presentWriteGrantPicker(for sourceID: UUID, in library: Library) {
+        library.markAskedForWriteGrant(sourceID)
+        let wasViewerOpen = isViewerOpen
+        closeViewer()
+        folderPickerPurpose = .grantWriteAccess(sourceID)
+        // The parent folder, so the drive's own folder is there to pick.
+        pickerDirectory = library.rootURL(of: sourceID)?.deletingLastPathComponent()
+        if wasViewerOpen {
+            Task {
+                try? await Task.sleep(for: .milliseconds(600))
+                isPickingFolder = true
+            }
+        } else {
+            isPickingFolder = true
+        }
+    }
+
+    /// The folder picker came back with `url`.
+    func pickedFolder(_ url: URL, library: Library) async {
+        switch folderPickerPurpose {
+        case .addSource:
+            await addSource(at: url, to: library)
+        case .grantWriteAccess(let id):
+            folderPickerPurpose = .addSource
+            do {
+                try await library.grantWriteAccess(to: id, pickedFolder: url)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
     }
 
     func openViewer(items: [MediaItem], at id: MediaItem.ID, fromGrid gridID: UUID? = nil) {
@@ -127,7 +167,7 @@ final class AppState {
         switch selection {
         case .source(let id), .folder(let id, _):
             library.rescan(id)
-        case .library, nil:
+        case .library, .recentlyDeleted, nil:
             for source in library.sources { library.rescan(source.id) }
         }
     }
@@ -145,11 +185,17 @@ final class AppState {
         switch selection {
         case .source(let id), .folder(let id, _):
             if id == source.id { show(.library) }
-        case .library, nil:
+        case .library, .recentlyDeleted, nil:
             break
         }
         library.removeSource(source.id)
     }
+}
+
+nonisolated enum FolderPickerPurpose: Hashable, Sendable {
+    case addSource
+    /// Picking a source's folder again to allow changes to it.
+    case grantWriteAccess(UUID)
 }
 
 extension FocusedValues {

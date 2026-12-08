@@ -16,10 +16,15 @@ struct RootView: View {
         } detail: {
             DetailView()
         }
+        .mediaActionsHost()
+        .environment(\.requestWriteGrant, WriteGrantRequest(owner: appState) { [appState, library] id in
+            appState.presentWriteGrantPicker(for: id, in: library)
+        })
         .environment(appState)
         .environment(\.thumbnailNamespace, thumbnailNamespace)
         .focusedSceneValue(\.appState, appState)
         .sourceManagement(appState: appState, library: library)
+        .writeGrantPrompt(appState: appState, library: library)
         .viewerPresentation(appState: appState, library: library, namespace: thumbnailNamespace)
         #if os(macOS)
         .frame(minWidth: 720, minHeight: 460)
@@ -86,6 +91,10 @@ struct BrowserStack: View {
         if library.sources.isEmpty {
             // First run: nothing to browse, search or group yet, so no browser chrome.
             BrowserPlaceholderView(placeholder: .welcome)
+        } else if appState.selection == .recentlyDeleted {
+            NavigationStack {
+                RecentlyDeletedView()
+            }
         } else {
             let root = BrowseTarget(appState.selection ?? .library)
             NavigationStack(path: $appState.path) {
@@ -107,7 +116,7 @@ private extension View {
             .fileImporter(isPresented: $appState.isPickingFolder, allowedContentTypes: [.folder]) { result in
                 switch result {
                 case .success(let url):
-                    Task { await appState.addSource(at: url, to: library) }
+                    Task { await appState.pickedFolder(url, library: library) }
                 case .failure(let error):
                     if (error as? CocoaError)?.code != .userCancelled {
                         appState.errorMessage = error.localizedDescription
@@ -115,10 +124,10 @@ private extension View {
                 }
             }
             .fileDialogDefaultDirectory(appState.pickerDirectory)
-            .fileDialogMessage("Choose a drive or folder of photos and videos. Shoebox only reads it.")
-            .fileDialogConfirmationLabel("Add")
+            .fileDialogMessage(pickerMessage(appState: appState, library: library))
+            .fileDialogConfirmationLabel(appState.folderPickerPurpose == .addSource ? "Add" : "Allow Changes")
             .alert(
-                "Couldn’t Add Folder",
+                appState.folderPickerPurpose == .addSource ? "Couldn’t Add Folder" : "Couldn’t Allow Changes",
                 isPresented: Binding(get: { appState.errorMessage != nil }, set: { if !$0 { appState.errorMessage = nil } }),
                 presenting: appState.errorMessage
             ) { _ in
@@ -138,6 +147,35 @@ private extension View {
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("Shoebox will forget this drive. Nothing on the drive is deleted or changed, and you can add it again at any time.")
+            }
+    }
+
+    private func pickerMessage(appState: AppState, library: Library) -> String {
+        switch appState.folderPickerPurpose {
+        case .addSource:
+            String(localized: "Choose a drive or folder of photos and videos.")
+        case .grantWriteAccess(let id):
+            String(localized: "Choose “\(library.sources.first { $0.id == id }?.name ?? "")” again to allow Shoebox to duplicate and delete files in it.")
+        }
+    }
+
+    /// Once per drive: a drive added by a build that only asked for read access
+    /// is offered the folder picker again, which grants write access.
+    func writeGrantPrompt(appState: AppState, library: Library) -> some View {
+        let waiting = library.sourcesAwaitingWriteGrantPrompt
+        return self
+            .onChange(of: waiting.map(\.id), initial: true) {
+                if appState.writeGrantPrompt == nil, !appState.isPickingFolder { appState.writeGrantPrompt = waiting.first }
+            }
+            .alert(
+                WriteAccessNote.title(for: .needsGrant, sourceName: appState.writeGrantPrompt?.name ?? ""),
+                isPresented: Binding(get: { appState.writeGrantPrompt != nil }, set: { if !$0 { appState.writeGrantPrompt = nil } }),
+                presenting: appState.writeGrantPrompt
+            ) { source in
+                Button("Choose Folder…") { appState.presentWriteGrantPicker(for: source.id, in: library) }
+                Button("Not Now", role: .cancel) { library.markAskedForWriteGrant(source.id) }
+            } message: { source in
+                Text(WriteAccessNote.explanation(for: .needsGrant, sourceName: source.name))
             }
     }
 

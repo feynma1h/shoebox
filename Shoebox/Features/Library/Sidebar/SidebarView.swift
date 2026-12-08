@@ -13,6 +13,10 @@ struct SidebarView: View {
             Section {
                 Label("Library", systemImage: "photo.on.rectangle.angled")
                     .tag(SidebarItem.library)
+                if !library.sources.isEmpty {
+                    RecentlyDeletedSidebarRow()
+                        .tag(SidebarItem.recentlyDeleted)
+                }
             }
             Section("Drives") {
                 ForEach(library.sources) { source in
@@ -55,6 +59,32 @@ struct SidebarView: View {
                     .help("Add a drive or folder to browse")
             }
         }
+    }
+}
+
+/// "Recently Deleted", with how many items it holds on the connected drives.
+struct RecentlyDeletedSidebarRow: View {
+    @Environment(Library.self) private var library
+
+    var body: some View {
+        let count = library.recentlyDeletedItems.count
+        Label {
+            HStack {
+                Text("Recently Deleted")
+                Spacer(minLength: 0)
+                if count > 0 {
+                    Text(count, format: .number)
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } icon: {
+            Image(systemName: "trash")
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Recently Deleted")
+        .accessibilityValue(count > 0 ? String(localized: "\(count) items") : "")
     }
 }
 

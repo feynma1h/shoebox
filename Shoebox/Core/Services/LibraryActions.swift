@@ -2,14 +2,14 @@ import Foundation
 
 /// Why an action on a file could not be done.
 nonisolated enum MediaActionError: LocalizedError, Equatable {
-    case notAllowed(WriteAccess, sourceName: String)
+    case notAllowed(WriteAccess, sourceID: UUID, sourceName: String)
     case unavailable
 
     var errorDescription: String? {
         switch self {
-        case .notAllowed(.needsGrant, let name):
+        case .notAllowed(.needsGrant, _, let name):
             "Shoebox can only read “\(name)”. Choose the folder again to allow changes."
-        case .notAllowed(.readOnly, let name):
+        case .notAllowed(.readOnly, _, let name):
             "“\(name)” is read-only."
         case .notAllowed, .unavailable:
             "The drive isn't connected."
@@ -124,7 +124,7 @@ extension Library {
     private func writableRoot(for sourceID: UUID) throws -> (URL, MediaSource) {
         guard let source = sources.first(where: { $0.id == sourceID }), let root = rootURL(of: sourceID) else { throw MediaActionError.unavailable }
         let access = writeAccess(for: sourceID)
-        guard access.isAllowed else { throw MediaActionError.notAllowed(access, sourceName: source.name) }
+        guard access.isAllowed else { throw MediaActionError.notAllowed(access, sourceID: sourceID, sourceName: source.name) }
         return (root, source)
     }
 }
