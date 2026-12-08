@@ -67,6 +67,11 @@ struct ViewerChrome: View {
                                         compactHeight: verticalSizeClass == .compact)
     }
 
+    private static func aspectRatio(of item: MediaItem) -> CGFloat? {
+        guard let width = item.pixelWidth, let height = item.pixelHeight, width > 0, height > 0 else { return nil }
+        return CGFloat(width) / CGFloat(height)
+    }
+
     /// Swiping the viewer down takes the filmstrip away first on an iPhone; on an iPad
     /// it goes with the rest of the bars.
     private static var filmstripFadesWithBars: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -89,7 +94,8 @@ struct ViewerChrome: View {
                                     leading: max(0, safeFrame.minX - fullFrame.minX),
                                     bottom: max(0, fullFrame.maxY - safeFrame.maxY),
                                     trailing: max(0, fullFrame.maxX - safeFrame.maxX)),
-                    actionsOnTop: actionsOnTop)
+                    actionsOnTop: actionsOnTop,
+                    isPad: UIDevice.current.userInterfaceIdiom == .pad)
                 content(layout, size: proxy.size)
             }
             .ignoresSafeArea()
@@ -145,11 +151,11 @@ struct ViewerChrome: View {
     private func floatingControls(_ layout: ViewerChromeLayout) -> some View {
         ZStack(alignment: .top) {
             if let playback = videoPlayback {
+                let span = layout.videoControlsSpan(aspectRatio: model.currentItem.flatMap(Self.aspectRatio))
                 VideoTransportCapsule(playback: playback, onToggleMute: { model.toggleMuted() })
-                    .frame(maxWidth: 700)
-                    .frame(maxWidth: .infinity)
-                    .padding(.leading, layout.videoControlsInsets.leading)
-                    .padding(.trailing, layout.videoControlsInsets.trailing)
+                    .frame(width: span.width)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, span.minX)
                     .padding(.top, layout.videoControlsMinY)
                     .dismissFade(.bars, model.dismissal)
             }

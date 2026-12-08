@@ -101,7 +101,8 @@ class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
             size: window.bounds.size,
             safeArea: .init(top: safe.top, leading: safe.left, bottom: safe.bottom, trailing: safe.right),
             actionsOnTop: ViewerChromeLayout.actionsOnTop(regularWidth: traits.horizontalSizeClass == .regular,
-                                                          compactHeight: traits.verticalSizeClass == .compact))
+                                                          compactHeight: traits.verticalSizeClass == .compact),
+            isPad: traits.userInterfaceIdiom == .pad)
         let windowClearance = ViewerImageAnalysisRules.liveTextClearance(layout: layout,
                                                                          hasVideoTransport: hasVideoTransport)
         let frameInWindow = convert(bounds, to: window)

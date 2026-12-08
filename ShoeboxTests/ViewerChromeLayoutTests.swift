@@ -22,6 +22,7 @@ struct ViewerChromeLayoutTests {
         #expect(portrait.videoControlsMinY == 682 && portrait.videoControlsMaxY == 730)
         #expect(portrait.topRowSideMargin == 16)
         #expect(portrait.buttonRowInsets == (28, 28))
+        #expect(portrait.videoControlsSpan(aspectRatio: 9.0 / 16) == (28, 346))
     }
 
     @Test func landscapeKeepsEveryActionOnTop() {
@@ -32,7 +33,29 @@ struct ViewerChromeLayoutTests {
         #expect(landscape.filmstripMinY == 344 && landscape.filmstripMaxY == 374)
         #expect(landscape.videoControlsMinY == 276 && landscape.videoControlsMaxY == 324)
         #expect(landscape.topRowSideMargin == 38)
-        #expect(landscape.videoControlsInsets == (90, 90))
+        #expect(landscape.videoControlsSpan(aspectRatio: 9.0 / 16) == (90, 694))
+    }
+
+    /// 11-inch iPad Pro, 834 × 1210 pt, measured the same way.
+    @Test func iPadMatchesPhotos() {
+        let portrait = ViewerChromeLayout(size: CGSize(width: 834, height: 1210),
+                                          safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
+                                          actionsOnTop: true, isPad: true)
+        #expect(portrait.topRowMinY == 32 && portrait.topBandHeight == 86)
+        #expect(portrait.bottomBandMinY == nil)
+        #expect(portrait.topRowSideMargin == 10)
+        #expect(portrait.filmstripMinY == 1152 && portrait.filmstripMaxY == 1182)
+        #expect(portrait.videoControlsMinY == 1063 && portrait.videoControlsMaxY == 1111)
+        // A 9:16 video is 680 pt wide here: the controls stop at 612 pt.
+        #expect(portrait.videoControlsSpan(aspectRatio: 9.0 / 16) == (111, 612))
+
+        let landscape = ViewerChromeLayout(size: CGSize(width: 1210, height: 834),
+                                           safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
+                                           actionsOnTop: true, isPad: true)
+        #expect(landscape.filmstripMaxY == 806 && landscape.videoControlsMaxY == 735)
+        // A 9:16 video is 469 pt wide here: the controls keep 28 pt inside it.
+        let span = landscape.videoControlsSpan(aspectRatio: 9.0 / 16)
+        #expect(abs(span.width - 413.1) < 0.1 && abs(span.minX - 398.4) < 0.1)
     }
 
     @Test func nineBySixteenMediaIsBarelyCovered() {
