@@ -282,6 +282,8 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
 
     /// Videos: the part that plays; nil = all of it.
     var trim: VideoTrim?
+    /// Videos: the sound is removed (Photos' mute button in the editor).
+    var isMuted = false
 
     init() {}
 
@@ -335,7 +337,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
     /// but is kept, as Photos keeps it, so they can be switched back on.)
     var isEmpty: Bool {
         !hasGeometryChanges && auto == nil && adjustments.isEmpty
-            && (filter == .original || filterIntensity <= 0.001) && trim == nil
+            && (filter == .original || filterIntensity <= 0.001) && trim == nil && !isMuted
     }
 
     /// Recipe with the crop rectangle removed (the Crop tool shows the whole canvas).
@@ -358,6 +360,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         case version, auto, autoIntensity, adjustments, filter, filterIntensity
         case quarterTurns, isFlipped, straighten, crop, cropAspect, cropPortrait
         case autoDisabled, disabledAdjustments, trim
+        case isMuted = "muted"
     }
 
     init(from decoder: any Decoder) throws {
@@ -379,6 +382,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         let off = (try? c.decodeIfPresent([String].self, forKey: .disabledAdjustments)) ?? []
         disabledAdjustments = Set(off.compactMap(EditAdjustment.init(rawValue:)))
         trim = try? c.decodeIfPresent(VideoTrim.self, forKey: .trim)
+        isMuted = (try? c.decodeIfPresent(Bool.self, forKey: .isMuted)) ?? false
     }
 
     /// Fields added after the first version are only written when set, so recipes
@@ -403,6 +407,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
             try c.encode(disabledAdjustments.map(\.rawValue).sorted(), forKey: .disabledAdjustments)
         }
         try c.encodeIfPresent(trim, forKey: .trim)
+        if isMuted { try c.encode(true, forKey: .isMuted) }
     }
 }
 
