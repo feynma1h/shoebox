@@ -15,7 +15,8 @@ import AppKit
 ///   a 4:3 crop, a slight straighten), to show each mode with something applied.
 /// - `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment>` selects that slider (e.g. `warmth`).
 /// - `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off (with the demo edit).
-/// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds).
+/// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds); `SHOEBOX_DEBUG_EDIT_MUTE=1`
+///   removes its sound; `SHOEBOX_DEBUG_EDIT_MODE=video` is its Video tab.
 /// - `SHOEBOX_DEBUG_APPEARANCE=dark|light` (macOS) shows the app in that appearance.
 ///
 /// It is started from the grid's thumbnails, the first view that has the library.
@@ -68,13 +69,27 @@ enum EditorDebugLaunch {
         }
     }
 
-    /// `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` (seconds) starts the video editor with that trim.
-    static func configure(_ model: VideoTrimModel) {
-        guard environment["SHOEBOX_DEBUG_EDIT"] != nil, let value = environment["SHOEBOX_DEBUG_EDIT_TRIM"] else { return }
-        let parts = value.split(separator: ",").compactMap { Double($0) }
-        guard parts.count == 2 else { return }
-        model.nudge(.start, by: parts[0] - model.trim.start)
-        model.nudge(.end, by: parts[1] - model.trim.end)
+    /// The video editor: `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` (seconds) trims it,
+    /// `SHOEBOX_DEBUG_EDIT_MUTE=1` removes its sound, `SHOEBOX_DEBUG_EDIT_MODE` also takes
+    /// `video`, and the photo options (demo edit, tool, off) apply to its frame.
+    static func configure(_ model: VideoEditorModel) {
+        guard environment["SHOEBOX_DEBUG_EDIT"] != nil else { return }
+        if let value = environment["SHOEBOX_DEBUG_EDIT_TRIM"] {
+            let parts = value.split(separator: ",").compactMap { Double($0) }
+            if parts.count == 2 {
+                model.nudge(.start, by: parts[0] - model.trim.start)
+                model.nudge(.end, by: parts[1] - model.trim.end)
+            }
+        }
+        if environment["SHOEBOX_DEBUG_EDIT_MUTE"] != nil { model.toggleMute() }
+        if let tab = environment["SHOEBOX_DEBUG_EDIT_MODE"].flatMap(VideoEditorModel.Tab.init(rawValue:)) {
+            model.tab = tab
+        }
+        Task {
+            // The tools need the frame first.
+            while model.editor.state == .loading { try? await Task.sleep(for: .milliseconds(50)) }
+            configure(model.editor)
+        }
     }
 
     private static func present(_ item: MediaItem, library: Library) {

@@ -231,7 +231,11 @@ nonisolated enum ThumbnailRenderer {
                 return EditRenderer.render(original, recipe: edit)
             }
         case .video:
-            return await video(at: request.url, maxPixelSize: request.renderSize, trimStart: request.edit?.trim?.start)
+            guard let frame = await video(at: request.url, maxPixelSize: request.renderSize,
+                                          trimStart: request.edit?.trim?.start) else { return nil }
+            // Picture edits of a video show in its thumbnail as in a photo's.
+            guard let edit = request.edit, !edit.isIdentity else { return frame }
+            return EditRenderer.render(frame, recipe: edit) ?? frame
         }
     }
 

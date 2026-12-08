@@ -7,7 +7,8 @@ import SwiftUI
 ///
 /// A trimmed video (see `VideoTrim`) plays only its trim: it starts at the trim's
 /// start and loops at its end, and `duration` / `currentTime` count from the trim's
-/// start, so the scrubber shows the trimmed length.
+/// start, so the scrubber shows the trimmed length. Picture edits (Adjust, Filters,
+/// Crop) are rendered while it plays; a video whose sound was removed plays silent.
 ///
 /// Privacy: playback is strictly local. External playback (AirPlay video) is
 /// switched off on the player, and the viewer draws its own transport controls
@@ -27,10 +28,14 @@ final class VideoPlayback {
     private(set) var currentTime: Double = 0
     /// The part of the file that plays; nil for all of it.
     let trim: VideoTrim?
+    /// The edit this player shows (nil when unedited).
+    let recipe: EditRecipe?
+    /// The edit removed the sound: the video plays silent whatever `isMuted` says.
+    var hasNoSound: Bool { recipe?.isMuted ?? false }
     private(set) var failed = false
     var isMuted: Bool {
         didSet {
-            player.isMuted = isMuted
+            player.isMuted = isMuted || hasNoSound
             if isPlaying { applyAudioSession() }
         }
     }
@@ -44,10 +49,11 @@ final class VideoPlayback {
     private(set) var isScrubbing = false
     @ObservationIgnored private let asset: AVURLAsset
 
-    init(item: MediaItem, url: URL, muted: Bool = true, trim: VideoTrim? = nil) {
+    init(item: MediaItem, url: URL, muted: Bool = true, recipe: EditRecipe? = nil) {
         itemID = item.id
         isMuted = muted
-        let trim = trim.map { item.duration.map($0.clamped(toDuration:)) ?? $0 }
+        self.recipe = recipe
+        let trim = recipe?.trim.map { item.duration.map($0.clamped(toDuration:)) ?? $0 }
         self.trim = trim
         duration = trim?.length ?? item.duration ?? 0
         // Local file only: never follow references a movie file may carry to other files or URLs.
@@ -60,7 +66,7 @@ final class VideoPlayback {
         }
         player = AVPlayer(playerItem: playerItem)
         player.allowsExternalPlayback = false
-        player.isMuted = muted
+        player.isMuted = muted || (recipe?.isMuted ?? false)
         // The end of the item is handled in `didPlayToEnd`, which loops.
         player.actionAtItemEnd = .none
         #if os(iOS)
@@ -91,6 +97,11 @@ final class VideoPlayback {
         loadTask = Task { [weak self] in
             let loaded = try? await asset.load(.duration, .isPlayable)
             guard !Task.isCancelled, let self else { return }
+            if let recipe, VideoEditRendering.changesPicture(VideoEditRendering.pictureRecipe(recipe)) {
+                let composition = await VideoEditRendering.composition(for: asset, recipe: recipe)
+                guard !Task.isCancelled else { return }
+                self.player.currentItem?.videoComposition = composition
+            }
             if let loaded {
                 if loaded.0.isNumeric, loaded.0.seconds > 0 {
                     let full = loaded.0.seconds
@@ -167,6 +178,8 @@ final class VideoPlayback {
         guard timeObserver != nil, !failed else { return nil }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
+        // The edited picture, as on screen.
+        generator.videoComposition = player.currentItem?.videoComposition
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         // Live Text gains nothing past this size, and a 4K / 8K frame is a lot of memory.

@@ -367,14 +367,15 @@ struct VideoTransportCapsule: View {
             Button {
                 onToggleMute()
             } label: {
-                Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Image(systemName: playback.isMuted || playback.hasNoSound ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 15))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
             .foregroundStyle(.secondary)
-            .accessibilityLabel(playback.isMuted ? "Unmute" : "Mute")
+            .accessibilityLabel(playback.hasNoSound ? "Sound Removed" : playback.isMuted ? "Unmute" : "Mute")
+            .disabled(playback.hasNoSound)
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
@@ -482,12 +483,13 @@ struct VideoTransportBar: View {
             Button {
                 onToggleMute()
             } label: {
-                Image(systemName: playback.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                Image(systemName: playback.isMuted || playback.hasNoSound ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 15))
                     .frame(width: 32, height: 32)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(playback.isMuted ? "Unmute" : "Mute")
+            .accessibilityLabel(playback.hasNoSound ? "Sound Removed" : playback.isMuted ? "Unmute" : "Mute")
+            .disabled(playback.hasNoSound)
         }
         .buttonStyle(.borderless)
     }

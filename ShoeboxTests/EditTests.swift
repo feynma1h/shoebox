@@ -690,3 +690,56 @@ struct EditorModelUndoTests {
         #expect(model.recipe.quarterTurns == 0)
     }
 }
+
+// MARK: - Video edits
+
+struct VideoRecipeTests {
+    @Test func muteIsKeptOnlyWhenSetAndAloneIsWorthKeeping() throws {
+        var recipe = EditRecipe()
+        let plain = String(decoding: try JSONEncoder().encode(recipe), as: UTF8.self)
+        #expect(!plain.contains("muted"))
+        recipe.isMuted = true
+        #expect(!recipe.isEmpty)
+        #expect(recipe.isIdentity) // the picture is unchanged
+        let decoded = try JSONDecoder().decode(EditRecipe.self, from: JSONEncoder().encode(recipe))
+        #expect(decoded.isMuted)
+    }
+
+    @Test func thePictureRecipeLeavesOutTrimAndMute() {
+        var recipe = EditRecipe()
+        recipe.trim = VideoTrim(start: 1, end: 2)
+        recipe.isMuted = true
+        #expect(!VideoEditRendering.changesPicture(VideoEditRendering.pictureRecipe(recipe)))
+        recipe.filter = .mono
+        let picture = VideoEditRendering.pictureRecipe(recipe)
+        #expect(VideoEditRendering.changesPicture(picture))
+        #expect(picture.trim == nil && !picture.isMuted)
+    }
+}
+
+@MainActor
+struct VideoEditorModelTests {
+    @Test func muteAndPictureEditsShareOneUndoHistory() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let video = MediaItem(sourceID: UUID(), relativePath: "clip.mov", kind: .video, fileSize: 10,
+                              date: .distantPast, modificationDate: .distantPast, duration: 4)
+        let model = VideoEditorModel(item: video, store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        model.toggleMute()
+        #expect(model.isMuted)
+        model.editor.selectFilter(.noir)
+        #expect(model.hasChanges)
+        model.undo()
+        #expect(model.recipe.filter == .original)
+        model.undo()
+        #expect(!model.isMuted)
+        #expect(!model.canUndo)
+        model.redo()
+        #expect(model.isMuted)
+
+        model.tab = .crop
+        #expect(model.editor.mode == .crop)
+        model.tab = .filters
+        #expect(model.editor.mode == .filters)
+    }
+}

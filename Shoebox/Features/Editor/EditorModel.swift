@@ -91,8 +91,12 @@ final class EditorModel {
             guard recipe != oldValue else { return }
             if !isRestoringHistory { history.didChange(from: oldValue, to: recipe) }
             scheduleRender()
+            onRecipeChange?(oldValue, recipe)
         }
     }
+
+    /// Told of every change to the recipe (the video editor keeps its player in step).
+    @ObservationIgnored var onRecipeChange: ((EditRecipe, EditRecipe) -> Void)?
 
     /// Undo / Redo of this session; gone when the editor closes.
     private(set) var history = EditHistory<EditRecipe>()
@@ -162,6 +166,16 @@ final class EditorModel {
         original = decoded.image
         state = .ready
         thumbnailSource = await Self.downscaled(decoded.image, longSide: 220)
+        scheduleRender()
+        if mode == .filters { refreshFilterThumbnails() }
+    }
+
+    /// Videos: edits a frame of the video (the video editor grabs it at the playhead).
+    /// The first call makes the editor ready; later ones swap the frame, keeping the recipe.
+    func load(frame: CGImage) async {
+        original = frame
+        if case .loading = state { state = .ready }
+        thumbnailSource = await Self.downscaled(frame, longSide: 220)
         scheduleRender()
         if mode == .filters { refreshFilterThumbnails() }
     }

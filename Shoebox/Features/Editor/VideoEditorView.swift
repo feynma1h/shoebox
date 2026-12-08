@@ -1,25 +1,29 @@
 import SwiftUI
 
-/// Photos' video editor, trim only: the video with play / pause, and under it a
-/// strip of frames with yellow start and end handles and a playhead. Done stores
-/// the trim as the video's recipe (see `EditStore`); the viewer then plays only
-/// that part. Colour, filters and crop of videos are not offered.
+/// Photos' video editor: Video (trim the clip, mute its sound), Adjust, Filters and
+/// Crop, with the photo editor's tools working on the frame at the playhead and the
+/// player showing the edit live. Done stores the recipe (see `EditStore`); the viewer
+/// then plays the edited video. As in Photos, the Video tab has a mute button beside
+/// the cancel button, and the other tabs the Undo / Redo capsule.
 struct VideoEditorView: View {
     let item: MediaItem
     let onClose: () -> Void
 
     @Environment(Library.self) private var library
-    @State private var model: VideoTrimModel
+    @State private var model: VideoEditorModel
     @State private var confirmingDiscard = false
     @State private var confirmingRevert = false
+    @State private var showsAspects = false
     @State private var isSavingCopy = false
     @State private var saveCopyError: String?
 
     init(item: MediaItem, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        _model = State(initialValue: VideoTrimModel(item: item))
+        _model = State(initialValue: VideoEditorModel(item: item))
     }
+
+    private var editor: EditorModel { model.editor }
 
     var body: some View {
         content
@@ -41,7 +45,7 @@ struct VideoEditorView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("The trim of this video will be removed. The file on the drive was never changed.")
+                Text("All edits to this video will be removed. The file on the drive was never changed.")
             }
             .alert("Couldn’t Save a Copy", isPresented: Binding(get: { saveCopyError != nil }, set: { if !$0 { saveCopyError = nil } })) {
                 Button("OK", role: .cancel) {}
@@ -66,43 +70,43 @@ struct VideoEditorView: View {
                 }
             }
         } else {
-            layout
+            #if os(macOS)
+            macLayout
+            #else
+            phoneLayout
+            #endif
         }
     }
 
-    private var layout: some View {
-        VStack(spacing: 0) {
-            #if os(iOS)
-            phoneTopBar
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            #else
-            macTopBar
-            Divider()
-            #endif
-            video
-                .padding(.vertical, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            VStack(spacing: 10) {
-                lengthLabel
-                VideoTrimBar(model: model)
+    // MARK: Shared pieces
+
+    /// The video, or in Adjust, Filters and Crop the edited frame at the playhead (the
+    /// video shows again while it plays or is scrubbed).
+    @ViewBuilder
+    private var stage: some View {
+        switch model.tab {
+        case .video:
+            playerView
+        case .crop:
+            EditorCanvas(model: editor)
+        case .adjust, .filters:
+            ZStack {
+                if model.isPlaying || model.isScrubbing {
+                    playerView
+                } else {
+                    EditorCanvas(model: editor)
+                }
+            }
+            .overlay(alignment: .bottom) {
+                VideoInlineScrubber(model: model)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
                     .disabled(model.state != .ready)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 20)
-            #if os(macOS)
-            .frame(maxWidth: 900)
-            #endif
         }
-        .background(EditorStyle.background.ignoresSafeArea())
-        #if os(iOS)
-        .statusBarHidden()
-        #else
-        .frame(minWidth: 760, minHeight: 520)
-        #endif
     }
 
-    private var video: some View {
+    private var playerView: some View {
         ZStack {
             if let player = model.player {
                 PlayerLayerView(player: player)
@@ -118,12 +122,39 @@ struct VideoEditorView: View {
         .accessibilityAction { model.togglePlay() }
     }
 
-    /// "VIDEO", or the trimmed length while trimmed.
-    private var lengthLabel: some View {
-        Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
-            .font(.footnote.weight(.semibold).monospacedDigit())
-            .tracking(0.8)
-            .foregroundStyle(.secondary)
+    /// Under the video in the Video tab: the trimmed length, then the trim bar.
+    private var videoControls: some View {
+        VStack(spacing: 10) {
+            Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
+                .font(.footnote.weight(.semibold).monospacedDigit())
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+            VideoTrimBar(model: model)
+                .disabled(model.state != .ready)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    /// Mute is an edit (Photos removes the sound from the edited video), so it can be undone.
+    private var muteButton: some View {
+        Button(model.isMuted ? "Unmute" : "Mute",
+               systemImage: model.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+               action: model.toggleMute)
+            .labelStyle(.iconOnly)
+            .contentTransition(.symbolEffect(.replace))
+            .disabled(model.state != .ready)
+            .help(model.isMuted ? "Put the sound back" : "Remove the sound")
+    }
+
+    /// ⌘Z / ⇧⌘Z where no Undo button shows (the Video tab).
+    private var undoShortcuts: some View {
+        ZStack {
+            Button("Undo", action: model.undo).keyboardShortcut("z", modifiers: .command).disabled(!model.canUndo)
+            Button("Redo", action: model.redo).keyboardShortcut("z", modifiers: [.command, .shift]).disabled(!model.canRedo)
+        }
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
     }
 
     private func cancel() {
@@ -135,21 +166,22 @@ struct VideoEditorView: View {
         onClose()
     }
 
-    /// Save as Copy is possible once the video is trimmed and the drive can be written to.
+    /// Save as Copy is possible once there is an edit and the drive can be written to.
     private var canSaveCopy: Bool {
-        model.isTrimmed && !isSavingCopy && library.writeAccess(for: item.sourceID).isAllowed
+        model.state == .ready && !model.recipe.isEmpty && !isSavingCopy
+            && library.writeAccess(for: item.sourceID).isAllowed
     }
 
-    /// Exports the trimmed part next to the original as a new file, then closes without
-    /// changing the original's own trim.
+    /// Exports the edited video next to the original as a new file, then closes without
+    /// changing the original's own edit.
     private func saveCopy() {
         isSavingCopy = true
         model.pause()
-        let trim = model.trim
+        let recipe = model.recipe
         Task {
             defer { isSavingCopy = false }
             do {
-                try await library.saveTrimmedCopy(of: item, trim: trim)
+                try await library.saveEditedVideoCopy(of: item, recipe: recipe)
                 onClose()
             } catch {
                 saveCopyError = error.localizedDescription
@@ -157,7 +189,42 @@ struct VideoEditorView: View {
         }
     }
 
+    // MARK: iPhone and iPad
+
     #if os(iOS)
+    private var phoneLayout: some View {
+        VStack(spacing: 0) {
+            phoneTopBar
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+            if model.tab == .crop {
+                CropToolbar(model: editor, showsAspects: $showsAspects)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 14)
+            }
+            stage
+                .padding(.horizontal, model.tab == .crop ? 28 : 0)
+                .padding(.vertical, model.tab == .crop ? 24 : 12)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Group {
+                switch model.tab {
+                case .video: videoControls
+                case .adjust: AdjustToolDial(model: editor)
+                case .filters: FilterStrip(model: editor)
+                case .crop: CropBottomControls(model: editor, showsAspects: showsAspects)
+                }
+            }
+            .frame(height: 140)
+            .disabled(model.tab != .video && editor.state != .ready)
+            EditorModeTabs(modes: VideoEditorModel.Tab.allCases, selection: $model.tab,
+                           title: { $0.title }, symbol: { $0.symbol })
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+        }
+        .background(EditorStyle.background.ignoresSafeArea())
+        .statusBarHidden()
+    }
+
     private var phoneTopBar: some View {
         HStack(spacing: 12) {
             Button("Cancel", systemImage: "xmark", action: cancel)
@@ -165,8 +232,16 @@ struct VideoEditorView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
-            EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
-                .disabled(model.state != .ready)
+            if model.tab == .video {
+                muteButton
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(.circle)
+                    .controlSize(.large)
+                    .background { undoShortcuts }
+            } else {
+                EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                    .disabled(model.state != .ready)
+            }
             Spacer()
             Menu {
                 Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
@@ -188,35 +263,135 @@ struct VideoEditorView: View {
                 .disabled(model.state != .ready || isSavingCopy)
         }
     }
-    #else
-    private var macTopBar: some View {
-        HStack(spacing: 12) {
-            Button("Cancel", action: cancel)
-                .keyboardShortcut(.cancelAction)
-            if model.canRevert {
-                Button("Revert to Original") { confirmingRevert = true }
+    #endif
+
+    // MARK: Mac
+
+    #if os(macOS)
+    private var macLayout: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Button("Cancel", action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                if model.canRevert {
+                    Button("Revert to Original") { confirmingRevert = true }
+                }
+                if model.tab == .video {
+                    muteButton
+                        .buttonStyle(.bordered)
+                        .background { undoShortcuts }
+                } else {
+                    EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                        .disabled(model.state != .ready)
+                }
+                Spacer()
+                Picker("Mode", selection: $model.tab) {
+                    ForEach(VideoEditorModel.Tab.allCases) { tab in
+                        Text(tab.title).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .fixedSize()
+                Spacer()
+                Button(isSavingCopy ? "Saving…" : "Save as Copy", action: saveCopy)
+                    .disabled(!canSaveCopy)
+                Button("Done", action: done)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(.borderedProminent)
+                    .tint(.yellow)
+                    .foregroundStyle(.black)
+                    .disabled(model.state != .ready || isSavingCopy)
             }
-            EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
-                .disabled(model.state != .ready)
-            Spacer()
-            Text("Trim")
-                .font(.headline)
-            Spacer()
-            Button(isSavingCopy ? "Saving…" : "Save as Copy", action: saveCopy)
-                .disabled(!canSaveCopy)
-            Button("Done", action: done)
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
-                .tint(.yellow)
-                .foregroundStyle(.black)
-                .disabled(model.state != .ready || isSavingCopy)
+            .controlSize(.large)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            Divider()
+            if model.tab == .video {
+                VStack(spacing: 0) {
+                    stage
+                        .padding(.vertical, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    videoControls
+                        .frame(maxWidth: 900)
+                        .padding(.bottom, 20)
+                }
+                .background(EditorStyle.background)
+            } else {
+                HStack(spacing: 0) {
+                    stage
+                        .padding(model.tab == .crop ? 36 : 20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(EditorStyle.background)
+                    Divider()
+                    MacEditorSidebar(model: editor)
+                        .frame(width: 290)
+                        .disabled(editor.state != .ready)
+                }
+            }
         }
-        .controlSize(.large)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.background.secondary)
+        .frame(minWidth: 760, minHeight: 520)
     }
     #endif
+}
+
+/// Photos' small transport over the frame in Adjust and Filters: play / pause and a
+/// scrubber over the kept part, with the time played and the length under it.
+struct VideoInlineScrubber: View {
+    @Bindable var model: VideoEditorModel
+
+    var body: some View {
+        let trim = model.trim
+        let fraction = trim.length > 0 ? min(max((model.currentTime - trim.start) / trim.length, 0), 1) : 0
+        HStack(alignment: .top, spacing: 12) {
+            Button(model.isPlaying ? "Pause" : "Play", systemImage: model.isPlaying ? "pause.fill" : "play.fill") {
+                model.togglePlay()
+            }
+            .labelStyle(.iconOnly)
+            .font(.title3)
+            .frame(width: 32, height: 24)
+            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            VStack(spacing: 6) {
+                GeometryReader { geometry in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.black.opacity(0.35))
+                        Capsule().fill(.white)
+                            .frame(width: max(6, geometry.size.width * fraction))
+                    }
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { drag in
+                                let x = min(max(drag.location.x / max(geometry.size.width, 1), 0), 1)
+                                model.scrub(to: trim.start + x * trim.length)
+                            }
+                            .onEnded { _ in model.endScrub() }
+                    )
+                }
+                .frame(height: 8)
+                .padding(.top, 8)
+                HStack {
+                    Text(Self.clock(model.currentTime - trim.start))
+                    Spacer()
+                    Text(Self.clock(trim.length))
+                }
+                .font(.caption.monospacedDigit())
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.45), radius: 2)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Playback")
+        .accessibilityValue(Text("\(Self.clock(model.currentTime - trim.start)) of \(Self.clock(trim.length))"))
+        .accessibilityAction(named: model.isPlaying ? "Pause" : "Play") { model.togglePlay() }
+    }
+
+    /// "00:04", as Photos shows it.
+    static func clock(_ seconds: Double) -> String {
+        let whole = Int(max(seconds, 0).rounded(.down))
+        return String(format: "%02d:%02d", whole / 60, whole % 60)
+    }
 }
 
 /// Photos' trim bar: a grey rounded bar with the play button at its left and a strip of
@@ -224,7 +399,7 @@ struct VideoEditorView: View {
 /// is trimmed, then a yellow frame with dark chevrons); outside it the frames are dimmed;
 /// a white line marks the playhead.
 struct VideoTrimBar: View {
-    @Bindable var model: VideoTrimModel
+    @Bindable var model: VideoEditorModel
     @Environment(\.colorScheme) private var colorScheme
     @State private var isDragging = false
 
@@ -336,7 +511,7 @@ struct VideoTrimBar: View {
     }
 
     /// A grab area wider than the handle itself, so it is easy to hit.
-    private func handleHitArea(_ handle: VideoTrimModel.Handle, centerX: CGFloat, track: CGFloat, duration: Double) -> some View {
+    private func handleHitArea(_ handle: VideoEditorModel.Handle, centerX: CGFloat, track: CGFloat, duration: Double) -> some View {
         let grab: CGFloat = 36
         let isStart = handle == .start
         let time = isStart ? model.trim.start : model.trim.end
