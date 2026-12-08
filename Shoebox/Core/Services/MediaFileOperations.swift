@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// The only code that changes files on a source: Duplicate, and the Recently
 /// Deleted folder (move in, recover, delete permanently, purge).
@@ -21,6 +22,13 @@ nonisolated enum MediaFileOperations {
     }
 
     static let recordName = "record.json"
+
+    /// Held by everything that changes or lists a Recently Deleted folder.
+    /// `DriveIO.media` is concurrent, and a scan's purge otherwise runs while
+    /// a Delete is half done: it sees the new entry folder with its record but
+    /// no file yet, removes it as a leftover, and the move then fails, or, if
+    /// the file lands before the removal does, is deleted along with it.
+    private static let recentlyDeletedLock = Mutex(())
 
     enum Failure: LocalizedError {
         case missing(String)
@@ -90,109 +98,117 @@ nonisolated enum MediaFileOperations {
         sourceID: UUID,
         now: Date = .now
     ) throws -> DeletedMedia {
-        let manager = FileManager.default
-        let item = entry.item
-        let source = root.appending(path: item.relativePath, directoryHint: .notDirectory)
-        guard manager.fileExists(atPath: source.path(percentEncoded: false)) else { throw Failure.missing(item.filename) }
+        try recentlyDeletedLock.withLock { _ throws -> DeletedMedia in
+            let manager = FileManager.default
+            let item = entry.item
+            let source = root.appending(path: item.relativePath, directoryHint: .notDirectory)
+            guard manager.fileExists(atPath: source.path(percentEncoded: false)) else { throw Failure.missing(item.filename) }
 
-        let folder = recentlyDeletedFolder(in: root)
-        let entryID = UUID().uuidString
-        let entryFolder = folder.appending(path: entryID, directoryHint: .isDirectory)
-        try manager.createDirectory(at: entryFolder, withIntermediateDirectories: true)
-        let target = entryFolder.appending(path: item.filename, directoryHint: .notDirectory)
-        let record = Record(
-            originalPath: item.relativePath,
-            deletionDate: now,
-            kind: item.kind,
-            date: item.date,
-            hasFloatingDate: entry.hasFloatingDate,
-            isRefined: entry.isRefined,
-            pixelWidth: item.pixelWidth,
-            pixelHeight: item.pixelHeight,
-            duration: item.duration
-        )
-        do {
-            // The record first: an entry folder holding a file but no record
-            // would lose the way back.
-            try encoder.encode(record).write(to: entryFolder.appending(path: recordName, directoryHint: .notDirectory), options: .atomic)
-            try manager.moveItem(at: source, to: target)
-        } catch {
-            try? manager.removeItem(at: entryFolder)
-            throw error
+            let folder = recentlyDeletedFolder(in: root)
+            let entryID = UUID().uuidString
+            let entryFolder = folder.appending(path: entryID, directoryHint: .isDirectory)
+            try manager.createDirectory(at: entryFolder, withIntermediateDirectories: true)
+            let target = entryFolder.appending(path: item.filename, directoryHint: .notDirectory)
+            let record = Record(
+                originalPath: item.relativePath,
+                deletionDate: now,
+                kind: item.kind,
+                date: item.date,
+                hasFloatingDate: entry.hasFloatingDate,
+                isRefined: entry.isRefined,
+                pixelWidth: item.pixelWidth,
+                pixelHeight: item.pixelHeight,
+                duration: item.duration
+            )
+            do {
+                // The record first: an entry folder holding a file but no record
+                // would lose the way back.
+                try encoder.encode(record).write(to: entryFolder.appending(path: recordName, directoryHint: .notDirectory), options: .atomic)
+                try manager.moveItem(at: source, to: target)
+            } catch {
+                try? manager.removeItem(at: entryFolder)
+                throw error
+            }
+            return deletedMedia(id: entryID, record: record, file: target, sourceID: sourceID)
         }
-        return deletedMedia(id: entryID, record: record, file: target, sourceID: sourceID)
     }
 
     /// Everything in the source's Recently Deleted folder, newest deletion
     /// first. With `purgingBefore`, entries deleted before that date are
     /// removed for good instead of listed, and so are empty leftovers.
     static func listRecentlyDeleted(root: URL, sourceID: UUID, purgingBefore cutoff: Date? = nil) -> [DeletedMedia] {
-        let manager = FileManager.default
-        let folder = recentlyDeletedFolder(in: root)
-        guard let entryFolders = try? manager.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.isDirectoryKey, .creationDateKey], options: [.skipsHiddenFiles]
-        ) else { return [] }
+        recentlyDeletedLock.withLock { _ -> [DeletedMedia] in
+            let manager = FileManager.default
+            let folder = recentlyDeletedFolder(in: root)
+            guard let entryFolders = try? manager.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.isDirectoryKey, .creationDateKey], options: [.skipsHiddenFiles]
+            ) else { return [] }
 
-        var result: [DeletedMedia] = []
-        for entryFolder in entryFolders {
-            guard (try? entryFolder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
-            guard let file = mediaFile(in: entryFolder) else {
-                if cutoff != nil { try? manager.removeItem(at: entryFolder) } // nothing left to recover
-                continue
+            var result: [DeletedMedia] = []
+            for entryFolder in entryFolders {
+                guard (try? entryFolder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+                guard let file = mediaFile(in: entryFolder) else {
+                    if cutoff != nil { try? manager.removeItem(at: entryFolder) } // nothing left to recover
+                    continue
+                }
+                let record = readRecord(in: entryFolder) ?? fallbackRecord(for: file, entryFolder: entryFolder)
+                guard let record else { continue }
+                if let cutoff, record.deletionDate < cutoff {
+                    try? manager.removeItem(at: entryFolder)
+                    continue
+                }
+                result.append(deletedMedia(id: entryFolder.lastPathComponent, record: record, file: file, sourceID: sourceID))
             }
-            let record = readRecord(in: entryFolder) ?? fallbackRecord(for: file, entryFolder: entryFolder)
-            guard let record else { continue }
-            if let cutoff, record.deletionDate < cutoff {
-                try? manager.removeItem(at: entryFolder)
-                continue
+            if cutoff != nil, result.isEmpty, (try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)))?.isEmpty == true {
+                try? manager.removeItem(at: folder)
             }
-            result.append(deletedMedia(id: entryFolder.lastPathComponent, record: record, file: file, sourceID: sourceID))
+            return result.sorted { ($0.deletionDate, $0.id) > ($1.deletionDate, $1.id) }
         }
-        if cutoff != nil, result.isEmpty, (try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)))?.isEmpty == true {
-            try? manager.removeItem(at: folder)
-        }
-        return result.sorted { ($0.deletionDate, $0.id) > ($1.deletionDate, $1.id) }
     }
 
     /// Puts the file back where it was (under a free name if that one has been
     /// taken since, recreating its folder if that is gone). Returns the index
     /// entry for it at its restored path.
     static func recover(_ deleted: DeletedMedia, root: URL) throws -> IndexEntry {
-        let manager = FileManager.default
-        let entryFolder = recentlyDeletedFolder(in: root).appending(path: deleted.id, directoryHint: .isDirectory)
-        guard let file = mediaFile(in: entryFolder) else { throw Failure.missing(deleted.filename) }
-        let record = readRecord(in: entryFolder) ?? fallbackRecord(for: file, entryFolder: entryFolder)
+        try recentlyDeletedLock.withLock { _ throws -> IndexEntry in
+            let manager = FileManager.default
+            let entryFolder = recentlyDeletedFolder(in: root).appending(path: deleted.id, directoryHint: .isDirectory)
+            guard let file = mediaFile(in: entryFolder) else { throw Failure.missing(deleted.filename) }
+            let record = readRecord(in: entryFolder) ?? fallbackRecord(for: file, entryFolder: entryFolder)
 
-        let original = root.appending(path: deleted.originalPath, directoryHint: .notDirectory)
-        let folder = original.deletingLastPathComponent()
-        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        var target = original
-        var number = 2
-        while manager.fileExists(atPath: target.path(percentEncoded: false)) {
-            let (stem, ext) = split(original.lastPathComponent)
-            target = folder.appending(path: "\(stem) \(number)\(ext)", directoryHint: .notDirectory)
-            number += 1
-        }
-        try manager.moveItem(at: file, to: target)
-        try? manager.removeItem(at: entryFolder)
+            let original = root.appending(path: deleted.originalPath, directoryHint: .notDirectory)
+            let folder = original.deletingLastPathComponent()
+            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            var target = original
+            var number = 2
+            while manager.fileExists(atPath: target.path(percentEncoded: false)) {
+                let (stem, ext) = split(original.lastPathComponent)
+                target = folder.appending(path: "\(stem) \(number)\(ext)", directoryHint: .notDirectory)
+                number += 1
+            }
+            try manager.moveItem(at: file, to: target)
+            try? manager.removeItem(at: entryFolder)
 
-        let relativePath = (deleted.originalPath as NSString).deletingLastPathComponent
-            .appendingPathComponentIfNeeded(target.lastPathComponent)
-        var item = fileItem(at: target, relativePath: relativePath, sourceID: deleted.sourceID, record: record)
-            ?? deleted.item
-        if item.relativePath != relativePath {
-            item = MediaItem(
-                sourceID: deleted.sourceID, relativePath: relativePath, kind: item.kind, fileSize: item.fileSize,
-                date: item.date, modificationDate: item.modificationDate,
-                pixelWidth: item.pixelWidth, pixelHeight: item.pixelHeight, duration: item.duration
-            )
+            let relativePath = (deleted.originalPath as NSString).deletingLastPathComponent
+                .appendingPathComponentIfNeeded(target.lastPathComponent)
+            var item = fileItem(at: target, relativePath: relativePath, sourceID: deleted.sourceID, record: record)
+                ?? deleted.item
+            if item.relativePath != relativePath {
+                item = MediaItem(
+                    sourceID: deleted.sourceID, relativePath: relativePath, kind: item.kind, fileSize: item.fileSize,
+                    date: item.date, modificationDate: item.modificationDate,
+                    pixelWidth: item.pixelWidth, pixelHeight: item.pixelHeight, duration: item.duration
+                )
+            }
+            return IndexEntry(item: item, isRefined: record?.isRefined ?? false, hasFloatingDate: record?.hasFloatingDate ?? false)
         }
-        return IndexEntry(item: item, isRefined: record?.isRefined ?? false, hasFloatingDate: record?.hasFloatingDate ?? false)
     }
 
     static func deletePermanently(_ deleted: DeletedMedia, root: URL) throws {
-        let entryFolder = recentlyDeletedFolder(in: root).appending(path: deleted.id, directoryHint: .isDirectory)
-        try FileManager.default.removeItem(at: entryFolder)
+        try recentlyDeletedLock.withLock { _ throws in
+            let entryFolder = recentlyDeletedFolder(in: root).appending(path: deleted.id, directoryHint: .isDirectory)
+            try FileManager.default.removeItem(at: entryFolder)
+        }
     }
 
     // MARK: Helpers

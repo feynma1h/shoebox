@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Shoebox
 
@@ -225,6 +226,34 @@ struct ActionTests {
         await library.waitUntilIdle()
         #expect(!library.items(in: .everything).contains { $0.id == victim.id })
         #expect(library.items(in: .everything).count == 39)
+    }
+
+    /// A scan starts with a purge of Recently Deleted; it must not take a
+    /// Delete's entry folder for an empty leftover while the file is moving in.
+    @Test func purgeDuringDeletesLeavesThemAlone() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let sourceID = UUID()
+        let entries = try (0..<40).map { index in
+            let path = String(format: "pics/%03d.jpg", index)
+            try fixture.writeImage(path)
+            return IndexEntry(item: makeItem(sourceID, path, date: 1), isRefined: false)
+        }
+        let root = fixture.drive
+        let failures = Mutex(0)
+        DispatchQueue.concurrentPerform(iterations: entries.count * 2) { @Sendable index in
+            if index.isMultiple(of: 2) {
+                do {
+                    _ = try MediaFileOperations.moveToRecentlyDeleted(entries[index / 2], root: root, sourceID: sourceID)
+                } catch {
+                    failures.withLock { $0 += 1 }
+                }
+            } else {
+                _ = MediaFileOperations.listRecentlyDeleted(root: root, sourceID: sourceID, purgingBefore: .distantPast)
+            }
+        }
+        #expect(failures.withLock { $0 } == 0)
+        #expect(MediaFileOperations.listRecentlyDeleted(root: root, sourceID: sourceID).count == entries.count)
     }
 
     @Test func purgeRunsWhenASourceIsScanned() async throws {
