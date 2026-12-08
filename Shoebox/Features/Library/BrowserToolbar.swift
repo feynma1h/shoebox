@@ -25,6 +25,9 @@ struct BrowserToolbar: ToolbarContent {
             .disabled(!sort.groupsByDate)
             .help("Group photos by date")
         }
+        // The segmented control draws its own capsule; the bar's glass behind it
+        // would add a second outline around it.
+        .sharedBackgroundVisibility(.hidden)
 
         #if os(iOS)
         if horizontalSizeClass == .compact {
