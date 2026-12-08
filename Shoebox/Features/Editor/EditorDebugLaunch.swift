@@ -16,6 +16,7 @@ import AppKit
 /// - `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment>` selects that slider (e.g. `warmth`).
 /// - `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off (with the demo edit).
 /// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds).
+/// - `SHOEBOX_DEBUG_APPEARANCE=dark|light` (macOS) shows the app in that appearance.
 ///
 /// It is started from the grid's thumbnails, the first view that has the library.
 enum EditorDebugLaunch {
@@ -90,6 +91,11 @@ enum EditorDebugLaunch {
         host = controller
         top.present(controller, animated: true)
         #else
+        switch environment["SHOEBOX_DEBUG_APPEARANCE"] {
+        case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+        case "light": NSApp.appearance = NSAppearance(named: .aqua)
+        default: break
+        }
         let controller = NSHostingController(rootView: AnyView(
             EditorView(item: item) { EditorDebugLaunch.window?.close() }
                 .environment(library)

@@ -400,20 +400,27 @@ struct MacEditorSidebar: View {
 
     @ViewBuilder
     private var adjust: some View {
-        Button {
-            model.toggle(.auto)
-        } label: {
-            Label(model.recipe.isAutoActive ? "Auto Enhance On" : "Auto Enhance", systemImage: "wand.and.sparkles")
-                .frame(maxWidth: .infinity)
+        Group {
+            if model.recipe.isAutoActive {
+                Button { model.toggle(.auto) } label: {
+                    Label("Auto Enhance On", systemImage: "wand.and.sparkles").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.yellow)
+                .foregroundStyle(.black)
+            } else {
+                Button { model.toggle(.auto) } label: {
+                    Label("Auto Enhance", systemImage: "wand.and.sparkles").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+            }
         }
         .controlSize(.large)
-        .tint(model.recipe.isAutoActive ? .yellow : nil)
-        .buttonStyle(.bordered)
         .disabled(model.isComputingAuto)
         if model.recipe.auto != nil {
             SliderRow(title: "Auto Strength", value: Binding(get: { model.recipe.autoIntensity },
                                                               set: { model.recipe.autoIntensity = $0 }),
-                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled,
+                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, alwaysSwitchable: true,
                       onToggle: { model.toggle(.auto) }, onEditingChanged: editing)
         }
         ForEach(EditAdjustment.Group.allCases) { group in
@@ -496,10 +503,14 @@ private struct SliderRow: View {
     /// Switched on (Photos for Mac's checkmark); only adjustments set away from
     /// neutral can be switched off.
     var isOn = true
+    /// Switchable at any value (Auto's strength), not only away from neutral.
+    var alwaysSwitchable = false
     var onToggle: (() -> Void)?
     var onEditingChanged: (Bool) -> Void = { _ in }
 
-    private var canToggle: Bool { onToggle != nil && (abs(value - neutral) > 0.0005 || !isOn) }
+    private var canToggle: Bool {
+        onToggle != nil && (alwaysSwitchable || abs(value - neutral) > 0.0005 || !isOn)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -511,7 +522,7 @@ private struct SliderRow: View {
                     }
                     .buttonStyle(.plain)
                     .disabled(!canToggle)
-                    .accessibilityLabel(isOn ? "Switch \(title) Off" : "Switch \(title) On")
+                    .accessibilityLabel(!canToggle ? "\(title) Not Set" : isOn ? "Switch \(title) Off" : "Switch \(title) On")
                     .help(isOn ? "Switch off (the value is kept)" : "Switch on")
                 }
                 Text(title)
