@@ -11,6 +11,8 @@ import SwiftUI
 final class MediaActionController {
     /// Waiting for the user to confirm.
     fileprivate(set) var pendingDeletion: MediaItem?
+    /// Several items waiting for the user to confirm their deletion.
+    var pendingBulkDeletion: BulkDeletion?
     fileprivate var alert: MediaActionAlert?
 
     @ObservationIgnored fileprivate weak var library: Library?
@@ -62,6 +64,53 @@ final class MediaActionController {
             title: WriteAccessNote.title(for: access, sourceName: source.name),
             message: WriteAccessNote.explanation(for: access, sourceName: source.name),
             grantSourceID: access == .needsGrant ? sourceID : nil
+        )
+    }
+}
+
+// MARK: Several items
+
+extension MediaActionController {
+    /// Shows the delete confirmation for `items` ("Delete 12 Photos"). One item
+    /// gets the single-item confirmation. `onConfirm` runs as soon as the user
+    /// confirms (the grid leaves select mode then, as Photos does).
+    func requestDelete(_ items: [MediaItem], onConfirm: @escaping () -> Void = {}) {
+        guard !items.isEmpty else { return }
+        pendingBulkDeletion = BulkDeletion(items: items, onConfirm: onConfirm)
+    }
+
+    /// Moves `items` to Recently Deleted without asking (⌘⌫ on the Mac, or after confirming).
+    func delete(_ items: [MediaItem]) {
+        guard let library, !items.isEmpty else { return }
+        Task {
+            let outcome = await library.moveToRecentlyDeleted(items)
+            report(outcome, action: .delete)
+        }
+    }
+
+    func copy(_ items: [MediaItem]) {
+        guard !items.isEmpty else { return }
+        run { library in try await library.copyToPasteboard(items) }
+    }
+
+    /// Duplicates each item in order; one alert sums up any failures.
+    func duplicate(_ items: [MediaItem]) {
+        guard let library, !items.isEmpty else { return }
+        Task {
+            let outcome = await library.duplicate(items)
+            report(outcome, action: .duplicate)
+        }
+    }
+
+    private func report(_ outcome: BulkActionOutcome, action: BulkActionText.Action) {
+        guard !outcome.failures.isEmpty else { return }
+        if outcome.failures.count == 1, outcome.attempted == 1 {
+            show(outcome.failures[0].error)
+            return
+        }
+        alert = MediaActionAlert(
+            title: BulkActionText.failureTitle(action: action, failed: outcome.failures.count, of: outcome.attempted),
+            message: BulkActionText.failureMessage(outcome.failures)
         )
     }
 }
@@ -124,6 +173,10 @@ private struct MediaActionsHost: ViewModifier {
             .onAppear { controller.library = library }
             .deleteConfirmation(item: Binding(get: { controller.pendingDeletion }, set: { controller.pendingDeletion = $0 })) { item in
                 controller.delete(item)
+            }
+            .bulkDeleteConfirmation(Binding(get: { controller.pendingBulkDeletion }, set: { controller.pendingBulkDeletion = $0 })) { deletion in
+                deletion.onConfirm()
+                controller.delete(deletion.items)
             }
             .alert(
                 controller.alert?.title ?? "",
