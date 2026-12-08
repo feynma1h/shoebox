@@ -48,7 +48,20 @@ struct MediaBrowserPage: View {
         .navigationTitle(selection.isSelecting ? BulkActionText.selectionTitle(selectedItems) : title)
         .navigationSubtitle(selection.isSelecting ? "" : subtitle)
         #if os(iOS)
+        // Photos keeps a large title at the top left, with the item count under it, even
+        // while the grid is scrolled (a system large title would collapse, and the grid
+        // opens scrolled to the newest items). It is drawn in the bar's leading spot; the
+        // centred system title only shows in select mode ("3 Photos Selected").
         .toolbarTitleDisplayMode(.inline)
+        .toolbar(removing: selection.isSelecting ? nil : .title)
+        .toolbar {
+            if !selection.isSelecting {
+                ToolbarItem(placement: .topBarLeading) {
+                    PageLargeTitle(title: title, subtitle: subtitle)
+                }
+                .sharedBackgroundVisibility(.hidden)
+            }
+        }
         .navigationBarBackButtonHidden(selection.isSelecting)
         #endif
         #if os(iOS)
@@ -253,3 +266,27 @@ private extension View {
         #endif
     }
 }
+
+#if os(iOS)
+/// Photos' page title: the name in large bold type over the item count.
+private struct PageLargeTitle: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title)
+                .font(.largeTitle.bold())
+                .lineLimit(1)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+#endif

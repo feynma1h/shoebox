@@ -74,6 +74,12 @@ struct BrowserToolbar: ToolbarContent {
 
     @ToolbarContentBuilder
     private var browseItems: some ToolbarContent {
+        #if os(iOS)
+        if horizontalSizeClass != .compact {
+            // iPad: Photos floats the control in the middle of the bottom edge.
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+        }
+        #endif
         ToolbarItem(placement: groupingPlacement) {
             Picker("Group By", selection: $grouping) {
                 ForEach(GridGrouping.allCases) { grouping in
@@ -95,6 +101,8 @@ struct BrowserToolbar: ToolbarContent {
             // iPhone: keep search within thumb reach, next to the grouping control.
             ToolbarSpacer(.flexible, placement: .bottomBar)
             DefaultToolbarItem(kind: .search, placement: .bottomBar)
+        } else {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
         }
         #endif
 
@@ -116,13 +124,19 @@ struct BrowserToolbar: ToolbarContent {
         #endif
 
         #if os(iOS)
+        // Photos' order: the sort menu, then Select (search follows on iPad).
+        ToolbarItem(placement: .topBarTrailing) {
+            sortMenu
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .topBarTrailing) {
             Button("Select") { selection.beginSelecting() }
                 .disabled(allItems.isEmpty)
         }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) {
-            sortMenu
+        if horizontalSizeClass != .compact {
+            // iPad: search in its own circle after Select, as in Photos.
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            DefaultToolbarItem(kind: .search, placement: .topBarTrailing)
         }
         #else
         ToolbarItem(placement: .primaryAction) {
@@ -133,7 +147,9 @@ struct BrowserToolbar: ToolbarContent {
 
     private var groupingPlacement: ToolbarItemPlacement {
         #if os(iOS)
-        horizontalSizeClass == .compact ? .bottomBar : .principal
+        // At the bottom, as in Photos, on iPhone and iPad alike: at the top it pushed
+        // the page title out of the bar.
+        .bottomBar
         #else
         .principal
         #endif
