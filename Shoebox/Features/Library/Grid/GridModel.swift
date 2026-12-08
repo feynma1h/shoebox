@@ -54,6 +54,8 @@ final class GridModel {
     private(set) var isLoaded = false
 
     func reload(from library: Library, query: GridQuery) async {
+        // New items while a cell's menu is open would shift the cells under it.
+        guard await CellMenuPresence.waitUntilClosed() else { return }
         let base = library.items(in: query.scope, filter: query.filter)
         let (items, sections) = await Self.build(
             items: base, sort: query.sort, grouping: query.grouping, search: query.search

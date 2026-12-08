@@ -39,6 +39,7 @@ struct MediaCell: View {
     let onSelect: () -> Void
 
     @Environment(AppState.self) private var appState
+    @Environment(Library.self) private var library
     @Environment(\.thumbnailNamespace) private var namespace
     @State private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -71,7 +72,7 @@ struct MediaCell: View {
             #if os(macOS)
             .onHover { isHovering = $0 }
             #endif
-            .contextMenu { MediaCellMenu(item: item, onOpen: onOpen) }
+            .cellContextMenu(item: item, library: library, onOpen: onOpen)
             .selectedItemPublishing(item, isSelected: isSelected)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(accessibilityLabel)
@@ -151,6 +152,52 @@ private struct MediaCellMenu: View, Equatable {
     }
 }
 
+#if os(iOS)
+/// The photo or video, uncropped, above the long-press menu.
+private struct MediaCellMenuPreview: View {
+    let item: MediaItem
+
+    var body: some View {
+        let aspect = item.pixelWidth.flatMap { width in item.pixelHeight.map { CGFloat(width) / CGFloat(max($0, 1)) } } ?? 1
+        let longSide: CGFloat = 340
+        let size = aspect >= 1
+            ? CGSize(width: longSide, height: longSide / aspect)
+            : CGSize(width: longSide * aspect, height: longSide)
+        ThumbnailView(item: item, pixelSize: 1024)
+            .frame(width: size.width, height: size.height)
+            .onAppear { CellMenuPresence.menuDidOpen() }
+            .onDisappear { CellMenuPresence.menuDidClose() }
+    }
+}
+#endif
+
+/// Whether a cell's context menu is open. While it is, grids hold back new
+/// snapshots (see `GridModel.reload`): a scan inserting items would otherwise
+/// move the pressed cell to another row, which rebuilds it under the menu and
+/// takes its lifted preview away.
+enum CellMenuPresence {
+    private(set) static var isOpen = false
+
+    static func menuDidOpen() {
+        DebugHooks.trace("cell menu open")
+        isOpen = true
+    }
+
+    static func menuDidClose() {
+        DebugHooks.trace("cell menu close")
+        isOpen = false
+    }
+
+    /// Suspends while a cell menu is open. Returns false if the task was cancelled meanwhile.
+    static func waitUntilClosed() async -> Bool {
+        while isOpen {
+            try? await Task.sleep(for: .milliseconds(100))
+            if Task.isCancelled { return false }
+        }
+        return !Task.isCancelled
+    }
+}
+
 /// Duration (or a video glyph when the duration is unknown) in the cell corner.
 struct VideoBadge: View {
     let duration: TimeInterval?
@@ -211,6 +258,25 @@ private extension View {
         }
         #else
         self
+        #endif
+    }
+
+    /// iOS: the long-press menu lifts the whole photo, as Photos does. The preview
+    /// is its own view (not the cell), so it stays put however much a scan
+    /// rearranges the grid underneath, and its appearing and disappearing tell
+    /// the grid when to hold still.
+    @ViewBuilder
+    func cellContextMenu(item: MediaItem, library: Library, onOpen: @escaping () -> Void) -> some View {
+        #if os(iOS)
+        self.contextMenu {
+            MediaCellMenu(item: item, onOpen: onOpen)
+        } preview: {
+            // The preview is hosted apart from the window's views and inherits no environment.
+            MediaCellMenuPreview(item: item)
+                .environment(library)
+        }
+        #else
+        self.contextMenu { MediaCellMenu(item: item, onOpen: onOpen) }
         #endif
     }
 

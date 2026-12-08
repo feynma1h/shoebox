@@ -32,9 +32,12 @@ struct RecentlyDeletedView: View {
         #endif
         .toolbar {
             if !items.isEmpty {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Recover All") { isConfirmingRecoverAll = true }
-                    Button("Delete All", role: .destructive) { pendingPermanentDeletion = items }
+                ToolbarItem(placement: .primaryAction) {
+                    // One menu rather than two buttons, so the title keeps its room on iPhone.
+                    Menu("All Items", systemImage: "ellipsis") {
+                        Button("Recover All", systemImage: "arrow.uturn.backward") { isConfirmingRecoverAll = true }
+                        Button("Delete All", systemImage: "trash", role: .destructive) { pendingPermanentDeletion = items }
+                    }
                 }
             }
         }
