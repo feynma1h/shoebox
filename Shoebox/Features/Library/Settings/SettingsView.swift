@@ -10,7 +10,7 @@ struct SettingsView: View {
         Form {
             Section("Privacy") {
                 Label {
-                    Text("Shoebox works entirely on this device. It has no network access; your photos are never uploaded, and it never changes files on your drives.")
+                    Text("Shoebox works entirely on this device. It has no network access; your photos are never uploaded, and files on your drives change only when you duplicate, delete or recover them.")
                         .fixedSize(horizontal: false, vertical: true)
                 } icon: {
                     Image(systemName: "lock.shield")

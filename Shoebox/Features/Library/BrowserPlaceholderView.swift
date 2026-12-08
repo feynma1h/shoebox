@@ -86,7 +86,7 @@ struct BrowserPlaceholderView: View {
             Label("Welcome to Shoebox", systemImage: "externaldrive.badge.plus")
         } description: {
             Text("Plug in a drive or memory card, then add it to browse its photos and videos.")
-            Label("Everything stays on this device. Nothing is uploaded, and your files are never changed.", systemImage: "lock.shield")
+            Label("Everything stays on this device. Nothing is uploaded, and your files change only when you ask.", systemImage: "lock.shield")
                 .font(.footnote)
                 .padding(.top, 6)
         } actions: {
