@@ -13,6 +13,12 @@ final class AppState {
     /// Folders pushed on top of the sidebar selection in the detail column.
     var path: [FolderRef] = []
     var filter: MediaFilter = .all
+    /// A drive went away from under the page on screen, or came back (see `DriveDisconnection.swift`).
+    var driveNotice: DriveNotice?
+    /// Where the user was on each drive that went away while they were on it.
+    @ObservationIgnored var placesBeforeDisconnect: [UUID: PlaceOnDrive] = [:]
+    /// Folders to push once a selection change has been applied (Return to Folder).
+    @ObservationIgnored var pendingPath: [FolderRef] = []
 
     var isPickingFolder = false
     /// What the folder picker is for.

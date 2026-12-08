@@ -36,8 +36,9 @@ struct RootView: View {
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active { library.refreshAvailability() }
         }
+        .driveDisconnectionHandling(appState: appState, library: library)
         .onChange(of: appState.selection) {
-            appState.path = []
+            appState.path = appState.takePendingPath()
             // Picking another place in the sidebar leaves the viewer, as in Photos
             // (on the Mac it would otherwise stay over the new page).
             if appState.isViewerOpen { appState.closeViewer(animated: false) }
@@ -63,24 +64,34 @@ struct RootView: View {
 /// browser stays alive underneath so its scroll position survives.
 struct DetailView: View {
     @Environment(AppState.self) private var appState
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    #endif
 
     var body: some View {
         #if os(macOS)
-        ZStack {
+        ZStack(alignment: .bottom) {
             BrowserStack()
                 .opacity(appState.isViewerOpen ? 0 : 1)
                 .allowsHitTesting(!appState.isViewerOpen)
                 .accessibilityHidden(appState.isViewerOpen)
             if let session = appState.viewer {
                 @Bindable var appState = appState
-                MediaViewerView(items: session.items, currentID: $appState.viewerCurrentID) {
+                ViewerWithActions(session: session, currentID: $appState.viewerCurrentID) {
                     appState.closeViewer()
                 }
                 .id(session.id)
             }
+            DriveNoticeBanner()
+                .padding(.bottom, 20)
         }
         #else
         BrowserStack()
+            .overlay(alignment: .bottom) {
+                DriveNoticeBanner()
+                    // Clear of the bottom toolbar on iPhone.
+                    .padding(.bottom, horizontalSizeClass == .compact ? 72 : 20)
+            }
         #endif
     }
 }
@@ -188,9 +199,12 @@ private extension View {
         #if os(iOS)
         @Bindable var appState = appState
         self.fullScreenCover(item: appState.viewerBinding) { session in
-            MediaViewerView(items: session.items, currentID: $appState.viewerCurrentID) {
+            ViewerWithActions(session: session, currentID: $appState.viewerCurrentID) {
                 appState.closeViewer()
             }
+            // A full-screen cover is its own presentation context: its delete confirmation
+            // and alerts must come from inside it.
+            .mediaActionsHost()
             .environment(library)
             .environment(\.viewerDismissDestination, ViewerDismissDestination(
                 cellFrame: { appState.viewerCellFrame },
