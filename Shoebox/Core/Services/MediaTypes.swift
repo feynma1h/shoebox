@@ -9,6 +9,7 @@ nonisolated enum MediaClassifier {
         ".trashes", ".trash", ".spotlight-v100", ".fseventsd", "$recycle.bin",
         "system volume information", ".documentrevisions-v100", ".temporaryitems",
         "lost+found", ".thumbnails",
+        RecentlyDeleted.folderName.lowercased(),
     ]
 
     static let rawExtensions: Set<String> = [

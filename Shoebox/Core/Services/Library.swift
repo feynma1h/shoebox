@@ -75,10 +75,13 @@ nonisolated struct SourceListStore: Sendable {
 
 nonisolated enum LibraryError: LocalizedError {
     case notAReadableFolder
+    /// A folder picked to grant write access is not the source's folder.
+    case notTheSourceFolder(String)
 
     var errorDescription: String? {
         switch self {
         case .notAReadableFolder: "That location isn't a folder Shoebox can read."
+        case .notTheSourceFolder(let name): "Choose the folder “\(name)” itself to allow Shoebox to change files in it."
         }
     }
 }
@@ -100,6 +103,14 @@ final class Library {
     /// Bumps every time the set of visible items changes. Views that cache
     /// derived data (sections etc.) key their work on this.
     private(set) var revision = 0
+    /// Connected sources whose folder can be written to right now.
+    private(set) var writableSources = Set<UUID>()
+    /// What is in each connected source's Recently Deleted folder, newest
+    /// deletion first. Maintained by `LibraryActions.swift`.
+    var recentlyDeletedBySource: [UUID: [DeletedMedia]] = [:]
+    /// Paths removed by Delete while a scan of the source was running: batches
+    /// that scan had already collected must not bring them back.
+    @ObservationIgnored var locallyRemovedPaths: [UUID: Set<String>] = [:]
 
     /// A resolved source root whose security scope we are holding open.
     private struct ActiveRoot {
@@ -108,6 +119,7 @@ final class Library {
         let isScoped: Bool
         /// Canonical path, for "same folder / nested folder" checks without touching the disk.
         let path: String
+        var isWritable = false
     }
 
     /// What an off-main look at one source found.
@@ -277,7 +289,7 @@ final class Library {
             opened?.close()
             return existing
         }
-        let source = MediaSource(id: UUID(), name: picked.name, bookmark: bookmark, dateAdded: .now)
+        let source = MediaSource(id: UUID(), name: picked.name, bookmark: bookmark, dateAdded: .now, hasWriteGrant: true)
         sources.append(source)
         persistSources()
         snapshotLoaded.insert(source.id) // brand new: there is nothing on disk to load
@@ -297,6 +309,8 @@ final class Library {
         releaseRoot(id)
         sources.removeAll { $0.id == id }
         statuses[id] = nil
+        recentlyDeletedBySource[id] = nil
+        locallyRemovedPaths[id] = nil
         snapshotLoaded.remove(id)
         index.removeSource(id)
         persistSources()
@@ -411,6 +425,87 @@ final class Library {
         return details
     }
 
+    // MARK: Changing files
+
+    /// Whether Duplicate, Delete and Recover can work on the source.
+    func writeAccess(for sourceID: UUID) -> WriteAccess {
+        guard let source = sources.first(where: { $0.id == sourceID }), roots[sourceID] != nil else { return .unavailable }
+        #if os(macOS)
+        // Earlier builds made read-only bookmarks; only a new pick can widen them.
+        if !source.hasWriteGrant { return .needsGrant }
+        #endif
+        _ = source
+        return writableSources.contains(sourceID) ? .allowed : .readOnly
+    }
+
+    /// Connected sources still on a read-only grant that the user has not yet been asked about.
+    var sourcesAwaitingWriteGrantPrompt: [MediaSource] {
+        sources.filter { writeAccess(for: $0.id) == .needsGrant && !$0.didAskForWriteGrant }
+    }
+
+    func markAskedForWriteGrant(_ id: UUID) {
+        guard let position = sources.firstIndex(where: { $0.id == id }), !sources[position].didAskForWriteGrant else { return }
+        sources[position].didAskForWriteGrant = true
+        persistSources()
+    }
+
+    /// `url` comes from a folder picker and must be the source's own folder:
+    /// its new bookmark carries read-write access and replaces the old one.
+    func grantWriteAccess(to id: UUID, pickedFolder url: URL) async throws {
+        guard let source = sources.first(where: { $0.id == id }) else { return }
+        let picked = await DriveIO.run(on: DriveIO.access) { _ in SourceAccess.inspect(pickedFolder: url) }
+        guard let picked else { throw LibraryError.notAReadableFolder }
+        guard let root = roots[id], root.path == picked.path else { throw LibraryError.notTheSourceFolder(source.name) }
+        let bookmark = try picked.bookmark.get()
+        let opened = await DriveIO.run(on: DriveIO.access) { _ in SourceAccess.open(bookmark) }
+        guard let opened else { throw LibraryError.notAReadableFolder }
+        guard let position = sources.firstIndex(where: { $0.id == id }), roots[id] != nil else {
+            opened.close()
+            return
+        }
+        sources[position].bookmark = bookmark
+        sources[position].hasWriteGrant = true
+        sources[position].didAskForWriteGrant = true
+        persistSources()
+        // Same folder, wider scope: swap the root without a rescan.
+        releaseRoot(id)
+        roots[id] = ActiveRoot(url: opened.url, isScoped: opened.isScoped, path: opened.path, isWritable: opened.isWritable)
+        updateWritable(id)
+    }
+
+    /// The index's record for an item, refinement state included.
+    func indexEntry(for item: MediaItem) -> IndexEntry? {
+        index.entries(of: item.sourceID)[item.relativePath]
+    }
+
+    /// Applies a change Shoebox itself made on the drive, so the grid updates
+    /// without a rescan, and writes the snapshot when no scan will.
+    func applyLocalChange(upserts: [IndexEntry] = [], removedPaths: [String] = [], for id: UUID) {
+        if !removedPaths.isEmpty, scans[id] != nil {
+            locallyRemovedPaths[id, default: []].formUnion(removedPaths)
+        }
+        if !upserts.isEmpty { locallyRemovedPaths[id]?.subtract(upserts.map(\.item.relativePath)) }
+        guard index.apply(upserts: upserts, removedPaths: removedPaths, for: id) else { return }
+        revision += 1
+        if scans[id] == nil {
+            let entries = index.entries(of: id)
+            Task { [store] in await store.save(entries, for: id) }
+        }
+    }
+
+    private func updateWritable(_ id: UUID) {
+        let isWritable = roots[id]?.isWritable == true
+        if writableSources.contains(id) != isWritable {
+            if isWritable { writableSources.insert(id) } else { writableSources.remove(id) }
+        }
+    }
+
+    /// Drops entries a scan collected for files Delete has since moved away.
+    private func withoutLocallyRemoved(_ entries: [IndexEntry], for id: UUID) -> [IndexEntry] {
+        guard let removed = locallyRemovedPaths[id], !removed.isEmpty else { return entries }
+        return entries.filter { !removed.contains($0.item.relativePath) }
+    }
+
     // MARK: Caches
 
     /// Bytes used by the on-disk thumbnail cache.
@@ -510,7 +605,8 @@ final class Library {
 
     /// Takes over an opened root and (re)scans it.
     private func connect(_ id: UUID, _ root: SourceAccess.OpenedRoot) {
-        roots[id] = ActiveRoot(url: root.url, isScoped: root.isScoped, path: root.path)
+        roots[id] = ActiveRoot(url: root.url, isScoped: root.isScoped, path: root.path, isWritable: root.isWritable)
+        updateWritable(id)
         if let renewed = root.renewedBookmark, let position = sources.firstIndex(where: { $0.id == id }) {
             sources[position].bookmark = renewed
             persistSources()
@@ -532,6 +628,7 @@ final class Library {
 
     private func releaseRoot(_ id: UUID) {
         guard let root = roots.removeValue(forKey: id) else { return }
+        updateWritable(id)
         if root.isScoped { root.url.stopAccessingSecurityScopedResource() }
     }
 
@@ -611,6 +708,8 @@ final class Library {
             // Let the cancelled scan finish unwinding so two scans never
             // interleave their snapshot writes.
             await previous?.value
+            // Purges Recently Deleted items past their 30 days and lists the rest.
+            await self?.refreshRecentlyDeleted(id, purging: true)
             await self?.runScan(id: id, root: root.url, token: token)
         }
         scans[id] = Scan(token: token, task: task)
@@ -620,7 +719,12 @@ final class Library {
         // Every suspension point below may be followed by a newer scan, a
         // disconnect or a removal; this is the "am I still wanted" test.
         func isCurrent() -> Bool { !Task.isCancelled && scans[id]?.token == token }
-        defer { if scans[id]?.token == token { scans[id] = nil } }
+        defer {
+            if scans[id]?.token == token {
+                scans[id] = nil
+                locallyRemovedPaths[id] = nil
+            }
+        }
         guard isCurrent() else { return }
 
         if !snapshotLoaded.contains(id) {
@@ -640,7 +744,7 @@ final class Library {
             guard isCurrent() else { return }
             switch event {
             case .discovered(let entries, let found):
-                if index.apply(upserts: entries, for: id) {
+                if index.apply(upserts: withoutLocallyRemoved(entries, for: id), for: id) {
                     revision += 1
                     needsSave = true
                 }
@@ -661,7 +765,7 @@ final class Library {
                 }
 
             case .refined(let entries):
-                if index.apply(upserts: entries, for: id) { revision += 1 }
+                if index.apply(upserts: withoutLocallyRemoved(entries, for: id), for: id) { revision += 1 }
                 needsSave = true // refined flags changed even if no item did
                 if clock.now - lastSave >= Self.snapshotInterval {
                     await store.save(index.entries(of: id), for: id)
