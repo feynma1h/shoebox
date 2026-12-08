@@ -369,7 +369,9 @@ struct VideoTransportCapsule: View {
             } label: {
                 Image(systemName: playback.isMuted || playback.hasNoSound ? "speaker.slash.fill" : "speaker.wave.2.fill")
                     .font(.system(size: 15))
-                    .contentTransition(.symbolEffect(.replace))
+                    // Swaps at once, as in Photos: no symbol effect, whatever the transaction.
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
