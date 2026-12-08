@@ -145,13 +145,23 @@ struct VideoEditorView: View {
         .accessibilityAction { model.togglePlay() }
     }
 
+    private var captionHidden: Bool {
+        #if os(iOS)
+        EditorLayout.showsTitle && !model.isTrimmed
+        #else
+        false
+        #endif
+    }
+
     /// Under the video in the Video tab: the trimmed length, then the trim bar.
     private var videoControls: some View {
         VStack(spacing: 10) {
+            // On iPad the top bar already names the tab; the length shows once trimmed.
             Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
+                .opacity(captionHidden ? 0 : 1)
             VideoTrimBar(model: model)
                 .disabled(model.state != .ready)
         }
@@ -221,7 +231,7 @@ struct VideoEditorView: View {
                 .toolbar { toolbar }
                 .navigationBarTitleDisplayMode(.inline)
         }
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
     private var phoneContent: some View {
@@ -249,11 +259,11 @@ struct VideoEditorView: View {
                 .padding(.bottom, 6)
         }
         .background(EditorStyle.background.ignoresSafeArea())
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
+        EditorToolbar(title: model.tab.title, hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
                       isSaving: isSavingCopy, close: onClose, done: done) {
             // Mute in the Video tab, Undo / Redo in the others (⌘Z works in every tab).
             if model.tab == .video {

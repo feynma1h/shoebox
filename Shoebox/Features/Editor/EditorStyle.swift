@@ -29,6 +29,8 @@ enum EditorStyle {
 /// They are real toolbar items, so they get the system's glass buttons (all the same
 /// size) and the discard pop-up grows out of the ✕ as it does in Photos.
 struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
+    /// The tab's name, shown in the middle of the bar on iPad (as Photos does there).
+    let title: String
     let hasChanges: Bool
     let canFinish: Bool
     let isSaving: Bool
@@ -44,6 +46,14 @@ struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
         ToolbarSpacer(.fixed, placement: .topBarLeading)
         ToolbarItemGroup(placement: .topBarLeading) {
             tools
+        }
+        if EditorLayout.showsTitle {
+            ToolbarItem(placement: .principal) {
+                Text(title.uppercased())
+                    .font(.subheadline.weight(.medium))
+                    .tracking(0.6)
+                    .foregroundStyle(.secondary)
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Menu {

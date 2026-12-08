@@ -140,7 +140,7 @@ private struct PhotoEditorView: View {
                 .toolbar { toolbar }
                 .navigationBarTitleDisplayMode(.inline)
         }
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
     private var phoneContent: some View {
@@ -166,11 +166,11 @@ private struct PhotoEditorView: View {
                 .padding(.bottom, 6)
         }
         .background(EditorStyle.background.ignoresSafeArea())
-        .statusBarHidden()
+        .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
+        EditorToolbar(title: model.mode.title, hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
                       close: onClose, done: done) {
             Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
                 .disabled(!model.canUndo || model.state != .ready)
@@ -257,6 +257,11 @@ enum EditorLayout {
     static let macCropInsets = EdgeInsets(top: 36, leading: 36, bottom: 36, trailing: 36)
 
     #if os(iOS)
+    /// Photos hides the status bar while editing on iPhone and keeps it on iPad, where
+    /// it also names the tab in the middle of the top bar.
+    static var hidesStatusBar: Bool { UIDevice.current.userInterfaceIdiom != .pad }
+    static var showsTitle: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
     /// The crop toolbar in its row above the photo, fading in and out with Crop.
     static func cropToolbar(_ toolbar: CropToolbar) -> some View {
         toolbar
