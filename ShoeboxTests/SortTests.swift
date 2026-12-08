@@ -73,40 +73,82 @@ struct SortTests {
             item("four.jpg", taken: 400 * day, modified: 3 * day),
         ]
 
-        let oldest = await GridModel.build(items: items, sort: .oldestFirst, grouping: .years, search: "")
-        #expect(names(oldest.0) == ["one.jpg", "two.jpg", "three.jpg", "four.jpg"])
-        #expect(oldest.1.map(\.range) == [0..<3, 3..<4])
+        let oldest = await GridModel.build(items: items, sort: .oldestFirst, search: "")
+        #expect(names(oldest.items) == ["one.jpg", "two.jpg", "three.jpg", "four.jpg"])
+        #expect(oldest.years.map(\.range) == [0..<3, 3..<4])
+        #expect(oldest.months.map(\.range) == [0..<2, 2..<3, 3..<4])
 
-        let newest = await GridModel.build(items: items, sort: .newestFirst, grouping: .years, search: "")
-        #expect(names(newest.0) == ["four.jpg", "three.jpg", "two.jpg", "one.jpg"])
-        #expect(newest.1.map(\.range) == [0..<1, 1..<4])
-        #expect(newest.1.map(\.title) == oldest.1.map(\.title).reversed())
+        let newest = await GridModel.build(items: items, sort: .newestFirst, search: "")
+        #expect(names(newest.items) == ["four.jpg", "three.jpg", "two.jpg", "one.jpg"])
+        #expect(newest.years.map(\.range) == [0..<1, 1..<4])
+        #expect(newest.years.map(\.title) == oldest.years.map(\.title).reversed())
+        #expect(newest.months.map(\.title) == oldest.months.map(\.title).reversed())
 
-        // Sections are cut on the date the order follows.
-        let modified = await GridModel.build(items: items, sort: .recentlyModified, grouping: .years, search: "")
-        #expect(names(modified.0) == ["three.jpg", "one.jpg", "four.jpg", "two.jpg"])
-        #expect(modified.1.map(\.range) == [0..<2, 2..<4])
+        // Cards are cut on the date the order follows.
+        let modified = await GridModel.build(items: items, sort: .recentlyModified, search: "")
+        #expect(names(modified.items) == ["three.jpg", "one.jpg", "four.jpg", "two.jpg"])
+        #expect(modified.years.map(\.range) == [0..<2, 2..<4])
 
-        // A name order is not chronological: one untitled section whatever the grouping.
-        let byName = await GridModel.build(items: items, sort: .name, grouping: .days, search: "")
-        #expect(names(byName.0) == ["four.jpg", "one.jpg", "three.jpg", "two.jpg"])
-        #expect(byName.1.map(\.range) == [0..<4])
-        #expect(byName.1.first?.title == "")
+        // A name order is not chronological: no years or months.
+        let byName = await GridModel.build(items: items, sort: .name, search: "")
+        #expect(names(byName.items) == ["four.jpg", "one.jpg", "three.jpg", "two.jpg"])
+        #expect(byName.years.isEmpty && byName.months.isEmpty)
 
-        let searched = await GridModel.build(items: items, sort: .newestFirst, grouping: .all, search: "t")
-        #expect(names(searched.0) == ["three.jpg", "two.jpg"])
+        let searched = await GridModel.build(items: items, sort: .newestFirst, search: "t")
+        #expect(names(searched.items) == ["three.jpg", "two.jpg"])
     }
 
-    @Test func sectionIDsAreUniqueInEveryOrder() async {
+    @Test func cardsTileTheGridInEveryOrder() async {
         let items = (0..<500).map { item("f/\($0 % 7)/p\($0).jpg", taken: Double($0) * 50_000, modified: Double(($0 * 37) % 500) * 50_000) }
+        for sort in MediaSort.allCases where sort.groupsByDate {
+            let contents = await GridModel.build(items: items, sort: sort, search: "")
+            #expect(contents.items.count == items.count)
+            for cards in [contents.years, contents.months] {
+                #expect(Set(cards.map(\.id)).count == cards.count, "\(sort)")
+                #expect(cards.first?.range.lowerBound == 0)
+                #expect(cards.last?.range.upperBound == items.count)
+                for (a, b) in zip(cards, cards.dropFirst()) { #expect(a.range.upperBound == b.range.lowerBound) }
+                for card in cards { #expect(card.range.contains(card.keyIndex)) }
+                // Every item finds its card.
+                for index in stride(from: 0, to: items.count, by: 13) {
+                    let found = GridSnapshot.cardIndex(containing: index, in: cards)
+                    #expect(found.map { cards[$0].range.contains(index) } == true)
+                }
+            }
+            // Years are whole runs of months.
+            let monthStarts = Set(contents.months.map(\.range.lowerBound))
+            #expect(contents.years.allSatisfy { monthStarts.contains($0.range.lowerBound) })
+            #expect(contents.years.count < contents.months.count)
+        }
+    }
+
+    @Test func cardsPreferAPhotoAsTheKeyItem() async {
+        let day: TimeInterval = 86_400
+        let items = (0..<5).map { i in
+            MediaItem(
+                sourceID: source, relativePath: "m\(i).mov", kind: i == 4 ? .photo : .video, fileSize: 1,
+                date: Date(timeIntervalSinceReferenceDate: Double(i) * day), modificationDate: .distantPast
+            )
+        }
+        let contents = await GridModel.build(items: items, sort: .oldestFirst, search: "")
+        #expect(contents.months.count == 1)
+        #expect(contents.months[0].keyIndex == 4)
+    }
+
+    @Test func eachOrderAgreesWithItsPairwiseComparison() {
+        let items = sample + [item("b/IMG_2.JPG", taken: 100, modified: 900), item("Café.jpg", taken: 250, modified: 250)]
         for sort in MediaSort.allCases {
-            for grouping in GridGrouping.allCases {
-                let (sorted, sections) = await GridModel.build(items: items, sort: sort, grouping: grouping, search: "")
-                #expect(sorted.count == items.count)
-                #expect(Set(sections.map(\.id)).count == sections.count, "\(sort) \(grouping)")
-                #expect(sections.map(\.range.count).reduce(0, +) == items.count)
-                #expect(sections.first?.range.lowerBound == 0)
-                for (a, b) in zip(sections, sections.dropFirst()) { #expect(a.range.upperBound == b.range.lowerBound) }
+            let sorted = sort.sorted(items)
+            #expect(zip(sorted, sorted.dropFirst()).allSatisfy { sort.precedes($0, $1) }, "\(sort)")
+        }
+    }
+
+    @Test func fastNameComparisonMatchesTheKeys() {
+        let names = ["IMG_10.jpg", "img_9.JPG", "a/b/Zebra.png", "x/apple10.jpg", "apple9.JPG", "Ärger.jpg", "äpfel.jpg", "photo", "PHOTO", "0001.jpg", "1.jpg", "d/"]
+        for a in names {
+            for b in names {
+                let slow = NaturalOrder.compare(NaturalOrder.key(forPath: a), NaturalOrder.key(forPath: b))
+                #expect(NaturalOrder.compareNames(a, b).signum() == slow.signum(), "\(a) vs \(b)")
             }
         }
     }

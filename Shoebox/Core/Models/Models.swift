@@ -154,7 +154,7 @@ nonisolated struct FolderNode: Identifiable, Hashable, Sendable {
     let path: String
     /// Media count including all subfolders.
     let itemCount: Int
-    /// Representative item for a cover thumbnail (most recent).
+    /// The cover thumbnail's item: the first the folder's page shows (see `FolderCoverRule`).
     let cover: MediaItem?
 
     var id: String { "\(sourceID.uuidString)/\(path)" }

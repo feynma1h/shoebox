@@ -15,6 +15,12 @@ struct MediaGridView: View {
     /// The selection in grid order, kept by the page.
     let selectedItems: [MediaItem]
     let onOpenFolder: (FolderNode) -> Void
+    /// Item to open scrolled to (its row at the top), if any: the month card tapped.
+    var initialItem: Int? = nil
+    /// The item at the top left of the visible area changed (by scrolling).
+    var onTopItem: (Int) -> Void = { _ in }
+    /// The user started (true) or stopped (false) scrolling.
+    var onScrollPhase: (Bool) -> Void = { _ in }
 
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
@@ -29,6 +35,8 @@ struct MediaGridView: View {
     /// The viewer session whose opening has been dealt with (iOS).
     @State private var followedSession: UUID?
     @State private var scrollPosition = ScrollPosition()
+    @State private var foldersHeight: CGFloat = 0
+    @State private var lastTopItem: Int?
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -42,6 +50,7 @@ struct MediaGridView: View {
                 LazyVStack(alignment: .leading, spacing: GridMetrics.spacing, pinnedViews: [.sectionHeaders]) {
                     if !folders.isEmpty {
                         FolderTilesView(folders: folders, onOpen: onOpenFolder)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldersHeight = $0 }
                     }
                     ForEach(layout.blocks) { block in
                         Section {
@@ -78,7 +87,15 @@ struct MediaGridView: View {
                 )
             } action: { old, new in
                 tracker.record(old: old, new: new)
+                reportTopItem(offset: new.offset, columns: columns, side: side)
                 DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
+            }
+            .onScrollPhaseChange { _, phase in
+                onScrollPhase(phase == .interacting || phase == .decelerating)
+            }
+            .onAppear {
+                guard let initialItem, let section = snapshot.sectionIndex(containing: initialItem) else { return }
+                proxy.scrollTo(layout.row(forItem: initialItem, sectionIndex: section), anchor: .top)
             }
             .simultaneousGesture(pinchGesture)
             #if os(iOS)
@@ -122,6 +139,18 @@ struct MediaGridView: View {
         #else
         geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
         #endif
+    }
+
+    /// Works out which item is at the top left of the visible area from the offset alone
+    /// (rows are all the same height), and tells the page when that changes.
+    private func reportTopItem(offset: CGFloat, columns: Int, side: CGFloat) {
+        guard !snapshot.items.isEmpty else { return }
+        let header = folders.isEmpty ? 0 : foldersHeight + GridMetrics.spacing
+        let row = Int(max(0, offset - header) / (side + GridMetrics.spacing))
+        let top = min(snapshot.items.count - 1, row * columns)
+        guard top != lastTopItem else { return }
+        lastTopItem = top
+        onTopItem(top)
     }
 
     // MARK: Opening and selecting

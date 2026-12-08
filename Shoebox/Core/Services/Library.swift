@@ -388,10 +388,11 @@ final class Library {
         items(in: scope, filter: filter).count
     }
 
-    /// Immediate child folders (that contain media somewhere below them), sorted by name.
-    func subfolders(of sourceID: UUID, path: String) -> [FolderNode] {
+    /// Immediate child folders (that contain media somewhere below them), sorted by name,
+    /// each with the cover `rule` picks: the item its page shows first.
+    func subfolders(of sourceID: UUID, path: String, covers rule: FolderCoverRule = FolderCoverRule()) -> [FolderNode] {
         _ = revision
-        return index.subfolders(of: sourceID, path: path)
+        return index.subfolders(of: sourceID, path: path, covers: rule)
     }
 
     /// File URL for an item, or nil when its source is disconnected. Security scope is already active.

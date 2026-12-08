@@ -88,9 +88,9 @@ struct BrowserToolbar: ToolbarContent {
             }
             .pickerStyle(.segmented)
             .fixedSize()
-            // Date sections need a chronological order.
+            // Years and Months need a chronological order.
             .disabled(!sort.groupsByDate)
-            .help("Group photos by date")
+            .help("Show years, months or all photos")
         }
         // The segmented control draws its own capsule; the bar's glass behind it
         // would add a second outline around it.
@@ -114,10 +114,10 @@ struct BrowserToolbar: ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
             ControlGroup {
                 Button("Zoom Out", systemImage: "minus") { stepZoom(-1) }
-                    .disabled(zoomLevel <= 0)
+                    .disabled(zoomLevel <= 0 || grouping != .all)
                     .help("Show smaller thumbnails")
                 Button("Zoom In", systemImage: "plus") { stepZoom(1) }
-                    .disabled(zoomLevel >= GridZoom.maxLevel)
+                    .disabled(zoomLevel >= GridZoom.maxLevel || grouping != .all)
                     .help("Show larger thumbnails")
             }
         }
@@ -128,10 +128,13 @@ struct BrowserToolbar: ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             sortMenu
         }
-        ToolbarSpacer(.fixed, placement: .topBarTrailing)
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Select") { selection.beginSelecting() }
-                .disabled(allItems.isEmpty)
+        if grouping == .all {
+            // Photos has no Select in Years and Months.
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Select") { selection.beginSelecting() }
+                    .disabled(allItems.isEmpty)
+            }
         }
         if horizontalSizeClass != .compact {
             // iPad: search in its own circle after Select, as in Photos.
@@ -184,12 +187,14 @@ struct BrowserToolbar: ToolbarContent {
             }
 
             #if os(iOS)
-            Section {
+            if grouping == .all {
+                Section {
                 Menu("View Options") {
                     Button("Zoom In", systemImage: "plus.magnifyingglass") { stepZoom(1) }
                         .disabled(zoomLevel >= GridZoom.maxLevel)
                     Button("Zoom Out", systemImage: "minus.magnifyingglass") { stepZoom(-1) }
                         .disabled(zoomLevel <= 0)
+                }
                 }
             }
             Section {
