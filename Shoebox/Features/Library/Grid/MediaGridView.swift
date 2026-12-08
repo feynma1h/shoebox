@@ -319,7 +319,18 @@ struct GridSectionHeader: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background {
+            // No hard-edged band when pinned over thumbnails (as in Photos): the bar
+            // material fades out towards the bottom, still solid behind the text.
+            Rectangle()
+                .fill(.bar)
+                .mask {
+                    LinearGradient(
+                        stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                }
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
