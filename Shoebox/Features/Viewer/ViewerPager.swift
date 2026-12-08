@@ -205,6 +205,10 @@ struct ViewerPager: UIViewControllerRepresentable {
             }
         }
 
+        /// When the stacked-info drag last moved, to tell a flick from a finger at rest.
+        private var infoLastMove = Date.distantPast
+        private var infoLastY: CGFloat = 0
+
         private func handleStackedInfoPan(_ pan: UIPanGestureRecognizer) {
             // In the window: the pager itself is scaled and moved by this very drag.
             let translationY = pan.translation(in: pan.view?.window).y
@@ -213,14 +217,22 @@ struct ViewerPager: UIViewControllerRepresentable {
                 setPagingEnabled(false)
                 freezeZoomView()
                 model.beginInfoDrag()
+                infoLastMove = .now
+                infoLastY = translationY
                 fallthrough
             case .changed:
+                if translationY != infoLastY {
+                    infoLastMove = .now
+                    infoLastY = translationY
+                }
                 model.updateInfoDrag(translationY: translationY)
+                DebugHooks.trace("info drag translation=\(translationY) progress=\(model.infoProgress)")
             case .ended, .cancelled, .failed:
                 setPagingEnabled(true)
                 unfreezeZoomView()
-                let velocityY = pan.velocity(in: pan.view?.window).y
-                DebugHooks.trace("info drag ends translation=\(translationY) velocity=\(velocityY)")
+                let velocityY = ViewerMath.releaseVelocity(reported: pan.velocity(in: pan.view?.window).y,
+                                                           sinceLastMove: Date.now.timeIntervalSince(infoLastMove))
+                DebugHooks.trace("info drag ends translation=\(translationY) velocity=\(velocityY) progress=\(model.infoProgress)")
                 model.endInfoDrag(velocityY: velocityY, cancelled: pan.state != .ended)
             default:
                 break

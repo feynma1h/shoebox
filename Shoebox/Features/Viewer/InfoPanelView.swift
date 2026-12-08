@@ -273,6 +273,7 @@ private struct InfoPanelDragBridge: UIViewRepresentable {
         /// Finger position (window y) when the drag took over.
         private var baseline: CGFloat = 0
         private var lastY: CGFloat = 0
+        private var lastMove = Date.distantPast
 
         init(model: ViewerModel) { self.model = model }
 
@@ -326,9 +327,11 @@ private struct InfoPanelDragBridge: UIViewRepresentable {
             switch pan.state {
             case .began, .changed:
                 if pan.state == .began { lastY = y }
+                if y != lastY { lastMove = .now }
                 if isCapturing {
                     pinToTop()
                     model.updateInfoDrag(translationY: y - baseline)
+                    DebugHooks.trace("info panel drag travel=\(y - baseline) progress=\(model.infoProgress)")
                 } else if y > lastY, isAtTop {
                     // Heading down at the top: the panel takes the drag. Switching the
                     // scroll view's pan off and on cancels it for the rest of this touch.
@@ -345,7 +348,8 @@ private struct InfoPanelDragBridge: UIViewRepresentable {
                 lastY = y
             case .ended, .cancelled, .failed:
                 if isCapturing {
-                    let velocity = pan.velocity(in: pan.view?.window).y
+                    let velocity = ViewerMath.releaseVelocity(reported: pan.velocity(in: pan.view?.window).y,
+                                                              sinceLastMove: Date.now.timeIntervalSince(lastMove))
                     DebugHooks.trace("info panel drag ends travel=\(y - baseline) velocity=\(velocity)")
                     model.endInfoDrag(velocityY: velocity, cancelled: pan.state != .ended)
                 }

@@ -347,6 +347,11 @@ struct ViewerMathTests {
         #expect(abs(ViewerMath.infoProjectedProgress(progress: 0.5, velocityY: -100, travel: travel) - 0.5998) < 0.0001)
     }
 
+    @Test func restingFingerReleasesAtRest() {
+        #expect(ViewerMath.releaseVelocity(reported: -520, sinceLastMove: 0.3) == 0)
+        #expect(ViewerMath.releaseVelocity(reported: -520, sinceLastMove: 0.016) == -520)
+    }
+
     @Test func stackedInfoSpringCarriesTheFingerVelocity() {
         // 500 pt/s upward over a 500 pt travel is one progress per second; with half the
         // way left that is two "remaining distances" per second.

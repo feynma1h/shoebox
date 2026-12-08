@@ -299,6 +299,13 @@ nonisolated enum ViewerMath {
         return progress - coast / max(travel, 1)
     }
 
+    /// The velocity to act on at release. UIKit can report the speed of the last movement
+    /// even after the finger rested before lifting; a finger that has not moved for
+    /// `restInterval` seconds is let go at rest.
+    static func releaseVelocity(reported: CGFloat, sinceLastMove: TimeInterval, restInterval: TimeInterval = 0.08) -> CGFloat {
+        sinceLastMove > restInterval ? 0 : reported
+    }
+
     /// Whether a released drag settles with the info shown: the side the projected
     /// position is on.
     static func infoSettlesShown(progress: CGFloat, velocityY: CGFloat, travel: CGFloat) -> Bool {
