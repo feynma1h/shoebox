@@ -168,6 +168,7 @@ nonisolated struct SourceScanner: Sendable {
             let size = Int64(values.fileSize ?? 0)
             let modified = values.contentModificationDate ?? values.creationDate ?? .distantPast
             found += 1
+            if DebugHooks.scanDelay > 0 { Thread.sleep(forTimeInterval: DebugHooks.scanDelay) }
 
             if let old = known[path] {
                 seenKnownPaths.insert(path)
@@ -193,6 +194,8 @@ nonisolated struct SourceScanner: Sendable {
             )
             batch.append(entry)
             unrefined.append(entry)
+            // A slowed-down scan visits too few files per chunk to reach the check below.
+            if DebugHooks.scanDelay > 0 { flushIfDue() }
         }
 
         func flushIfDue(force: Bool = false) {
