@@ -108,6 +108,15 @@ final class Library {
     /// What is in each connected source's Recently Deleted folder, newest
     /// deletion first. Maintained by `LibraryActions.swift`.
     var recentlyDeletedBySource: [UUID: [DeletedMedia]] = [:]
+    /// Counts the changes Shoebox makes to each source's Recently Deleted list (Delete,
+    /// Recover, Delete Permanently), so a reading of the folder that was overtaken by one
+    /// is read again rather than written over the change. See `refreshRecentlyDeleted`.
+    @ObservationIgnored var recentlyDeletedChanges: [UUID: Int] = [:]
+    #if DEBUG
+    /// Test hook: holds each finished reading of a Recently Deleted folder back this long
+    /// before it is used, so a test can change the list in between.
+    @ObservationIgnored var recentlyDeletedListingDelay: Duration = .zero
+    #endif
     /// Paths removed by Delete while a scan of the source was running: batches
     /// that scan had already collected must not bring them back.
     @ObservationIgnored var locallyRemovedPaths: [UUID: Set<String>] = [:]
@@ -310,6 +319,7 @@ final class Library {
         sources.removeAll { $0.id == id }
         statuses[id] = nil
         recentlyDeletedBySource[id] = nil
+        recentlyDeletedChanges[id] = nil
         locallyRemovedPaths[id] = nil
         snapshotLoaded.remove(id)
         index.removeSource(id)

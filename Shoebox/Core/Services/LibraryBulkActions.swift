@@ -100,6 +100,7 @@ extension Library {
         for (sourceID, paths, deleted) in removals where !paths.isEmpty {
             applyLocalChange(removedPaths: paths, for: sourceID)
             recentlyDeletedBySource[sourceID, default: []].insert(contentsOf: deleted.reversed(), at: 0)
+            noteRecentlyDeletedChange(sourceID)
         }
         return outcome
     }

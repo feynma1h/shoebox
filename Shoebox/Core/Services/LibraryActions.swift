@@ -73,6 +73,7 @@ extension Library {
         }.get()
         applyLocalChange(removedPaths: [item.relativePath], for: sourceID)
         recentlyDeletedBySource[sourceID, default: []].insert(deleted, at: 0)
+        noteRecentlyDeletedChange(sourceID)
     }
 
     // MARK: Recently Deleted
@@ -93,6 +94,7 @@ extension Library {
             Result { try MediaFileOperations.recover(deleted, root: root) }
         }.get()
         recentlyDeletedBySource[deleted.sourceID]?.removeAll { $0.id == deleted.id }
+        noteRecentlyDeletedChange(deleted.sourceID)
         applyLocalChange(upserts: [entry], for: deleted.sourceID)
         return entry.item
     }
@@ -104,6 +106,7 @@ extension Library {
             Result { try MediaFileOperations.deletePermanently(deleted, root: root) }
         }.get()
         recentlyDeletedBySource[deleted.sourceID]?.removeAll { $0.id == deleted.id }
+        noteRecentlyDeletedChange(deleted.sourceID)
     }
 
     /// Re-reads a source's Recently Deleted folder; with `purging`, first
@@ -114,11 +117,32 @@ extension Library {
         let cutoff = purging && writeAccess(for: id).isAllowed
             ? now.addingTimeInterval(-TimeInterval(RecentlyDeleted.retentionDays) * 86_400)
             : nil
-        let items = await DriveIO.run(on: DriveIO.media) { _ in
-            MediaFileOperations.listRecentlyDeleted(root: root, sourceID: id, purgingBefore: cutoff)
+        // A Delete, Recover or Delete Permanently made while the folder was being read
+        // is not in what was read: the list it already updated would be written over
+        // with a stale one (a deleted item missing, a recovered one back). The folder on
+        // the drive is the truth, so it is read again. A few readings at most: a later
+        // refresh settles anything still moving after that.
+        var items: [DeletedMedia] = []
+        for attempt in 1...Self.recentlyDeletedReadings {
+            let changes = recentlyDeletedChanges[id, default: 0]
+            items = await DriveIO.run(on: DriveIO.media) { _ in
+                MediaFileOperations.listRecentlyDeleted(root: root, sourceID: id, purgingBefore: cutoff)
+            }
+            #if DEBUG
+            if recentlyDeletedListingDelay > .zero { try? await Task.sleep(for: recentlyDeletedListingDelay) }
+            #endif
+            guard rootURL(of: id) == root else { return } // disconnected or removed meanwhile
+            if recentlyDeletedChanges[id, default: 0] == changes || attempt == Self.recentlyDeletedReadings { break }
         }
-        guard rootURL(of: id) == root else { return } // disconnected or removed meanwhile
         if recentlyDeletedBySource[id] != items { recentlyDeletedBySource[id] = items }
+    }
+
+    /// How many times `refreshRecentlyDeleted` reads a folder that keeps changing under it.
+    private static let recentlyDeletedReadings = 3
+
+    /// Delete, Recover and Delete Permanently changed `id`'s Recently Deleted list.
+    func noteRecentlyDeletedChange(_ id: UUID) {
+        recentlyDeletedChanges[id, default: 0] += 1
     }
 
     private func writableRoot(for sourceID: UUID) throws -> (URL, MediaSource) {
