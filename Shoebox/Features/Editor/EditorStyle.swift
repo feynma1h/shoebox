@@ -24,27 +24,41 @@ enum EditorStyle {
 }
 
 #if os(iOS)
-/// Done: yellow with a dark tick while there are changes, a plain glass circle otherwise.
+/// Cancel, as Photos' editor labels it: text in a glass capsule.
+struct EditorCancelButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Cancel", action: action)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+    }
+}
+
+/// Done: yellow with dark text while there are changes, a plain glass capsule otherwise.
 struct EditorDoneButton: View {
     let hasChanges: Bool
     let action: () -> Void
 
     var body: some View {
         if hasChanges {
-            Button("Done", systemImage: "checkmark", action: action)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glassProminent)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .tint(.yellow)
-                .foregroundStyle(.black)
+            Button(action: action) {
+                Text("Done").fontWeight(.semibold)
+            }
+            .buttonStyle(.glassProminent)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.yellow)
+            .foregroundStyle(.black)
         } else {
-            Button("Done", systemImage: "checkmark", action: action)
-                .labelStyle(.iconOnly)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.large)
-                .foregroundStyle(.secondary)
+            Button(action: action) {
+                Text("Done").fontWeight(.semibold)
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .foregroundStyle(.secondary)
         }
     }
 }

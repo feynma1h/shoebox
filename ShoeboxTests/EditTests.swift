@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import SwiftUI
 import Testing
 @testable import Shoebox
 
@@ -741,5 +742,45 @@ struct VideoEditorModelTests {
         #expect(model.editor.mode == .crop)
         model.tab = .filters
         #expect(model.editor.mode == .filters)
+    }
+}
+
+/// The editor shows one uncropped image in every mode, scaled and clipped to the crop
+/// outside Crop, so changing mode only moves it.
+@MainActor
+struct EditorCanvasLayoutTests {
+    private let container = CGRect(x: 0, y: 0, width: 400, height: 600)
+
+    @Test func outsideCropTheCropFillsTheAreaAndTheImageLinesUpWithIt() {
+        let crop = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop, showsWhole: false,
+                                        in: container, insets: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
+        // The crop is 400 × 150 pixels: 400 points wide, centred.
+        #expect(layout.cropRect == CGRect(x: 0, y: 225, width: 400, height: 150))
+        #expect(layout.visibleRect == layout.cropRect)
+        #expect(layout.imageRect == CGRect(x: -200, y: -75, width: 800, height: 600))
+    }
+
+    @Test func inCropTheWholeImageShowsInsideTheInsets() {
+        let crop = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop, showsWhole: true,
+                                        in: container, insets: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
+        #expect(layout.imageRect == CGRect(x: 20, y: 165, width: 360, height: 270))
+        #expect(layout.visibleRect == layout.imageRect)
+        #expect(layout.cropRect == CGRect(x: 110, y: 300, width: 180, height: 67.5))
+    }
+
+    @Test func changingOnlyTheCropKeepsTheCanvasAndShowsTheNewCrop() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        await model.load(frame: TestImage.quadrant())
+        while model.preview == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let canvas = model.preview
+        model.recipe.crop = EditCropRect(x: 0, y: 0, width: 0.5, height: 0.5)
+        #expect(model.preview === canvas)
+        #expect(model.displayed?.crop == EditCropRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        model.mode = .crop
+        #expect(model.preview === canvas)
     }
 }

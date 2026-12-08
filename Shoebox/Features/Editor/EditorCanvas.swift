@@ -1,24 +1,41 @@
 import SwiftUI
 
-/// The photo being edited, aspect-fitted. Press and hold shows the original
-/// (outside Crop); in Crop the whole canvas shows with the crop box on top.
+/// The photo being edited, aspect-fitted. Every mode shows the same uncropped canvas
+/// image: outside Crop it is scaled and clipped so only the crop shows; in Crop the
+/// whole canvas shows, with the crop box on top. Changing mode inside an animation is
+/// therefore one continuous zoom, as in Photos. Press and hold shows the original
+/// (outside Crop).
 struct EditorCanvas: View {
     @Bindable var model: EditorModel
+    /// Around the photo outside Crop, and in Crop (room for the crop handles).
+    var insets = EdgeInsets()
+    var cropInsets = EdgeInsets()
+
+    private var isCropping: Bool { model.mode == .crop && !model.showsOriginal }
 
     var body: some View {
         GeometryReader { geometry in
-            if let image = model.displayedImage {
-                let size = CGSize(width: image.width, height: image.height)
-                let fitted = Self.fittedRect(size, in: CGRect(origin: .zero, size: geometry.size))
+            if let displayed = model.displayed {
+                let layout = EditorCanvasLayout(
+                    imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
+                    crop: displayed.crop, showsWhole: isCropping,
+                    in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
                 ZStack(alignment: .topLeading) {
-                    Image(decorative: image, scale: 1)
+                    Image(decorative: displayed.image, scale: 1)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: fitted.width, height: fitted.height)
-                        .position(x: fitted.midX, y: fitted.midY)
+                        .frame(width: layout.imageRect.width, height: layout.imageRect.height)
+                        .position(x: layout.imageRect.midX, y: layout.imageRect.midY)
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                        .mask(alignment: .topLeading) {
+                            Rectangle()
+                                .frame(width: layout.visibleRect.width, height: layout.visibleRect.height)
+                                .offset(x: layout.visibleRect.minX, y: layout.visibleRect.minY)
+                        }
                         .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
-                    if model.mode == .crop, model.previewIsCanvas, !model.showsOriginal {
-                        CropOverlay(model: model, imageRect: fitted)
+                    if isCropping {
+                        CropOverlay(model: model, imageRect: layout.imageRect)
+                            .transition(.opacity)
                     }
                 }
             } else if model.state == .loading {
@@ -50,6 +67,39 @@ struct EditorCanvas: View {
         let size = CGSize(width: content.width * scale, height: content.height * scale)
         return CGRect(x: container.midX - size.width / 2, y: container.midY - size.height / 2,
                       width: size.width, height: size.height)
+    }
+}
+
+/// Where the canvas image goes on screen, in the canvas view's coordinates.
+struct EditorCanvasLayout: Equatable {
+    /// The whole (uncropped) image.
+    var imageRect: CGRect
+    /// The crop on screen.
+    var cropRect: CGRect
+    /// What shows of the image: the crop, or in Crop the whole image.
+    var visibleRect: CGRect
+
+    /// `showsWhole` (Crop): the whole image fitted in `container` inset by `insets`.
+    /// Otherwise the crop is fitted there and the image scaled and moved to match it.
+    init(imageSize: CGSize, crop: EditCropRect, showsWhole: Bool, in container: CGRect, insets: EdgeInsets) {
+        let area = CGRect(x: container.minX + insets.leading, y: container.minY + insets.top,
+                          width: max(container.width - insets.leading - insets.trailing, 0),
+                          height: max(container.height - insets.top - insets.bottom, 0))
+        if showsWhole {
+            imageRect = EditorCanvas.fittedRect(imageSize, in: area)
+            cropRect = CGRect(x: imageRect.minX + crop.x * imageRect.width,
+                              y: imageRect.minY + crop.y * imageRect.height,
+                              width: crop.width * imageRect.width, height: crop.height * imageRect.height)
+            visibleRect = imageRect
+        } else {
+            let cropped = CGSize(width: imageSize.width * crop.width, height: imageSize.height * crop.height)
+            cropRect = EditorCanvas.fittedRect(cropped, in: area)
+            let scale = cropped.width > 0 ? cropRect.width / cropped.width : 0
+            imageRect = CGRect(x: cropRect.minX - crop.x * imageSize.width * scale,
+                               y: cropRect.minY - crop.y * imageSize.height * scale,
+                               width: imageSize.width * scale, height: imageSize.height * scale)
+            visibleRect = cropRect
+        }
     }
 }
 
