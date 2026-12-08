@@ -1,10 +1,23 @@
 import SwiftUI
 
-/// Full-screen, non-destructive photo editor in the manner of Photos' Edit:
-/// Adjust, Filters and Crop. Done stores the recipe (see `EditStore`); the
-/// file on the drive is never touched. Present it full screen; `onClose` is
-/// called after Done, Cancel or Revert.
+/// Full-screen, non-destructive editor in the manner of Photos' Edit: for photos
+/// Adjust, Filters and Crop, for videos the trim. Done stores the recipe (see
+/// `EditStore`); the file on the drive is never touched. Present it full screen;
+/// `onClose` is called after Done, Cancel or Revert.
 struct EditorView: View {
+    let item: MediaItem
+    let onClose: () -> Void
+
+    var body: some View {
+        switch item.kind {
+        case .photo: PhotoEditorView(item: item, onClose: onClose)
+        case .video: VideoEditorView(item: item, onClose: onClose)
+        }
+    }
+}
+
+/// The photo editor: Adjust, Filters and Crop.
+private struct PhotoEditorView: View {
     let item: MediaItem
     let onClose: () -> Void
 

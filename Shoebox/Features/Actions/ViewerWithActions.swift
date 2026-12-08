@@ -61,7 +61,7 @@ struct ViewerWithActions: View {
         }
         #endif
         let edit = ViewerAction(id: "edit", title: String(localized: "Edit"), systemImage: "slider.horizontal.3",
-                                isEnabled: { $0.kind == .photo && library.url(for: $0) != nil }) { editing = $0 }
+                                isEnabled: { library.url(for: $0) != nil }) { editing = $0 }
         let copy = ViewerAction(id: "copy", title: String(localized: "Copy"), systemImage: "doc.on.doc") {
             mediaActions?.copy($0)
         }

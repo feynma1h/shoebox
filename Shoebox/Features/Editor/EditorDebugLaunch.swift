@@ -9,11 +9,13 @@ import AppKit
 /// Test hook until the viewer has an Edit button:
 ///
 /// - `SHOEBOX_DEBUG_EDIT=<filename fragment>` opens the editor on the first matching
-///   photo once the library has loaded (full screen on iOS, a window on macOS).
+///   photo or video once the library has loaded (full screen on iOS, a window on macOS).
 /// - `SHOEBOX_DEBUG_EDIT_MODE=adjust|filters|crop` starts in that mode.
 /// - `SHOEBOX_DEBUG_EDIT_DEMO=1` starts with a sample edit (Auto, Exposure, Vivid Warm,
 ///   a 4:3 crop, a slight straighten), to show each mode with something applied.
 /// - `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment>` selects that slider (e.g. `warmth`).
+/// - `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off (with the demo edit).
+/// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds).
 ///
 /// It is started from the grid's thumbnails, the first view that has the library.
 enum EditorDebugLaunch {
@@ -58,10 +60,20 @@ enum EditorDebugLaunch {
         }
         if let tool = environment["SHOEBOX_DEBUG_EDIT_TOOL"].flatMap(EditAdjustment.init(rawValue:)) {
             model.selectedTool = .adjustment(tool)
+            if environment["SHOEBOX_DEBUG_EDIT_OFF"] != nil { model.toggle(.adjustment(tool)) }
         }
         if let mode = environment["SHOEBOX_DEBUG_EDIT_MODE"].flatMap(EditorModel.Mode.init(rawValue:)) {
             model.mode = mode
         }
+    }
+
+    /// `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` (seconds) starts the video editor with that trim.
+    static func configure(_ model: VideoTrimModel) {
+        guard environment["SHOEBOX_DEBUG_EDIT"] != nil, let value = environment["SHOEBOX_DEBUG_EDIT_TRIM"] else { return }
+        let parts = value.split(separator: ",").compactMap { Double($0) }
+        guard parts.count == 2 else { return }
+        model.nudge(.start, by: parts[0] - model.trim.start)
+        model.nudge(.end, by: parts[1] - model.trim.end)
     }
 
     private static func present(_ item: MediaItem, library: Library) {
