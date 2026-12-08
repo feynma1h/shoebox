@@ -201,6 +201,7 @@ struct ViewerToolbarRow: View {
 /// replacing the browser's title, search field and grid controls while it is open.
 struct ViewerToolbar: ToolbarContent {
     let model: ViewerModel
+    var actions = ViewerActions()
     let onClose: () -> Void
 
     var body: some ToolbarContent {
@@ -227,6 +228,25 @@ struct ViewerToolbar: ToolbarContent {
             }
             .help("Info (⌘I)")
             .accessibilityValue(model.showInfo ? "Shown" : "Hidden")
+        }
+
+        // As in Photos for Mac: Share and Edit beside Info. Delete is ⌫ and the Image menu.
+        if let item = model.currentItem {
+            ToolbarItem(placement: .primaryAction) {
+                ShareButton(item: item)
+                    .help("Share")
+            }
+            ForEach(actions.center) { action in
+                ToolbarItem(placement: .primaryAction) {
+                    Button(role: action.role) {
+                        action.perform(item)
+                    } label: {
+                        Label(action.title, systemImage: action.systemImage)
+                    }
+                    .disabled(!action.isEnabled(item))
+                    .help(action.title)
+                }
+            }
         }
     }
 }

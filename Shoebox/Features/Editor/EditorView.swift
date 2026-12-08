@@ -13,6 +13,8 @@ struct EditorView: View {
     @State private var confirmingDiscard = false
     @State private var confirmingRevert = false
     @State private var showsAspects = false
+    @State private var isSavingCopy = false
+    @State private var saveCopyError: String?
 
     init(item: MediaItem, onClose: @escaping () -> Void) {
         self.item = item
@@ -49,6 +51,11 @@ struct EditorView: View {
             } message: {
                 Text("All edits to this photo will be removed. The file on the drive was never changed.")
             }
+            .alert("Couldn’t Save a Copy", isPresented: Binding(get: { saveCopyError != nil }, set: { if !$0 { saveCopyError = nil } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(saveCopyError ?? "")
+            }
     }
 
     @ViewBuilder
@@ -72,6 +79,28 @@ struct EditorView: View {
     private func done() {
         model.commit()
         onClose()
+    }
+
+    /// Save as Copy is possible once there is an edit to save and the drive can be written to.
+    private var canSaveCopy: Bool {
+        model.state == .ready && model.recipe != EditRecipe() && !isSavingCopy
+            && library.writeAccess(for: item.sourceID).isAllowed
+    }
+
+    /// Writes the edited photo next to the original as a new file, then closes without
+    /// changing the original's own edit.
+    private func saveCopy() {
+        isSavingCopy = true
+        let recipe = model.recipe
+        Task {
+            defer { isSavingCopy = false }
+            do {
+                try await library.saveEditedCopy(of: item, recipe: recipe)
+                onClose()
+            } catch {
+                saveCopyError = error.localizedDescription
+            }
+        }
     }
 
     private func notEditable(_ reason: String) -> some View {
@@ -132,13 +161,22 @@ struct EditorView: View {
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
             Spacer()
-            if model.canRevert {
-                Button("Revert") { confirmingRevert = true }
-                    .buttonStyle(.glass)
-                    .controlSize(.large)
-                    .foregroundStyle(.red)
+            Menu {
+                Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
+                    .disabled(!canSaveCopy)
+                if model.canRevert {
+                    Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
+                        confirmingRevert = true
+                    }
+                }
+            } label: {
+                Image(systemName: isSavingCopy ? "hourglass" : "ellipsis")
+                    .frame(width: 22, height: 22)
             }
-            Spacer()
+            .accessibilityLabel("More")
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
             Button("Done", systemImage: "checkmark", action: done)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.glassProminent)
@@ -197,6 +235,8 @@ struct EditorView: View {
                 .labelsHidden()
                 .fixedSize()
                 Spacer()
+                Button("Save as Copy", action: saveCopy)
+                    .disabled(!canSaveCopy)
                 Button("Done", action: done)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)

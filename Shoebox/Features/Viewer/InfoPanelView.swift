@@ -3,7 +3,7 @@ import SwiftUI
 /// Metadata for the current item, led by a summary card laid out like the one in Photos.
 /// Beside the media on Mac, iPad and a landscape iPhone; under it on a portrait iPhone.
 /// Text only. Location is shown as coordinates, never on a map or as a place name
-/// (both would need the network). Read-only: nothing here can be edited.
+/// (both would need the network). Nothing here can be edited.
 struct InfoPanelView: View {
     let item: MediaItem
     /// Stacked under the media (portrait iPhone): a downward drag on the panel, with its

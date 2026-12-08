@@ -10,8 +10,8 @@ import SwiftUI
 /// - `onClose`: ask the presenter to dismiss.
 /// `Library` is read from the environment.
 ///
-/// Strictly read-only and offline: there are no delete / edit / share / export
-/// actions, and video never leaves the device (see `VideoPlayback`).
+/// Offline: video plays through the app's own player and never leaves the device (see
+/// `VideoPlayback`). Share, Edit and Delete come from the presenter through `actions`.
 struct MediaViewerView: View {
     let items: [MediaItem]
     @Binding var currentID: MediaItem.ID
@@ -92,7 +92,7 @@ struct MediaViewerView: View {
         // The viewer draws its own background, which a swipe down fades to reveal the grid.
         .presentationBackground(.clear)
         #else
-        .toolbar { ViewerToolbar(model: model, onClose: onClose) }
+        .toolbar { ViewerToolbar(model: model, actions: actions, onClose: onClose) }
         #endif
         #if DEBUG && os(macOS)
         .task { await ViewerDebugHooks.runActionsIfRequested() }
