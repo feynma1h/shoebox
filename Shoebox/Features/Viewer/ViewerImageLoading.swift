@@ -20,19 +20,38 @@ nonisolated enum ViewerImageDecoder {
 
     /// Decodes `url` downsampled so its longest side is at most `maxPixelSize`,
     /// orientation applied, colour space preserved. nil for unreadable files.
+    ///
+    /// With an edit `recipe`, the result is the edited picture: `maxPixelSize` and
+    /// `fullPixelSize` then refer to the edited (cropped, rotated) image.
     @concurrent
-    static func decode(url: URL, maxPixelSize: Int) async -> DecodedImage? {
+    static func decode(url: URL, maxPixelSize: Int, recipe: EditRecipe? = nil) async -> DecodedImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions),
               CGImageSourceGetCount(source) > 0 else { return nil }
+        let sourceFull = orientedPixelSize(of: source)
+        var decodeSize = maxPixelSize
+        var outputFull = sourceFull
+        if let recipe, let sourceFull {
+            // Scale the request from edited pixels back to source pixels.
+            let edited = EditGeometry.outputSize(source: sourceFull, recipe: recipe)
+            let scale = Double(maxPixelSize) / max(edited.width, edited.height)
+            decodeSize = min(Int((max(sourceFull.width, sourceFull.height) * scale).rounded(.up)),
+                             Int(max(sourceFull.width, sourceFull.height)))
+            outputFull = edited
+        }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(maxPixelSize, 16),
+            kCGImageSourceThumbnailMaxPixelSize: max(decodeSize, 16),
             kCGImageSourceShouldCacheImmediately: true,
         ]
-        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-        let full = orientedPixelSize(of: source) ?? CGSize(width: image.width, height: image.height)
+        guard var image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        if let recipe {
+            guard let rendered = EditRenderer.render(image, recipe: recipe) else { return nil }
+            image = rendered
+            if outputFull == nil { outputFull = CGSize(width: image.width, height: image.height) }
+        }
+        let full = outputFull ?? CGSize(width: image.width, height: image.height)
         return DecodedImage(image: image, fullPixelSize: full)
     }
 
@@ -58,9 +77,33 @@ final class PhotoLoader {
     @ObservationIgnored private var isPreview = true
     /// The file produced a thumbnail but will not decode properly; do not keep retrying.
     @ObservationIgnored private var decodeFailed = false
+    /// Fingerprint of the edit that `image` shows (nil = the plain file).
+    @ObservationIgnored private var shownEdit: String?
 
+    /// True when the item is shown with an edit recipe applied (the "Edited" flag).
+    private(set) var isEdited = false
+
+    /// Loads, then stays: an edit saved or reverted while the page is up renders it again.
     func load(item: MediaItem, library: Library, viewSize: CGSize, displayScale: CGFloat, wantsFullResolution: Bool) async {
+        while !Task.isCancelled {
+            await loadOnce(item: item, library: library, viewSize: viewSize, displayScale: displayScale,
+                           wantsFullResolution: wantsFullResolution)
+            if Task.isCancelled { return }
+            await EditStore.shared.waitForChange(of: item.id)
+        }
+    }
+
+    private func loadOnce(item: MediaItem, library: Library, viewSize: CGSize, displayScale: CGFloat, wantsFullResolution: Bool) async {
         guard viewSize.width > 0, viewSize.height > 0 else { return }
+        let recipe = EditStore.shared.recipe(for: item)
+        let edit = recipe?.digest
+        isEdited = recipe != nil
+        if edit != shownEdit, image != nil {
+            // The look changed: what is on screen stays until the new rendering replaces it.
+            isPreview = true
+            fullPixelSize = nil
+            decodeFailed = false
+        }
         if DebugHooks.loadDelay > 0, image == nil {
             try? await Task.sleep(for: .seconds(DebugHooks.loadDelay))
             if Task.isCancelled { return }
@@ -80,6 +123,7 @@ final class PhotoLoader {
             if Task.isCancelled { return }
             if let thumbnail, image == nil {
                 image = thumbnail
+                shownEdit = edit
                 isPreview = true
                 phase = .loaded
             }
@@ -98,10 +142,11 @@ final class PhotoLoader {
         let fullLongSide = fullPixelSize.map { Int(max($0.width, $0.height)) }
         guard let target = ViewerMath.decodeTarget(currentLongSide: current, desiredLongSide: desired, fullLongSide: fullLongSide) else { return }
 
-        let decoded = await ViewerImageDecoder.decode(url: url, maxPixelSize: target)
+        let decoded = await ViewerImageDecoder.decode(url: url, maxPixelSize: target, recipe: recipe)
         if Task.isCancelled { return }
         if let decoded {
             image = decoded.image
+            shownEdit = edit
             fullPixelSize = decoded.fullPixelSize
             isPreview = false
             phase = .loaded

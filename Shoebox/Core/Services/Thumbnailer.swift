@@ -10,14 +10,17 @@ nonisolated struct ThumbnailRequest: Sendable {
     var kind: MediaKind
     var modificationDate: Date
     var maxPixelSize: Int
+    /// The item's edit, rendered into the thumbnail; nil for unedited items.
+    var edit: EditRecipe?
 
-    init(item: MediaItem, url: URL, maxPixelSize: Int) {
+    init(item: MediaItem, url: URL, maxPixelSize: Int, edits: EditStore = .shared) {
         self.itemID = item.id
         self.sourceID = item.sourceID
         self.url = url
         self.kind = item.kind
         self.modificationDate = item.modificationDate
         self.maxPixelSize = maxPixelSize
+        self.edit = edits.recipe(for: item)
     }
 
     /// Requested sizes are rounded up to a few tiers so slightly different cell
@@ -27,9 +30,11 @@ nonisolated struct ThumbnailRequest: Sendable {
 
     var renderSize: Int { tier ?? maxPixelSize }
 
-    /// Includes the modification date so an edited file never shows a stale thumbnail.
+    /// Includes the modification date so an edited file never shows a stale thumbnail,
+    /// and the edit's fingerprint so a new edit (or Revert) gets a fresh one.
     var cacheKey: String {
-        "\(itemID)|\(modificationDate.timeIntervalSinceReferenceDate.bitPattern)|\(renderSize)"
+        let base = "\(itemID)|\(modificationDate.timeIntervalSinceReferenceDate.bitPattern)|\(renderSize)"
+        return edit.map { "\(base)|edit-\($0.digest)" } ?? base
     }
 }
 
@@ -215,9 +220,15 @@ nonisolated enum ThumbnailRenderer {
             // must not hold a cooperative-pool thread (width is bounded by the
             // thumbnailer's slots, not by the queue).
             return await DriveIO.run(on: DriveIO.media) { cancellation in
-                cancellation.isCancelled
-                    ? nil
-                    : photo(at: request.url, maxPixelSize: request.renderSize, preferEmbedded: preferEmbedded)
+                guard !cancellation.isCancelled else { return nil }
+                guard let edit = request.edit else {
+                    return photo(at: request.url, maxPixelSize: request.renderSize, preferEmbedded: preferEmbedded)
+                }
+                // Edited: decode enough of the original that the cropped result still fills the tier.
+                let size = min(EditImageIO.sourceDecodeSize(outputLongSide: request.renderSize, recipe: edit), 4096)
+                guard let original = photo(at: request.url, maxPixelSize: size, preferEmbedded: preferEmbedded),
+                      !cancellation.isCancelled else { return nil }
+                return EditRenderer.render(original, recipe: edit)
             }
         case .video:
             return await video(at: request.url, maxPixelSize: request.renderSize)
