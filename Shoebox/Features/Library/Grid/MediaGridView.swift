@@ -137,7 +137,7 @@ struct MediaGridView: View {
     /// A click on the Mac: just this item, ⌘ toggles it, ⇧ extends the range to it.
     private func click(_ item: MediaItem) {
         #if os(macOS)
-        let modifiers = NSEvent.modifierFlags
+        let modifiers = Self.eventModifiers
         if modifiers.contains(.command) {
             selection.toggle(item.id)
         } else if modifiers.contains(.shift), let index = index(of: item.id) {
@@ -148,6 +148,14 @@ struct MediaGridView: View {
         isFocused = true
         #endif
     }
+
+    #if os(macOS)
+    /// The modifier keys of the click or key press being handled: those of the
+    /// event itself, not the keyboard's state by the time SwiftUI reports it.
+    private static var eventModifiers: NSEvent.ModifierFlags {
+        (NSApp.currentEvent?.modifierFlags ?? NSEvent.modifierFlags).intersection(.deviceIndependentFlagsMask)
+    }
+    #endif
 
     private func openSelection() {
         // The Mac viewer sits on top of the (still alive) grid: keys belong to it while it is open.
@@ -332,7 +340,7 @@ struct MediaGridView: View {
         let target = min(items.count - 1, max(0, current + offset))
         guard target != current else { return }
         #if os(macOS)
-        if NSEvent.modifierFlags.contains(.shift) {
+        if Self.eventModifiers.contains(.shift) {
             selection.extend(to: target, in: items)
         } else {
             selection.selectOnly(items[target].id)
