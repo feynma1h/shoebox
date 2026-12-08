@@ -231,7 +231,7 @@ nonisolated enum ThumbnailRenderer {
                 return EditRenderer.render(original, recipe: edit)
             }
         case .video:
-            return await video(at: request.url, maxPixelSize: request.renderSize)
+            return await video(at: request.url, maxPixelSize: request.renderSize, trimStart: request.edit?.trim?.start)
         }
     }
 
@@ -272,10 +272,19 @@ nonisolated enum ThumbnailRenderer {
         return bigEnough && abs(aspect - fullAspect) / fullAspect < 0.03
     }
 
-    static func video(at url: URL, maxPixelSize: Int) async -> CGImage? {
+    /// A trimmed video shows the first frame of its trim (as Photos does).
+    static func video(at url: URL, maxPixelSize: Int, trimStart: Double? = nil) async -> CGImage? {
         let generator = AVAssetImageGenerator(asset: AVURLAsset.localOnly(url: url))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maxPixelSize, height: maxPixelSize)
+        if let trimStart {
+            generator.requestedTimeToleranceBefore = .zero
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.25, preferredTimescale: 600)
+            if let image = try? await generator.image(at: CMTime(seconds: trimStart, preferredTimescale: 600)).image {
+                return image
+            }
+            guard !Task.isCancelled else { return nil }
+        }
         // The very first frame is frequently black (fade-in); aim a second in.
         // Generous tolerances let the decoder use a nearby keyframe, and also
         // make this work for clips shorter than a second.

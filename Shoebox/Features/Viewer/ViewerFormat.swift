@@ -187,7 +187,13 @@ nonisolated enum ViewerFormat {
                 badges.append(badge)
             }
             if let fps = details?.frameRate, fps > 0 { exposure.append(frameRate(fps)) }
-            if let seconds = details?.duration ?? item.duration, seconds > 0 { exposure.append(duration(seconds)) }
+            // A trimmed video shows how long it plays.
+            let full = details?.duration ?? item.duration
+            var length = full
+            if let trim = EditStore.shared.trim(for: item) {
+                length = (full.map(trim.clamped(toDuration:)) ?? trim).length
+            }
+            if let seconds = length, seconds > 0 { exposure.append(duration(seconds)) }
         }
 
         let lens = details?.lensModel?.trimmingCharacters(in: .whitespaces) ?? ""

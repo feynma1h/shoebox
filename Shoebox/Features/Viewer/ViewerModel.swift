@@ -177,10 +177,14 @@ final class ViewerModel {
 
     /// Creates the player for the current item and starts it: a video plays as soon as it
     /// is on screen (opened from the grid or paged onto), muted and looping, like Photos.
+    /// Plays `item` if it is the current one. A player for it already running is kept,
+    /// unless its trim has changed since (the editor's Done or Revert).
     func startPlayback(for item: MediaItem, url: URL) {
-        guard currentItem?.id == item.id, playback?.itemID != item.id else { return }
+        guard currentItem?.id == item.id else { return }
+        let trim = EditStore.shared.trim(for: item)
+        guard playback?.itemID != item.id || playback?.trim != trim.map({ item.duration.map($0.clamped(toDuration:)) ?? $0 }) else { return }
         playback?.teardown()
-        let playback = VideoPlayback(item: item, url: url, muted: videosMuted)
+        let playback = VideoPlayback(item: item, url: url, muted: videosMuted, trim: trim)
         self.playback = playback
         playback.play()
     }

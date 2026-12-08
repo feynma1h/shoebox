@@ -45,6 +45,7 @@ struct InfoPanelView: View {
     /// Photos' layout: the date and name as a heading, then grey cards on the grouped
     /// background. Shoebox's File section (drive, folder, kind) comes last.
     private var cards: some View {
+        _ = EditActivity.shared.revision // a video's length follows its trim
         let summary = ViewerFormat.infoSummary(item: item, details: loaded)
         let sections = ViewerFormat.infoSections(item: item, details: loaded, sourceName: sourceName)
         return ScrollView {
@@ -152,6 +153,7 @@ struct InfoPanelView: View {
     #if os(macOS)
     @ViewBuilder
     private var form: some View {
+        let _ = EditActivity.shared.revision // a video's length follows its trim
         let summary = ViewerFormat.infoSummary(item: item, details: loaded)
         Form {
             Section {

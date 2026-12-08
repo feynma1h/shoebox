@@ -143,6 +143,8 @@ struct VideoPageView: View {
     @Environment(Library.self) private var library
     @Environment(ViewerModel.self) private var model
     @State private var poster: CGImage?
+    /// The edit `poster` was taken with.
+    @State private var posterEdit: String?
     @State private var isUnavailable = false
     /// The paused frame and its Live Text / subject analysis; dropped as soon as playback resumes.
     @State private var frameAnalysis: (analysis: ImageAnalysis, size: CGSize)?
@@ -156,6 +158,9 @@ struct VideoPageView: View {
         var isCurrent: Bool
         var isReachable: Bool
         var reloadToken: Int
+        /// The video's trim: a new one (Done or Revert in the editor) restarts the player
+        /// and takes a new poster.
+        var edit: String?
     }
 
     private var isCurrent: Bool { model.currentItem?.id == item.id }
@@ -163,12 +168,19 @@ struct VideoPageView: View {
     private var loadKey: LoadKey {
         LoadKey(isCurrent: isCurrent,
                 isReachable: library.status(of: item.sourceID) != .disconnected && library.url(for: item) != nil,
-                reloadToken: reloadToken)
+                reloadToken: reloadToken,
+                edit: editKey)
     }
 
     private var playback: VideoPlayback? {
         guard isCurrent, let playback = model.playback, playback.itemID == item.id else { return nil }
         return playback
+    }
+
+    /// Reading the activity's revision makes the page notice a saved or reverted trim.
+    private var editKey: String? {
+        _ = EditActivity.shared.revision
+        return EditStore.shared.editKey(for: item)
     }
 
     private struct FrameKey: Hashable {
@@ -245,10 +257,13 @@ struct VideoPageView: View {
             isUnavailable = false
             // Plays as soon as the page is the current one; a neighbour only shows its poster.
             if isCurrent { model.startPlayback(for: item, url: url) }
-            if poster == nil {
+            if poster == nil || posterEdit != loadKey.edit {
                 if DebugHooks.loadDelay > 0 { try? await Task.sleep(for: .seconds(DebugHooks.loadDelay)) }
                 let image = await library.thumbnail(for: item, maxPixelSize: 1600)
-                if !Task.isCancelled { poster = image }
+                if !Task.isCancelled {
+                    poster = image
+                    posterEdit = loadKey.edit
+                }
             }
         }
     }

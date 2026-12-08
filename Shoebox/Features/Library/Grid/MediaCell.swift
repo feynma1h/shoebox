@@ -102,7 +102,7 @@ struct MediaCell: View {
     private var thumbnail: some View {
         ThumbnailView(item: item, pixelSize: pixelSize)
             .overlay(alignment: .bottomTrailing) {
-                if item.kind == .video { VideoBadge(duration: item.duration) }
+                if item.kind == .video { VideoBadge(duration: videoDuration) }
             }
     }
 
@@ -123,13 +123,19 @@ struct MediaCell: View {
         #endif
     }
 
+    /// The trimmed length of a trimmed video (re-read after any edit is saved).
+    private var videoDuration: TimeInterval? {
+        _ = EditActivity.shared.revision
+        return EditStore.shared.playbackDuration(of: item)
+    }
+
     private var accessibilityLabel: String {
         let date = item.date.formatted(date: .long, time: .shortened)
         switch item.kind {
         case .photo:
             return String(localized: "Photo, \(item.filename), \(date)")
         case .video:
-            if let duration = item.duration {
+            if let duration = videoDuration {
                 let length = Duration.seconds(duration).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .wide))
                 return String(localized: "Video, \(length), \(item.filename), \(date)")
             }

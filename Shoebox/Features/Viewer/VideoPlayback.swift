@@ -5,6 +5,10 @@ import SwiftUI
 /// Owns the AVPlayer for the video currently on screen. The video loops until the
 /// user pauses it or pages away.
 ///
+/// A trimmed video (see `VideoTrim`) plays only its trim: it starts at the trim's
+/// start and loops at its end, and `duration` / `currentTime` count from the trim's
+/// start, so the scrubber shows the trimmed length.
+///
 /// Privacy: playback is strictly local. External playback (AirPlay video) is
 /// switched off on the player, and the viewer draws its own transport controls
 /// on top of a bare AVPlayerLayer, so there is no system route picker, Picture
@@ -17,8 +21,12 @@ final class VideoPlayback {
     private(set) var isPlaying = false
     /// Playback or scrubbing has begun, so the live frame is drawn over the poster.
     private(set) var hasStarted = false
+    /// Seconds that play (the trimmed length of a trimmed video).
     private(set) var duration: Double
+    /// Seconds from the start of what plays (the trim's start).
     private(set) var currentTime: Double = 0
+    /// The part of the file that plays; nil for all of it.
+    let trim: VideoTrim?
     private(set) var failed = false
     var isMuted: Bool {
         didSet {
@@ -36,14 +44,21 @@ final class VideoPlayback {
     private(set) var isScrubbing = false
     @ObservationIgnored private let asset: AVURLAsset
 
-    init(item: MediaItem, url: URL, muted: Bool = true) {
+    init(item: MediaItem, url: URL, muted: Bool = true, trim: VideoTrim? = nil) {
         itemID = item.id
         isMuted = muted
-        duration = item.duration ?? 0
+        let trim = trim.map { item.duration.map($0.clamped(toDuration:)) ?? $0 }
+        self.trim = trim
+        duration = trim?.length ?? item.duration ?? 0
         // Local file only: never follow references a movie file may carry to other files or URLs.
         let asset = AVURLAsset.localOnly(url: url)
         self.asset = asset
-        player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        let playerItem = AVPlayerItem(asset: asset)
+        if let trim {
+            // Reaching it posts the did-play-to-end notification, which loops back to the start.
+            playerItem.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
+        }
+        player = AVPlayer(playerItem: playerItem)
         player.allowsExternalPlayback = false
         player.isMuted = muted
         // The end of the item is handled in `didPlayToEnd`, which loops.
@@ -77,12 +92,30 @@ final class VideoPlayback {
             let loaded = try? await asset.load(.duration, .isPlayable)
             guard !Task.isCancelled, let self else { return }
             if let loaded {
-                if loaded.0.isNumeric, loaded.0.seconds > 0 { self.duration = loaded.0.seconds }
+                if loaded.0.isNumeric, loaded.0.seconds > 0 {
+                    let full = loaded.0.seconds
+                    if let trim = self.trim {
+                        let clamped = trim.clamped(toDuration: full)
+                        self.duration = clamped.length
+                        self.player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: clamped.end, preferredTimescale: 600)
+                    } else {
+                        self.duration = full
+                    }
+                }
                 if !loaded.1 { self.failed = true }
             } else {
                 self.failed = true
             }
         }
+        if let trim, trim.start > 0 { seekFile(to: trim.start) }
+    }
+
+    /// Where the trim starts in the file (0 untrimmed).
+    private var startOffset: Double { trim?.start ?? 0 }
+
+    /// Seeks the player to `seconds` of the file, exactly.
+    private func seekFile(to seconds: Double) {
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     var isAtEnd: Bool { duration > 0 && currentTime >= duration - 0.05 }
@@ -91,7 +124,7 @@ final class VideoPlayback {
         guard !failed else { return }
         applyAudioSession()
         if isAtEnd {
-            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+            seekFile(to: startOffset)
             currentTime = 0
         }
         hasStarted = true
@@ -112,7 +145,7 @@ final class VideoPlayback {
         let clamped = min(max(seconds, 0), max(duration, 0))
         currentTime = clamped
         hasStarted = true
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        seekFile(to: startOffset + clamped)
     }
 
     /// Called by the scrubber when a drag starts / ends: playback pauses while dragging.
@@ -190,7 +223,7 @@ final class VideoPlayback {
             return
         }
         currentTime = 0
-        player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero)
+        seekFile(to: startOffset)
         if isPlaying { player.play() }
     }
 
@@ -203,7 +236,7 @@ final class VideoPlayback {
 
     private func tick(_ time: CMTime) {
         guard timeObserver != nil else { return }
-        if !isScrubbing, time.isNumeric { currentTime = max(0, time.seconds) }
+        if !isScrubbing, time.isNumeric { currentTime = min(max(0, time.seconds - startOffset), max(duration, 0)) }
     }
 }
 
