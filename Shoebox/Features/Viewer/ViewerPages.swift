@@ -207,7 +207,10 @@ struct VideoPageView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
-        .onTapGesture { model.toggleChrome() }
+        .onTapGesture {
+            // The frame overlay takes its own taps (it knows which are for Live Text).
+            if !frameOverlayTakesTaps { model.toggleChrome() }
+        }
         .task(id: frameKey) {
             // Playing again, scrubbing, paging away: the frame's analysis goes at once.
             frameAnalysis = nil
@@ -252,6 +255,14 @@ struct VideoPageView: View {
 }
 
 extension VideoPageView {
+    private var frameOverlayTakesTaps: Bool {
+        #if os(iOS)
+        frameAnalysis != nil && playback != nil
+        #else
+        !isUnavailable && playback?.failed != true
+        #endif
+    }
+
     @ViewBuilder
     private var frameAnalysisOverlay: some View {
         #if os(iOS)
