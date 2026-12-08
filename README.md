@@ -1,7 +1,7 @@
 # Shoebox
 
 Browse the photos and videos on your external drives, Apple Photos–style, on iPhone, iPad and Mac.
-Shoebox is a viewer only: it never uploads anything and never changes files on your drives.
+Shoebox never uploads anything, and changes files on your drives only when you ask it to.
 
 ## Run it
 
@@ -34,6 +34,14 @@ Shoebox remembers it and reconnects when the drive comes back.
   file name, camera, lens, size and exposure, plus drive, folder and GPS coordinates as text.
   Swipe down on the media to put it away (a second swipe down closes the viewer). Under the media
   on a portrait iPhone, beside it elsewhere.
+- Share, Copy and Duplicate a photo or video, and Delete it, from the long-press (or right-click)
+  menu, in Photos' order; on the Mac also Edit ▸ Copy (⌘C) and the Image menu (Duplicate ⌘D,
+  Delete ⌫, Move to Recently Deleted ⌘⌫). Duplicate writes "Name copy.jpg" next to the original
+  with the same dates. Delete asks first and moves the file into a hidden Recently Deleted
+  folder on its drive; the Recently Deleted page (in the sidebar) recovers it or deletes it
+  permanently, and items are removed for good after 30 days.
+- Drives added by earlier builds, which only asked to read them, are offered once to be picked
+  again so Shoebox may change files there; until then Duplicate and Delete say why they are off.
 - Fast on return visits: the index and thumbnails are cached privately on the device
   (Settings → Storage shows the size and clears it).
 
@@ -41,9 +49,12 @@ Shoebox remembers it and reconnects when the drive comes back.
 
 - No networking code anywhere, no third-party code, no analytics, no logging.
 - The Mac build is sandboxed with **no network entitlement** (the OS blocks all connections) and
-  **read-only** access to folders you pick. On iOS there is no such OS switch; the guarantee is that
+  access only to folders you pick. On iOS there is no such OS switch; the guarantee is that
   the app contains no networking code.
-- No share, export, copy, drag-out, AirPlay or Picture in Picture.
+- Nothing leaves the device except through Share, which you start yourself. Copy stays on this
+  device (no Universal Clipboard). No drag-out, AirPlay or Picture in Picture.
+- Files on your drives change only through Duplicate, Delete, Recover / Delete Permanently
+  (and the 30-day clean-up of Recently Deleted) or an editor's Save as Copy.
 - Caches and the drive list live in the app's own container and are excluded from device backups.
 
 ## Project layout

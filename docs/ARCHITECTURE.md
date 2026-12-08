@@ -2,19 +2,26 @@
 
 Shoebox is a native iOS / iPadOS / macOS app for browsing photos and videos that live on
 external storage (USB drives, SD cards, SSDs), with an Apple Photos–like experience.
-It is a **viewer**: it never modifies, moves, deletes or uploads the user's files.
+It changes the user's files only when they ask it to (Duplicate, Delete, Recover, an editor's
+Save as Copy) and never sends anything anywhere except through the system Share sheet.
 
 ## Hard rules
 
-1. **No data ever leaves the device.** No networking code of any kind: no URLSession, no
+1. **No networking, ever.** No networking code of any kind: no URLSession, no
    Network.framework, no sockets, no WKWebView, no MapKit (map tiles are network), no
-   analytics/crash SDKs, no third-party packages, no CloudKit/iCloud, no remote images.
+   analytics/crash SDKs, no CloudKit/iCloud, no remote images.
    The macOS sandbox has no network entitlement — never add one.
-2. **Read-only on the user's media.** Never write to, rename or delete anything inside a
-   source folder. App-private caches (thumbnails, index) go in the app's own
-   Caches / Application Support directory only.
-3. No third-party dependencies. Apple frameworks only.
-4. No share sheet / export / AirDrop features (they move data off device).
+2. **Nothing leaves the device except through the user's explicit Share.** The system share
+   sheet (`ShareButton`) is the only way out. Copy keeps the pasteboard to this device
+   (iOS `localOnly`, macOS `.currentHostOnly`), so Universal Clipboard never carries it.
+3. **Files on a drive change only through explicit actions:** Duplicate, Delete (a move into
+   the source's hidden `.Shoebox Recently Deleted` folder), Recover / Delete Permanently in
+   Recently Deleted (plus the automatic purge of items deleted more than 30 days ago), and an
+   editor's Save as Copy. All of it goes through `MediaFileOperations` on the `DriveIO`
+   queues. Nothing else writes, renames or deletes inside a source folder.
+4. **Caches stay app-private.** Thumbnails, the index and the source list live in the app's
+   own Caches / Application Support directories only, excluded from backups.
+5. No third-party dependencies. Apple frameworks only.
 
 ## Tech
 
@@ -35,6 +42,7 @@ Shoebox/App/                 app entry
 Shoebox/Core/Models/         shared value types
 Shoebox/Core/Services/       Library facade, scanner, index, snapshots, thumbnails, metadata
 Shoebox/Features/Library/    sidebar, grid, folders, settings, RootView
+Shoebox/Features/Actions/    Share / Copy / Duplicate / Delete buttons, their host, Recently Deleted
 Shoebox/Features/Viewer/     full-screen photo/video viewer
 Shoebox/Resources/           assets, privacy manifest
 ShoeboxTests/                unit tests
@@ -50,8 +58,33 @@ scripts/                     sample-media and app-icon generators
 - `MediaViewerView(items:currentID:onClose:)` — the viewer's entry point; the library UI
   presents it (full-screen cover on iOS, in the detail column on macOS).
 
-Drive I/O (enumeration, EXIF reads, image decodes) runs on dedicated Dispatch queues
-(`DriveIO`), never on the main actor or the Swift cooperative pool.
+Drive I/O (enumeration, EXIF reads, image decodes, file actions) runs on dedicated Dispatch
+queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
+
+## File actions
+
+- `Library` (`LibraryActions.swift`): `copyToPasteboard`, `duplicate`, `moveToRecentlyDeleted`,
+  `recover`, `deletePermanently`, `recentlyDeletedItems`, `writeAccess(for:)`. Each updates the
+  index at once (`applyLocalChange`), so grids change without a rescan; paths deleted while a
+  scan runs are kept out of that scan's later batches.
+- Recently Deleted: `<source root>/.Shoebox Recently Deleted/<uuid>/<original name>` plus a
+  `record.json` (original path, deletion date, index metadata). The scanner skips the folder.
+  Each scan of a source first purges entries older than 30 days.
+- Access: bookmarks are read-write (macOS entitlement `files.user-selected.read-write`).
+  Sources added by older read-only builds decode with `hasWriteGrant == false`; on macOS
+  their writing actions are disabled (`WriteAccess.needsGrant`) and the user is asked once
+  per drive to pick the folder again. A read-only volume reads as `WriteAccess.readOnly`.
+- UI (`Shoebox/Features/Actions`): `ShareButton(item:)`, `CopyButton`, `DuplicateButton`,
+  `DeleteButton(item:)` (Photos-style confirmation), `MediaActionMenuItems(item:)` (Copy,
+  Duplicate, divider, Delete) and `WriteAccessNote(sourceID:)`. They need a
+  `.mediaActionsHost()` above them for the confirmation and error alerts: the library window
+  has one; a full-screen cover (the iOS viewer) needs its own inside the cover.
+- Mac menus (`ShoeboxCommands`): Edit ▸ Copy (⌘C) and the Image menu (Share, Duplicate ⌘D,
+  Delete ⌫ with confirmation, Move to Recently Deleted ⌘⌫) act on the viewer's item when it
+  is open, otherwise on the grid's selection (`FocusedValues.selectedMediaItem`).
+- The grid's long-press menu lifts the whole photo as its own preview; while it is up,
+  `GridModel.reload` holds back new snapshots (`CellMenuPresence`), so a scan cannot shift
+  the cells under an open menu.
 
 ## Signing
 
@@ -84,6 +117,8 @@ Environment variables, compiled out of release builds:
 - `SHOEBOX_DEBUG_OPEN=<filename fragment>` — opens the viewer on the first matching item.
 - `SHOEBOX_DEBUG_TRACE=1` — prints the viewer's swipe-down dismissal and the grid's scrolling to
   standard output (`xcrun simctl launch --console-pty …` shows it), for scripted checks.
+- `SHOEBOX_DEBUG_SCAN_DELAY=<seconds>` — the scanner pauses that long on every media file, as a
+  slow drive would, so a scan lasts long enough to use the grid (e.g. its long-press menu) while it runs.
 - `SHOEBOX_DEBUG_SLOW=<factor>` — stretches the swipe-down flight and spring-back, so a scripted
   touch can land in the middle of them.
 - `SHOEBOX_DEBUG_LOAD_DELAY=<seconds>` — holds back the viewer's photo and poster loading, as a
