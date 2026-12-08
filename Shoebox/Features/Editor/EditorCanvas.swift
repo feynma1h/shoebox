@@ -16,9 +16,10 @@ struct EditorCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             if let displayed = model.displayed {
+                // In Crop the box follows the recipe as it is dragged; the image stays put.
                 let layout = EditorCanvasLayout(
                     imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
-                    crop: displayed.crop, showsWhole: isCropping,
+                    crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, showsWhole: isCropping,
                     in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
                 ZStack(alignment: .topLeading) {
                     Image(decorative: displayed.image, scale: 1)
@@ -33,10 +34,9 @@ struct EditorCanvas: View {
                                 .offset(x: layout.visibleRect.minX, y: layout.visibleRect.minY)
                         }
                         .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
-                    if isCropping {
-                        CropOverlay(model: model, imageRect: layout.imageRect)
-                            .transition(.opacity)
-                    }
+                    // Always there, so it moves with the image and only fades in and out.
+                    CropOverlay(model: model, imageRect: layout.imageRect, cropRect: layout.cropRect,
+                                isActive: isCropping)
                 }
             } else if model.state == .loading {
                 ProgressView()
@@ -103,19 +103,20 @@ struct EditorCanvasLayout: Equatable {
     }
 }
 
+/// Press and hold shows the original. The gesture is always attached and only switched
+/// off (in Crop), so the canvas keeps its identity and changing mode animates.
 private struct HoldToCompare: ViewModifier {
     let model: EditorModel
     let isEnabled: Bool
 
+    @GestureState private var isPressing = false
+
     func body(content: Content) -> some View {
-        if isEnabled {
-            content.onLongPressGesture(minimumDuration: 60, maximumDistance: 40) {
-            } onPressingChanged: { pressing in
-                model.showsOriginal = pressing
-            }
-        } else {
-            content
-        }
+        content
+            .gesture(LongPressGesture(minimumDuration: 60, maximumDistance: 40)
+                .updating($isPressing) { pressing, state, _ in state = pressing },
+                     isEnabled: isEnabled)
+            .onChange(of: isPressing) { _, pressing in model.showsOriginal = pressing }
     }
 }
 
@@ -123,27 +124,21 @@ private struct HoldToCompare: ViewModifier {
 struct CropOverlay: View {
     @Bindable var model: EditorModel
     let imageRect: CGRect
+    let cropRect: CGRect
+    /// In Crop: shown and draggable. Otherwise invisible, but laid out with the image so
+    /// that it fades in and out in step with the zoom.
+    let isActive: Bool
 
     @State private var dragStart: EditCropRect?
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
 
-    private var cropRect: CGRect {
-        CGRect(x: imageRect.minX + crop.x * imageRect.width,
-               y: imageRect.minY + crop.y * imageRect.height,
-               width: crop.width * imageRect.width,
-               height: crop.height * imageRect.height)
-    }
-
     var body: some View {
         let rect = cropRect
         ZStack(alignment: .topLeading) {
-            Path { path in
-                path.addRect(imageRect.insetBy(dx: -1, dy: -1))
-                path.addRect(rect)
-            }
-            .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
-            .allowsHitTesting(false)
+            CropDimming(outer: imageRect.insetBy(dx: -1, dy: -1), inner: rect)
+                .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
 
             if dragStart != nil {
                 Path { path in
@@ -170,15 +165,23 @@ struct CropOverlay: View {
                 .stroke(.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .square))
                 .allowsHitTesting(false)
 
-            ForEach(Self.handleOrder, id: \.self) { handle in
-                let zone = hitZone(for: handle, in: rect)
-                Color.clear
-                    .contentShape(Rectangle())
-                    .frame(width: max(zone.width, 1), height: max(zone.height, 1))
-                    .position(x: zone.midX, y: zone.midY)
-                    .gesture(drag(handle))
-                    .accessibilityHidden(true)
+            if isActive {
+                handles(rect)
             }
+        }
+        .opacity(isActive ? 1 : 0)
+        .accessibilityHidden(!isActive)
+    }
+
+    private func handles(_ rect: CGRect) -> some View {
+        ForEach(Self.handleOrder, id: \.self) { handle in
+            let zone = hitZone(for: handle, in: rect)
+            Color.clear
+                .contentShape(Rectangle())
+                .frame(width: max(zone.width, 1), height: max(zone.height, 1))
+                .position(x: zone.midX, y: zone.midY)
+                .gesture(drag(handle))
+                .accessibilityHidden(true)
         }
     }
 
@@ -224,9 +227,33 @@ struct CropOverlay: View {
     }
 }
 
+/// Everything of the image outside the crop box (even-odd filled), animatable so it
+/// moves with the image.
+private nonisolated struct CropDimming: Shape {
+    var outer: CGRect
+    var inner: CGRect
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData> {
+        get { AnimatablePair(outer.animatableData, inner.animatableData) }
+        set { outer.animatableData = newValue.first; inner.animatableData = newValue.second }
+    }
+
+    func path(in _: CGRect) -> Path {
+        var path = Path()
+        path.addRect(outer)
+        path.addRect(inner)
+        return path
+    }
+}
+
 /// The thick L-shaped marks at the crop box's corners.
 private nonisolated struct CornerMarks: Shape {
-    let rect: CGRect
+    var rect: CGRect
+
+    var animatableData: CGRect.AnimatableData {
+        get { rect.animatableData }
+        set { rect.animatableData = newValue }
+    }
 
     func path(in _: CGRect) -> Path {
         let length = min(20, rect.width / 3, rect.height / 3)

@@ -29,7 +29,9 @@ struct EditorCancelButton: View {
     let action: () -> Void
 
     var body: some View {
-        Button("Cancel", action: action)
+        Button(action: action) {
+            Text("Cancel").lineLimit(1).fixedSize()
+        }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
@@ -44,7 +46,7 @@ struct EditorDoneButton: View {
     var body: some View {
         if hasChanges {
             Button(action: action) {
-                Text("Done").fontWeight(.semibold)
+                Text("Done").fontWeight(.semibold).lineLimit(1).fixedSize()
             }
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
@@ -53,7 +55,7 @@ struct EditorDoneButton: View {
             .foregroundStyle(.black)
         } else {
             Button(action: action) {
-                Text("Done").fontWeight(.semibold)
+                Text("Done").fontWeight(.semibold).lineLimit(1).fixedSize()
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
