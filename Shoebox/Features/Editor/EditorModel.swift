@@ -120,8 +120,9 @@ final class EditorModel {
 
     var hasChanges: Bool { recipe != initialRecipe }
 
-    /// Revert to Original is offered when there is anything to revert.
-    var canRevert: Bool { hadSavedEdit || !recipe.isIdentity }
+    /// Revert to Original is offered for a photo that has a stored edit (unsaved changes
+    /// are simply cancelled), as in Photos.
+    var canRevert: Bool { hadSavedEdit }
 
     /// Pixel size of `original`'s canvas (after quarter turns), for crop aspect maths.
     var canvasSize: CGSize {

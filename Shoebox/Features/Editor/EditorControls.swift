@@ -106,6 +106,9 @@ struct AdjustToolDial: View {
                 if let id, let tool = EditorTool.all.first(where: { $0.id == id }) { model.selectedTool = tool }
             }
             .onAppear { scrolledID = tool.id }
+            .onChange(of: model.selectedTool) { _, tool in
+                if scrolledID != tool.id { scrolledID = tool.id }
+            }
 
             EditorRuler(value: Binding(get: { model.value(of: tool) }, set: { model.setValue($0, for: tool) }),
                         range: tool.range, pointsPerUnit: 160, tickStep: 0.05)
@@ -213,6 +216,9 @@ struct FilterStrip: View {
                 if let id, let filter = EditFilter(rawValue: id), filter != model.recipe.filter { model.selectFilter(filter) }
             }
             .onAppear { scrolledID = model.recipe.filter.id }
+            .onChange(of: model.recipe.filter) { _, filter in
+                if scrolledID != filter.id { scrolledID = filter.id }
+            }
 
             EditorRuler(value: $model.recipe.filterIntensity, range: 0...1, pointsPerUnit: 240, tickStep: 0.05, neutral: 1)
                 .opacity(model.recipe.filter == .original ? 0 : 1)

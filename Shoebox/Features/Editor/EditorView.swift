@@ -28,6 +28,7 @@ struct EditorView: View {
 
     var body: some View {
         content
+            .environment(\.colorScheme, .dark)
             .preferredColorScheme(.dark)
             .task {
                 await model.load(library: library, maxPixelSize: Self.previewPixelSize)

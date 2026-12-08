@@ -92,5 +92,9 @@ Environment variables, compiled out of release builds:
   comes on screen.
 - `SHOEBOX_DEBUG_DROP=current|all` with `SHOEBOX_DEBUG_DROP_AFTER=<seconds>` — takes the current
   item (or every item) away from an open viewer, as a file or drive disappearing would.
+- `SHOEBOX_DEBUG_EDIT=<filename fragment>` — opens the photo editor on the first matching photo (full
+  screen on iOS, its own window on macOS). With `SHOEBOX_DEBUG_EDIT_MODE=adjust|filters|crop`,
+  `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment, e.g. warmth>` and `SHOEBOX_DEBUG_EDIT_DEMO=1` (starts with a
+  sample edit). See `Shoebox/Features/Editor/EditorDebugLaunch.swift`.
 - macOS: `SHOEBOX_DEBUG_ACTIONS=right,info,dblclick@0.3:0.5,drag,click,esc,space` replays input
   events inside the app for scripted screenshots (see `Shoebox/Features/Viewer/ViewerDebugHooks.swift`).
