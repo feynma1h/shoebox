@@ -40,118 +40,258 @@ struct ViewerAction: Identifiable {
 }
 
 #if os(iOS)
-/// The auto-hiding controls drawn over the media, arranged like Photos: back button and
-/// date / time pill on top (a ⋯ menu at the top right when the presenter supplies one);
-/// video transport and filmstrip floating at the bottom, over a row of glass buttons.
+/// The auto-hiding controls drawn over the media, laid out as in Photos (see
+/// `ViewerChromeLayout`): a solid band in the viewer's background colour across the top,
+/// holding the back button, the date / time pill and a ⋯ menu, and one across the bottom
+/// holding the row of glass buttons. The filmstrip and the video controls float over
+/// the media just above the bottom band. In landscape, and on iPad, every action moves
+/// into the top row and there is no bottom band. The media keeps its full-screen fit:
+/// the bands just cover its edges, and go with the rest of the chrome.
 struct ViewerChrome: View {
     let model: ViewerModel
     var actions = ViewerActions()
     /// How far the stacked info panel is in (0 with no stacked info): the top bar, the
-    /// filmstrip and the video controls fade out in step with it; the button row stays.
+    /// bands, the filmstrip and the video controls fade out in step with it; the button
+    /// row stays.
     var infoProgress: CGFloat = 0
     let onClose: () -> Void
+
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     /// Gone half way in, so the filmstrip never sits over the rising panel.
     private var barsOpacity: CGFloat { max(0, 1 - infoProgress * 2) }
 
+    private var actionsOnTop: Bool {
+        ViewerChromeLayout.actionsOnTop(regularWidth: horizontalSizeClass == .regular,
+                                        compactHeight: verticalSizeClass == .compact)
+    }
+
+    /// Swiping the viewer down takes the filmstrip away first on an iPhone; on an iPad
+    /// it goes with the rest of the bars.
+    private static var filmstripFadesWithBars: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    private var videoPlayback: VideoPlayback? {
+        guard model.currentItem?.kind == .video, let playback = model.playback, !playback.failed else { return nil }
+        return playback
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-                .opacity(barsOpacity)
-                .allowsHitTesting(infoProgress < 0.5)
-                .accessibilityHidden(infoProgress >= 0.5)
-            Spacer(minLength: 0)
-            ViewerBottomBar(model: model)
-                .opacity(barsOpacity)
-                .allowsHitTesting(infoProgress < 0.5)
-                .accessibilityHidden(infoProgress >= 0.5)
-            ViewerToolbarRow(model: model, actions: actions)
-                .dismissFade(.bars, model.dismissal)
-                .padding(.top, 10)
-                .padding(.bottom, 4)
+        // The safe area's frame against the full screen's gives the insets; a reader that
+        // ignores the safe area reports none of its own.
+        GeometryReader { safeProxy in
+            GeometryReader { proxy in
+                let safeFrame = safeProxy.frame(in: .global)
+                let fullFrame = proxy.frame(in: .global)
+                let layout = ViewerChromeLayout(
+                    size: proxy.size,
+                    safeArea: .init(top: max(0, safeFrame.minY - fullFrame.minY),
+                                    leading: max(0, safeFrame.minX - fullFrame.minX),
+                                    bottom: max(0, fullFrame.maxY - safeFrame.maxY),
+                                    trailing: max(0, fullFrame.maxX - safeFrame.maxX)),
+                    actionsOnTop: actionsOnTop)
+                content(layout, size: proxy.size)
+            }
+            .ignoresSafeArea()
         }
     }
 
-    private var topBar: some View {
-        GlassEffectContainer {
+    private func content(_ layout: ViewerChromeLayout, size: CGSize) -> some View {
+            ZStack(alignment: .top) {
+                bands(layout)
+                    .opacity(barsOpacity)
+
+                topRow(layout)
+                    .frame(height: ViewerChromeLayout.topRowHeight)
+                    .padding(.horizontal, layout.topRowSideMargin)
+                    .padding(.top, layout.topRowMinY)
+                    .opacity(barsOpacity)
+                    .allowsHitTesting(infoProgress < 0.5)
+                    .accessibilityHidden(infoProgress >= 0.5)
+
+                floatingControls(layout)
+                    .opacity(barsOpacity)
+                    .allowsHitTesting(infoProgress < 0.5)
+                    .accessibilityHidden(infoProgress >= 0.5)
+
+                if let buttonRowMaxY = layout.buttonRowMaxY {
+                    ViewerToolbarRow(model: model, actions: actions)
+                        .dismissFade(.bars, model.dismissal)
+                        .padding(.leading, layout.buttonRowInsets.leading)
+                        .padding(.trailing, layout.buttonRowInsets.trailing)
+                        .padding(.top, buttonRowMaxY - ViewerChromeLayout.buttonRowHeight)
+                }
+            }
+            .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    /// Solid strips in the viewer's background colour behind the top row and the button
+    /// row, each with a hairline where it meets the media.
+    private func bands(_ layout: ViewerChromeLayout) -> some View {
+        ZStack(alignment: .top) {
+            ViewerBand(hairlineEdge: .bottom)
+                .frame(height: layout.topBandHeight)
+            if let minY = layout.bottomBandMinY {
+                ViewerBand(hairlineEdge: .top)
+                    .frame(height: layout.bottomBandHeight)
+                    .padding(.top, minY)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    /// The video controls and the filmstrip, over the media just above the bottom band.
+    private func floatingControls(_ layout: ViewerChromeLayout) -> some View {
+        ZStack(alignment: .top) {
+            if let playback = videoPlayback {
+                VideoTransportCapsule(playback: playback, onToggleMute: { model.toggleMuted() })
+                    .frame(maxWidth: 700)
+                    .frame(maxWidth: .infinity)
+                    .padding(.leading, layout.videoControlsInsets.leading)
+                    .padding(.trailing, layout.videoControlsInsets.trailing)
+                    .padding(.top, layout.videoControlsMinY)
+                    .dismissFade(.bars, model.dismissal)
+            }
+            FilmstripView(model: model)
+                .padding(.top, layout.filmstripMinY)
+                .dismissFade(.filmstrip(fadesWithBars: Self.filmstripFadesWithBars), model.dismissal)
+        }
+    }
+
+    @ViewBuilder
+    private func topRow(_ layout: ViewerChromeLayout) -> some View {
+        GlassEffectContainer(spacing: 12) {
             HStack(spacing: 12) {
                 Button(action: onClose) {
                     Image(systemName: "chevron.backward")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 30, height: 30)
                 }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
                 .accessibilityLabel("Close")
+
+                if layout.actionsOnTop, let leading = actions.leading {
+                    ViewerToolbarRow.circleButton(leading, model: model, size: ViewerChromeLayout.topRowHeight)
+                }
 
                 Spacer(minLength: 0)
 
-                if !actions.menu.isEmpty, let item = model.currentItem {
-                    Menu {
-                        ForEach(actions.menu) { action in
-                            Button(role: action.role) {
-                                action.perform(item)
-                            } label: {
-                                Label(action.title, systemImage: action.systemImage)
-                            }
-                            .disabled(!action.isEnabled(item))
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 30, height: 30)
-                    }
-                    .accessibilityLabel("More")
+                if layout.actionsOnTop {
+                    ViewerToolbarRow(model: model, actions: actions, onTop: true)
+                } else if !actions.menu.isEmpty {
+                    ViewerMenuButton(model: model, actions: actions)
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
                 }
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
+            .frame(maxHeight: .infinity)
             .overlay {
                 if let item = model.currentItem {
                     ViewerTitle(date: item.date)
                         .padding(.horizontal, 18)
-                        .padding(.vertical, 6)
-                        // Photos' pill is about twice as wide as its text needs.
                         .frame(minWidth: 160)
+                        .frame(maxHeight: .infinity)
                         .glassEffect(.regular, in: .capsule)
                         .padding(.horizontal, 58)
                 }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 6)
+    }
+}
+
+/// A strip in the viewer's own background colour (white in light mode, black in dark),
+/// with a 1 px hairline on the edge that meets the media, as Photos draws its bars.
+private struct ViewerBand: View {
+    let hairlineEdge: VerticalEdge
+
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(.background)
+            .overlay(alignment: hairlineEdge == .top ? .top : .bottom) {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.1))
+                    .frame(height: 1 / displayScale)
+            }
+    }
+}
+
+/// The ⋯ menu of the presenter's extra actions.
+private struct ViewerMenuButton: View {
+    let model: ViewerModel
+    let actions: ViewerActions
+    var width: CGFloat = 30
+
+    var body: some View {
+        if let item = model.currentItem {
+            Menu {
+                ForEach(actions.menu) { action in
+                    Button(role: action.role) {
+                        action.perform(item)
+                    } label: {
+                        Label(action.title, systemImage: action.systemImage)
+                    }
+                    .disabled(!action.isEnabled(item))
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 17, weight: .semibold))
+                    .frame(width: width, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("More")
+        }
     }
 }
 
 /// Photos' bottom row: a glass circle on the left, a glass capsule of buttons in the
 /// middle (Info, then any extra centre actions), a glass circle on the right. Stays on
 /// screen while the stacked info is shown: it holds the way back out.
+///
+/// With `onTop` (landscape, iPad) it is the capsule at the right of the top row
+/// instead: the centre actions, Info, the trailing action and the ⋯ menu.
 struct ViewerToolbarRow: View {
     let model: ViewerModel
     let actions: ViewerActions
+    var onTop = false
 
-    private static let height: CGFloat = 48
+    private static let height: CGFloat = ViewerChromeLayout.buttonRowHeight
 
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 0) {
-                slot(actions.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                centerGroup
-                slot(actions.trailing)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+        if onTop {
+            topCapsule
+        } else {
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 0) {
+                    slot(actions.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    centerGroup
+                    slot(actions.trailing)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         }
-        .padding(.horizontal, 18)
     }
 
     @ViewBuilder
     private func slot(_ action: ViewerAction?) -> some View {
-        if let action, let item = model.currentItem {
+        if let action {
+            Self.circleButton(action, model: model, size: Self.height)
+        }
+    }
+
+    @ViewBuilder
+    static func circleButton(_ action: ViewerAction, model: ViewerModel, size: CGFloat) -> some View {
+        if let item = model.currentItem {
             Button(role: action.role) {
                 action.perform(item)
             } label: {
                 Image(systemName: action.systemImage)
-                    .font(.system(size: 19))
-                    .frame(width: Self.height, height: Self.height)
+                    .font(.system(size: size > 44 ? 19 : 17))
+                    .frame(width: size, height: size)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -161,36 +301,60 @@ struct ViewerToolbarRow: View {
         }
     }
 
+    private var infoButton: some View {
+        Button {
+            withAnimation(.interpolatingSpring(ViewerModel.infoSpring)) { model.showInfo.toggle() }
+        } label: {
+            Image(systemName: model.showInfo ? "info.circle.fill" : "info.circle")
+                .font(.system(size: 19))
+                .contentTransition(.symbolEffect(.replace))
+                .frame(width: Self.height + 4, height: Self.height)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("Info")
+        .accessibilityValue(model.showInfo ? "Shown" : "Hidden")
+    }
+
+    @ViewBuilder
+    private func plainButtons(_ list: [ViewerAction]) -> some View {
+        if let item = model.currentItem {
+            ForEach(list) { action in
+                Button(role: action.role) {
+                    action.perform(item)
+                } label: {
+                    Image(systemName: action.systemImage)
+                        .font(.system(size: 19))
+                        .frame(width: Self.height + 4, height: Self.height)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!action.isEnabled(item))
+                .accessibilityLabel(action.title)
+            }
+        }
+    }
+
     private var centerGroup: some View {
         HStack(spacing: 0) {
-            Button {
-                withAnimation(.interpolatingSpring(ViewerModel.infoSpring)) { model.showInfo.toggle() }
-            } label: {
-                Image(systemName: model.showInfo ? "info.circle.fill" : "info.circle")
-                    .font(.system(size: 19))
-                    .contentTransition(.symbolEffect(.replace))
-                    .frame(width: Self.height + 4, height: Self.height)
-                    .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Info")
-            .accessibilityValue(model.showInfo ? "Shown" : "Hidden")
+            infoButton
+            plainButtons(actions.center)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 4)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
 
-            if let item = model.currentItem {
-                ForEach(actions.center) { action in
-                    Button(role: action.role) {
-                        action.perform(item)
-                    } label: {
-                        Image(systemName: action.systemImage)
-                            .font(.system(size: 19))
-                            .frame(width: Self.height + 4, height: Self.height)
-                            .contentShape(Rectangle())
-                    }
-                    .disabled(!action.isEnabled(item))
-                    .accessibilityLabel(action.title)
-                }
+    /// As in Photos' landscape top row: Adjust, Info, Delete, ⋯ in one capsule.
+    private var topCapsule: some View {
+        HStack(spacing: 0) {
+            plainButtons(actions.center)
+            infoButton
+            plainButtons(actions.trailing.map { [$0] } ?? [])
+            if !actions.menu.isEmpty {
+                ViewerMenuButton(model: model, actions: actions, width: Self.height + 4)
             }
         }
         .buttonStyle(.plain)
+        .frame(height: ViewerChromeLayout.topRowHeight)
         .padding(.horizontal, 4)
         .glassEffect(.regular.interactive(), in: .capsule)
     }
@@ -273,20 +437,11 @@ struct ViewerTitle: View {
     }
 }
 
-/// Video transport and filmstrip. Floating over the media on iOS, as in Photos; a strip
-/// with the position below the media on the Mac, so a fitted photo is never partly covered.
+#if os(macOS)
+/// Video transport, filmstrip and position, in a strip below the media, so a fitted photo
+/// is never partly covered. (On iOS `ViewerChrome` floats these over the media.)
 struct ViewerBottomBar: View {
     let model: ViewerModel
-
-    /// Swiping the viewer down takes the filmstrip away first on an iPhone; on an iPad
-    /// it goes with the rest of the bars.
-    private static var filmstripFadesWithBars: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .pad
-        #else
-        true
-        #endif
-    }
 
     private var videoPlayback: VideoPlayback? {
         guard model.currentItem?.kind == .video, let playback = model.playback, !playback.failed else { return nil }
@@ -294,18 +449,6 @@ struct ViewerBottomBar: View {
     }
 
     var body: some View {
-        #if os(iOS)
-        VStack(spacing: 12) {
-            if let playback = videoPlayback {
-                VideoTransportCapsule(playback: playback, onToggleMute: { model.toggleMuted() })
-                    .padding(.horizontal, 18)
-                    .frame(maxWidth: 560)
-                    .dismissFade(.bars, model.dismissal)
-            }
-            FilmstripView(model: model)
-                .dismissFade(.filmstrip(fadesWithBars: Self.filmstripFadesWithBars), model.dismissal)
-        }
-        #else
         VStack(spacing: 6) {
             if let playback = videoPlayback {
                 VideoTransportBar(playback: playback, onToggleMute: { model.toggleMuted() })
@@ -313,7 +456,7 @@ struct ViewerBottomBar: View {
                     .frame(maxWidth: 640)
             }
             FilmstripView(model: model)
-                .dismissFade(.filmstrip(fadesWithBars: Self.filmstripFadesWithBars), model.dismissal)
+                .dismissFade(.filmstrip(fadesWithBars: true), model.dismissal)
             Text(ViewerFormat.position(index: model.index, count: model.count))
                 .font(.caption2)
                 .monospacedDigit()
@@ -323,9 +466,9 @@ struct ViewerBottomBar: View {
         .padding(.top, 8)
         .padding(.bottom, 6)
         .background(.bar)
-        #endif
     }
 }
+#endif
 
 #if os(iOS)
 /// Photos' video controls: a floating glass capsule with a monochrome play / pause glyph,
@@ -381,7 +524,7 @@ struct VideoTransportCapsule: View {
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)
-        .frame(height: 44)
+        .frame(height: ViewerChromeLayout.videoControlsHeight)
         .glassEffect(.regular, in: .capsule)
         .animation(.easeOut(duration: 0.15), value: isScrubbing)
     }

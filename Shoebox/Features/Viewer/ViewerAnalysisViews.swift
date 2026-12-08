@@ -96,9 +96,14 @@ class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
         // The pages ignore the safe area, so the window's insets are the ones that count,
         // less however much of the window this view leaves uncovered on each side.
         let safe = window.safeAreaInsets
-        let windowClearance = ViewerImageAnalysisRules.liveTextClearance(
+        let traits = window.traitCollection
+        let layout = ViewerChromeLayout(
+            size: window.bounds.size,
             safeArea: .init(top: safe.top, leading: safe.left, bottom: safe.bottom, trailing: safe.right),
-            hasVideoTransport: hasVideoTransport)
+            actionsOnTop: ViewerChromeLayout.actionsOnTop(regularWidth: traits.horizontalSizeClass == .regular,
+                                                          compactHeight: traits.verticalSizeClass == .compact))
+        let windowClearance = ViewerImageAnalysisRules.liveTextClearance(layout: layout,
+                                                                         hasVideoTransport: hasVideoTransport)
         let frameInWindow = convert(bounds, to: window)
         let clearance = ViewerImageAnalysisRules.Insets(
             top: windowClearance.top - frameInWindow.minY,
