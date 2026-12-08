@@ -1,4 +1,5 @@
 import SwiftUI
+import VisionKit
 
 /// One page of the pager: a photo or a video.
 struct ViewerPage: View {
@@ -23,6 +24,11 @@ struct PhotoPageView: View {
     @State private var loader = PhotoLoader()
     @State private var viewSize: CGSize = .zero
     @State private var wantsFullResolution = false
+    /// Live Text / subject analysis of the bitmap on screen (current page only).
+    @State private var analysis: ImageAnalysis?
+    #if os(macOS)
+    @Environment(\.mediaActions) private var mediaActions
+    #endif
 
     private struct LoadKey: Hashable {
         var pixelBucket: Int
@@ -39,6 +45,19 @@ struct PhotoPageView: View {
                        isReachable: library.status(of: item.sourceID) != .disconnected)
     }
 
+    private struct AnalysisKey: Hashable {
+        var mayAnalyze: Bool
+        /// Bumps when an edit is saved or reverted: the picture to analyse changed.
+        var editRevision: Int
+    }
+
+    private var analysisKey: AnalysisKey {
+        AnalysisKey(mayAnalyze: ViewerImageAnalysisRules.mayAnalyzePhoto(isSupported: ViewerImageAnalyzer.isSupported,
+                                                                         isCurrent: isCurrent,
+                                                                         hasDecodedImage: loader.fullPixelSize != nil),
+                    editRevision: EditActivity.shared.revision)
+    }
+
     var body: some View {
         ZStack {
             switch loader.phase {
@@ -48,13 +67,7 @@ struct PhotoPageView: View {
                 ViewerPlaceholder(kind: .unreadable, filename: item.filename)
             case .loading, .loaded:
                 if let image = loader.image {
-                    ZoomableImageView(
-                        image: image,
-                        fullPixelSize: loader.fullPixelSize,
-                        isCurrent: isCurrent,
-                        onSingleTap: { model.toggleChrome() },
-                        onZoomChange: { scale in zoomChanged(scale) }
-                    )
+                    zoomableImage(image)
                     .accessibilityElement()
                     .accessibilityLabel("Photo, \(item.filename)")
                     .accessibilityValue(item.date.formatted(date: .long, time: .shortened))
@@ -77,6 +90,42 @@ struct PhotoPageView: View {
             // Paging away resets zoom (the zoom view does that itself) and releases the full-size bitmap.
             if !current { wantsFullResolution = false }
         }
+        .task(id: analysisKey) {
+            // Paging away (or an edit) cancels this and drops the old analysis.
+            analysis = nil
+            guard analysisKey.mayAnalyze else { return }
+            try? await Task.sleep(for: ViewerImageAnalysisRules.settleDelay)
+            guard !Task.isCancelled, let image = loader.image else { return }
+            let result = try? await ViewerImageAnalyzer.analyze(image)
+            if !Task.isCancelled { analysis = result }
+        }
+    }
+
+    private func zoomableImage(_ image: CGImage) -> ZoomableImageView {
+        #if os(iOS)
+        ZoomableImageView(
+            image: image,
+            fullPixelSize: loader.fullPixelSize,
+            isCurrent: isCurrent,
+            analysis: analysis,
+            showsLiveTextButton: ViewerImageAnalysisRules.showsLiveTextButton(
+                chromeVisible: model.chromeVisible, infoShown: model.showInfo || model.infoProgress > 0,
+                isDismissing: model.dismissal.isActive),
+            viewerGestures: { [model] in model.analysisGestureContext },
+            onSingleTap: { model.toggleChrome() },
+            onZoomChange: { scale in zoomChanged(scale) }
+        )
+        #else
+        ZoomableImageView(
+            image: image,
+            fullPixelSize: loader.fullPixelSize,
+            isCurrent: isCurrent,
+            analysis: analysis,
+            menuActions: ViewerMediaMenu.make(item: item, library: library, actions: mediaActions),
+            onSingleTap: { model.toggleChrome() },
+            onZoomChange: { scale in zoomChanged(scale) }
+        )
+        #endif
     }
 
     private func zoomChanged(_ scale: CGFloat) {
@@ -95,6 +144,11 @@ struct VideoPageView: View {
     @Environment(ViewerModel.self) private var model
     @State private var poster: CGImage?
     @State private var isUnavailable = false
+    /// The paused frame and its Live Text / subject analysis; dropped as soon as playback resumes.
+    @State private var frameAnalysis: (analysis: ImageAnalysis, size: CGSize)?
+    #if os(macOS)
+    @Environment(\.mediaActions) private var mediaActions
+    #endif
     /// Bumped to rebuild the player after it was released for an eject that did not happen.
     @State private var reloadToken = 0
 
@@ -117,6 +171,20 @@ struct VideoPageView: View {
         return playback
     }
 
+    private struct FrameKey: Hashable {
+        var mayAnalyze: Bool
+        /// Where the video stands, to the millisecond: a seek while paused is a new frame.
+        var time: Int
+    }
+
+    private var frameKey: FrameKey {
+        guard let playback else { return FrameKey(mayAnalyze: false, time: 0) }
+        let may = ViewerImageAnalysisRules.mayAnalyzeVideoFrame(
+            isSupported: ViewerImageAnalyzer.isSupported, isCurrent: isCurrent, isPlaying: playback.isPlaying,
+            isScrubbing: playback.isScrubbing, hasStarted: playback.hasStarted, failed: playback.failed)
+        return FrameKey(mayAnalyze: may, time: may ? Int((playback.currentTime * 1000).rounded()) : 0)
+    }
+
     var body: some View {
         ZStack {
             if isUnavailable {
@@ -134,11 +202,22 @@ struct VideoPageView: View {
                     PlayerLayerView(player: playback.player)
                         .opacity(playback.hasStarted ? 1 : 0)
                 }
+                frameAnalysisOverlay
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { model.toggleChrome() }
+        .task(id: frameKey) {
+            // Playing again, scrubbing, paging away: the frame's analysis goes at once.
+            frameAnalysis = nil
+            guard frameKey.mayAnalyze, let playback else { return }
+            try? await Task.sleep(for: ViewerImageAnalysisRules.settleDelay)
+            guard !Task.isCancelled, let frame = await playback.currentFrame(), !Task.isCancelled else { return }
+            let result = try? await ViewerImageAnalyzer.analyze(frame)
+            guard !Task.isCancelled, let result else { return }
+            frameAnalysis = (result, CGSize(width: frame.width, height: frame.height))
+        }
         .accessibilityElement()
         .accessibilityLabel("Video, \(item.filename)")
         .accessibilityValue(item.date.formatted(date: .long, time: .shortened))
@@ -169,6 +248,32 @@ struct VideoPageView: View {
                 if !Task.isCancelled { poster = image }
             }
         }
+    }
+}
+
+extension VideoPageView {
+    @ViewBuilder
+    private var frameAnalysisOverlay: some View {
+        #if os(iOS)
+        if let frameAnalysis, playback != nil {
+            VideoFrameAnalysisOverlay(
+                analysis: frameAnalysis.analysis,
+                videoSize: frameAnalysis.size,
+                showsLiveTextButton: ViewerImageAnalysisRules.showsLiveTextButton(
+                    chromeVisible: model.chromeVisible, infoShown: model.showInfo || model.infoProgress > 0,
+                    isDismissing: model.dismissal.isActive),
+                hasVideoTransport: true,
+                viewerGestures: { [model] in model.analysisGestureContext },
+                onSingleTap: { model.toggleChrome() })
+        }
+        #else
+        // Always there on the Mac: it carries the right-click menu, and Live Text once paused.
+        VideoFrameAnalysisOverlay(
+            analysis: frameAnalysis?.analysis,
+            videoSize: frameAnalysis?.size ?? poster.map { CGSize(width: $0.width, height: $0.height) } ?? .zero,
+            menuActions: ViewerMediaMenu.make(item: item, library: library, actions: mediaActions),
+            onSingleTap: { model.toggleChrome() })
+        #endif
     }
 }
 

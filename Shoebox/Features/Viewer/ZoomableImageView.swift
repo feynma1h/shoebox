@@ -8,21 +8,32 @@ import SwiftUI
 
 #if os(iOS)
 import UIKit
+import VisionKit
 
 struct ZoomableImageView: UIViewRepresentable {
     let image: CGImage
     var fullPixelSize: CGSize?
     var isCurrent: Bool
+    /// Live Text / subject analysis of `image`; nil until the page has settled.
+    var analysis: ImageAnalysis?
+    /// Whether the Live Text button may show (it hides with the chrome and under the info).
+    var showsLiveTextButton = false
+    /// What the viewer's own gestures are doing, read when a press could start a lift.
+    var viewerGestures: () -> ViewerAnalysisGestureContext = { ViewerAnalysisGestureContext() }
     var onSingleTap: () -> Void
     var onZoomChange: (CGFloat) -> Void
 
-    func makeUIView(context: Context) -> ZoomingScrollView { ZoomingScrollView() }
+    func makeUIView(context: Context) -> ZoomingImageContainer { ZoomingImageContainer() }
 
-    func updateUIView(_ view: ZoomingScrollView, context: Context) {
+    func updateUIView(_ container: ZoomingImageContainer, context: Context) {
+        let view = container.scrollView
         view.onSingleTap = onSingleTap
         view.onZoomChange = onZoomChange
         view.display(image, fullPixelSize: fullPixelSize ?? CGSize(width: image.width, height: image.height))
         if !isCurrent { view.resetZoom() }
+        container.viewerGestures = viewerGestures
+        container.setAnalysis(isCurrent ? analysis : nil)
+        container.setLiveTextButtonVisible(showsLiveTextButton)
         #if DEBUG
         if isCurrent, let delay = DebugHooks.zoomAfter, !context.coordinator.didScheduleZoom {
             context.coordinator.didScheduleZoom = true
@@ -41,9 +52,51 @@ struct ZoomableImageView: UIViewRepresentable {
     #endif
 }
 
+/// Holds the zooming scroll view and, when the device supports it, the Live Text /
+/// subject-lifting interaction. The interaction sits on this still container rather than
+/// on the scrolling or zooming views, so the Live Text button stays put at the bottom
+/// right of the screen while the photo moves; `contentsRect(for:)` follows the photo.
+final class ZoomingImageContainer: AnalysisInteractionHostView {
+    let scrollView = ZoomingScrollView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        scrollView.frame = bounds
+        scrollView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(scrollView)
+        scrollView.onContentGeometryChange = { [weak self] in self?.contentGeometryDidChange() }
+        scrollView.tapTogglesChrome = { [weak self] point in
+            guard let self else { return true }
+            return self.tapTogglesChrome(at: self.convert(point, from: self.scrollView))
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var contentRectInSelf: CGRect? {
+        scrollView.imageRects.map { convert($0.visible, from: scrollView) }
+    }
+
+    override var mediaTouchView: UIView? { scrollView }
+
+    override func localGestureState() -> ViewerImageAnalysisRules.GestureState {
+        var state = super.localGestureState()
+        state.isZooming = scrollView.isZooming
+        state.isZoomBouncing = scrollView.isZoomBouncing
+        state.isFrozen = scrollView.isFrozen
+        return state
+    }
+}
+
 final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     var onSingleTap: () -> Void = {}
     var onZoomChange: (CGFloat) -> Void = { _ in }
+    /// The photo moved or changed size on screen (zoom, pan, relayout).
+    var onContentGeometryChange: () -> Void = {}
+    /// Asked before a single tap toggles the chrome, with the tap in this view's coordinates.
+    var tapTogglesChrome: (CGPoint) -> Bool = { _ in true }
 
     private let imageView = UIImageView()
     private var image: CGImage?
@@ -68,11 +121,18 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap))
         doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = tapCoordination
         addGestureRecognizer(doubleTap)
         let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
         singleTap.require(toFail: doubleTap)
+        singleTap.delegate = tapCoordination
         addGestureRecognizer(singleTap)
     }
+
+    /// The Live Text interaction on the container has tap recognisers of its own, which
+    /// would otherwise keep these from firing; `tapTogglesChrome` sorts out which taps
+    /// were meant for it.
+    private let tapCoordination = SimultaneousWithAncestorsDelegate()
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -102,6 +162,8 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         super.layoutSubviews()
         if bounds.size != laidOutBoundsSize { relayout(resettingZoom: false) }
         centerContent()
+        // Scrolling lays the view out on every frame, so this also follows panning.
+        onContentGeometryChange()
     }
 
     /// Re-fits the image to the current bounds, preserving zoom and the centred point when zoomed in.
@@ -196,13 +258,19 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
         centerContent()
+        onContentGeometryChange()
         if !isAdjusting { onZoomChange(zoomScale) }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        onContentGeometryChange()
     }
 
     // MARK: Gestures
 
-    @objc private func handleSingleTap() {
-        if !isFrozen { onSingleTap() }
+    @objc private func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
+        guard !isFrozen, tapTogglesChrome(recognizer.location(in: self)) else { return }
+        onSingleTap()
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
@@ -228,13 +296,27 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     #endif
 }
 
+/// Lets a view's recognisers run alongside those of the views around it (not its own).
+final class SimultaneousWithAncestorsDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        guard let view = gestureRecognizer.view, let otherView = other.view else { return false }
+        return otherView !== view && view.isDescendant(of: otherView)
+    }
+}
+
 #elseif os(macOS)
 import AppKit
+import VisionKit
 
 struct ZoomableImageView: NSViewRepresentable {
     let image: CGImage
     var fullPixelSize: CGSize?
     var isCurrent: Bool
+    /// Live Text / subject analysis of `image`; nil until the page has settled.
+    var analysis: ImageAnalysis?
+    /// Shoebox's own items for the right-click menu.
+    var menuActions: ViewerMediaMenu?
     var onSingleTap: () -> Void
     var onZoomChange: (CGFloat) -> Void
 
@@ -245,6 +327,12 @@ struct ZoomableImageView: NSViewRepresentable {
         view.onZoomChange = onZoomChange
         view.display(image, fullPixelSize: fullPixelSize ?? CGSize(width: image.width, height: image.height))
         if !isCurrent { view.resetZoom() }
+        view.analysisController.menuActions = menuActions
+        view.analysisController.setAnalysis(isCurrent ? analysis : nil)
+    }
+
+    static func dismantleNSView(_ view: ZoomingScrollView, coordinator: ()) {
+        view.analysisController.setAnalysis(nil)
     }
 }
 
@@ -288,6 +376,25 @@ final class ZoomingScrollView: NSScrollView {
     private var pendingSingleClick: Task<Void, Never>?
     private var dragOrigin: (window: NSPoint, clip: NSPoint)?
     private var didDrag = false
+    private var isMagnifying = false
+    private var overlayOwnsClick = false
+
+    /// The Live Text / subject-lifting overlay and the right-click menu.
+    private(set) lazy var analysisController: AnalysisOverlayController = {
+        let controller = AnalysisOverlayController(host: self)
+        controller.contentRect = { [weak self] in
+            guard let self else { return nil }
+            let frame = self.imageView.frame
+            guard frame.width > 0, frame.height > 0 else { return nil }
+            return self.convert(frame, from: self.documentView)
+        }
+        // Not mid-pinch or mid-drag: those keep the mouse.
+        controller.mayBegin = { [weak self] in
+            guard let self else { return false }
+            return !self.isMagnifying && self.dragOrigin == nil
+        }
+        return controller
+    }()
 
     init() {
         super.init(frame: .zero)
@@ -334,7 +441,21 @@ final class ZoomingScrollView: NSScrollView {
     override func layout() {
         super.layout()
         if bounds.size != laidOutSize { relayout() }
+        analysisController.contentGeometryDidChange()
     }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        analysisController.contentGeometryDidChange()
+    }
+
+    /// Called for every scroll and magnification change: the overlay follows the photo.
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        analysisController.contentGeometryDidChange()
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { analysisController.fallbackMenu() }
 
     private func relayout() {
         guard bounds.width > 0, bounds.height > 0, bitmapSize.width > 0, bitmapSize.height > 0 else { return }
@@ -381,6 +502,7 @@ final class ZoomingScrollView: NSScrollView {
     // MARK: Events
 
     override func magnify(with event: NSEvent) {
+        isMagnifying = !(event.phase == .ended || event.phase == .cancelled)
         super.magnify(with: event)
         onZoomChange(magnification)
     }
@@ -390,6 +512,12 @@ final class ZoomingScrollView: NSScrollView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        // A click for the Live Text layer (its button, text, a link) is the overlay's alone.
+        overlayOwnsClick = analysisController.ownsMouseDown(at: event.locationInWindow)
+        guard !overlayOwnsClick else {
+            dragOrigin = nil
+            return
+        }
         // Swallow so the drag and mouseUp arrive here; clicks are interpreted on release.
         dragOrigin = (event.locationInWindow, contentView.bounds.origin)
         didDrag = false
@@ -414,7 +542,7 @@ final class ZoomingScrollView: NSScrollView {
         dragOrigin = nil
         pendingSingleClick?.cancel()
         pendingSingleClick = nil
-        guard !didDrag else { return }
+        guard !didDrag, !overlayOwnsClick else { return }
         if event.clickCount == 2 {
             toggleZoom(at: event.locationInWindow)
         } else if event.clickCount == 1 {

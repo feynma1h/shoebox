@@ -129,6 +129,11 @@ struct ViewerPager: UIViewControllerRepresentable {
             let velocity = pan.velocity(in: pan.view)
             DebugHooks.trace("pan asks to begin, velocity=\(velocity) touches=\(pan.numberOfTouches)")
             guard abs(velocity.y) > abs(velocity.x) * 1.5 else { return false }
+            if currentPageView?.firstDescendant(of: AnalysisInteractionHostView.self)?.isAnalysisGestureActive == true {
+                // A press is lifting a subject or selecting text: the drag belongs to it.
+                DebugHooks.trace("pan refused: Live Text / subject interaction in progress")
+                return false
+            }
             if velocity.y > 0 {
                 if model.showInfo {
                     verticalPan = .hideInfo
