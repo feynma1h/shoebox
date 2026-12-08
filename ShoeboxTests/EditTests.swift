@@ -200,14 +200,33 @@ struct EditStoreTests {
         #expect(store.recipe(for: item) == nil)
     }
 
-    @Test func videosAreNeverEdited() throws {
+    @Test func videosKeepTheirTrim() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
-        let store = EditStore(directory: fixture.storage.appending(path: "Edits"))
+        let directory = fixture.storage.appending(path: "Edits")
+        let store = EditStore(directory: directory)
         let video = MediaItem(sourceID: UUID(), relativePath: "clip.mov", kind: .video, fileSize: 10,
-                              date: .distantPast, modificationDate: .distantPast)
-        store.save(sampleRecipe(), for: video)
-        #expect(store.recipe(for: video) == nil)
+                              date: .distantPast, modificationDate: .distantPast, duration: 12)
+        #expect(store.trim(for: video) == nil)
+        #expect(store.playbackDuration(of: video) == 12)
+
+        var recipe = EditRecipe()
+        recipe.trim = VideoTrim(start: 2, end: 7.5)
+        store.save(recipe, for: video)
+        #expect(store.trim(for: video) == VideoTrim(start: 2, end: 7.5))
+        #expect(store.playbackDuration(of: video) == 5.5)
+        await store.flush()
+        #expect(EditStore(directory: directory).trim(for: video) == VideoTrim(start: 2, end: 7.5))
+
+        // A trim stored past the end of the file counts only what is there.
+        recipe.trim = VideoTrim(start: 10, end: 40)
+        store.save(recipe, for: video)
+        #expect(store.playbackDuration(of: video) == 2)
+
+        // A photo never has a trim.
+        let photo = makeItem()
+        store.save(recipe, for: photo)
+        #expect(store.trim(for: photo) == nil)
     }
 
     @Test func waitForChangeResumesOnSave() async throws {
@@ -433,5 +452,241 @@ struct EditGeometryTests {
         let contrast = LightCurve(contrast: 1, brightness: 0, blackPoint: 0, highlightLift: 0)
         #expect(contrast.value(at: 0.25) < 0.25 && contrast.value(at: 0.75) > 0.75)
         #expect(contrast.value(at: 0) == 0 && contrast.value(at: 1) == 1)
+    }
+}
+
+// MARK: - Switching adjustments off
+
+struct EditToggleTests {
+    @Test func aSwitchedOffAdjustmentKeepsItsValueButDoesNotRender() throws {
+        let image = TestImage.gradient()
+        var recipe = EditRecipe()
+        recipe[.exposure] = 0.71
+        let on = try #require(EditRenderer.render(image, recipe: recipe))
+
+        recipe.toggleEnabled(.exposure)
+        #expect(!recipe.isEnabled(.exposure))
+        #expect(recipe[.exposure] == 0.71)
+        #expect(recipe.effective(.exposure) == 0)
+        #expect(!recipe.hasColorChanges)
+        #expect(recipe.isIdentity)
+        #expect(!recipe.isEmpty) // kept, so it can be switched back on
+        let off = try #require(EditRenderer.render(image, recipe: recipe))
+        #expect(TestImage.pixels(off) == TestImage.pixels(image))
+
+        recipe.toggleEnabled(.exposure)
+        #expect(recipe.isEnabled(.exposure))
+        let again = try #require(EditRenderer.render(image, recipe: recipe))
+        #expect(TestImage.pixels(again) == TestImage.pixels(on))
+    }
+
+    @Test func onlySetAdjustmentsSwitchOffAndZeroForgetsTheFlag() {
+        var recipe = EditRecipe()
+        recipe.toggleEnabled(.contrast)
+        #expect(recipe.isEnabled(.contrast)) // nothing to switch off at 0
+        recipe[.contrast] = 0.3
+        recipe.toggleEnabled(.contrast)
+        #expect(!recipe.isEnabled(.contrast))
+        recipe[.contrast] = 0
+        #expect(recipe.isEnabled(.contrast))
+        #expect(recipe.isEmpty)
+    }
+
+    @Test func autoSwitchedOffKeepsItsStrength() throws {
+        let image = TestImage.gradient()
+        var recipe = EditRecipe()
+        recipe.auto = EditRenderer.autoEnhancement(for: image)
+        recipe.autoIntensity = 0.6
+        recipe.autoDisabled = true
+        #expect(!recipe.isAutoActive)
+        #expect(!recipe.isEmpty)
+        let off = try #require(EditRenderer.render(image, recipe: recipe))
+        #expect(TestImage.pixels(off) == TestImage.pixels(image))
+        recipe.autoDisabled = false
+        #expect(recipe.isAutoActive)
+        #expect(recipe.autoIntensity == 0.6)
+    }
+
+    @Test func offFlagsRoundTripAndTheStoreKeepsThem() async throws {
+        var recipe = sampleRecipe()
+        recipe.toggleEnabled(.warmth)
+        recipe.toggleEnabled(.exposure)
+        recipe.autoDisabled = true
+        let decoded = try JSONDecoder().decode(EditRecipe.self, from: JSONEncoder().encode(recipe))
+        #expect(decoded == recipe)
+        #expect(decoded.disabledAdjustments == [.warmth, .exposure])
+        #expect(decoded.digest == recipe.digest)
+
+        // Done with everything switched off still saves the recipe (Photos keeps it, off).
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let store = EditStore(directory: fixture.storage.appending(path: "Edits"))
+        var allOff = EditRecipe()
+        allOff[.exposure] = 0.71
+        allOff.toggleEnabled(.exposure)
+        let item = makeItem()
+        store.save(allOff, for: item)
+        #expect(store.recipe(for: item) == allOff)
+    }
+
+    @Test func recipesStoredBeforeTheseFieldsDecodeAndKeepTheirFingerprint() throws {
+        // As the first editor version wrote it (sorted keys, no off flags, no trim).
+        let old = #"{"adjustments":{"exposure":0.4},"autoIntensity":1,"cropAspect":"freeform","cropPortrait":false,"filter":"vivid","filterIntensity":1,"isFlipped":false,"quarterTurns":0,"straighten":0,"version":1}"#
+        let decoded = try JSONDecoder().decode(EditRecipe.self, from: Data(old.utf8))
+        #expect(decoded[.exposure] == 0.4)
+        #expect(decoded.isEnabled(.exposure))
+        #expect(!decoded.autoDisabled)
+        #expect(decoded.trim == nil)
+        #expect(decoded.filter == .vivid)
+        // Re-encoded, it is byte for byte what was stored, so cached thumbnails stay valid.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        #expect(String(decoding: try encoder.encode(decoded), as: UTF8.self) == old)
+
+        // Unknown adjustment names from a later version are skipped, not fatal.
+        let future = try JSONDecoder().decode(EditRecipe.self, from: Data(#"{"disabledAdjustments":["exposure","someday"],"adjustments":{"exposure":0.2}}"#.utf8))
+        #expect(future.disabledAdjustments == [.exposure])
+    }
+}
+
+// MARK: - Undo history
+
+struct EditHistoryTests {
+    @Test func eachChangeIsAStepAndRedoFollowsUndo() {
+        var history = EditHistory<Int>()
+        #expect(!history.canUndo && !history.canRedo)
+        history.didChange(from: 0, to: 1)
+        history.didChange(from: 1, to: 2)
+        history.didChange(from: 2, to: 2) // no change, no step
+        #expect(history.undoStack == [0, 1])
+
+        #expect(history.undo(from: 2) == 1)
+        #expect(history.canRedo)
+        #expect(history.undo(from: 1) == 0)
+        #expect(history.undo(from: 0) == nil)
+        #expect(history.redo(from: 0) == 1)
+        #expect(history.redo(from: 1) == 2)
+        #expect(history.redo(from: 2) == nil)
+    }
+
+    @Test func aDragIsOneStep() {
+        var history = EditHistory<Double>()
+        history.beginGroup(0)
+        for tick in 1...40 { history.didChange(from: Double(tick - 1) / 100, to: Double(tick) / 100) }
+        history.endGroup(0.4)
+        #expect(history.undoStack == [0])
+        #expect(history.undo(from: 0.4) == 0)
+
+        // A drag that ends where it began leaves no step.
+        var unchanged = EditHistory<Double>()
+        unchanged.beginGroup(0.2)
+        unchanged.didChange(from: 0.2, to: 0.5)
+        unchanged.endGroup(0.2)
+        #expect(!unchanged.canUndo)
+    }
+
+    @Test func nestedGroupsMakeOneStepAndUndoClosesAnOpenGroup() {
+        var history = EditHistory<Int>()
+        history.beginGroup(0)
+        history.beginGroup(1)
+        history.endGroup(2)
+        #expect(!history.canUndo) // still inside the outer group
+        history.endGroup(3)
+        #expect(history.undoStack == [0])
+
+        history.beginGroup(3)
+        #expect(history.undo(from: 5) == 3) // the unfinished drag is undone as a whole
+        history.endGroup(3) // its late end changes nothing
+        #expect(history.undoStack == [0])
+    }
+
+    @Test func aNewChangeClearsRedo() {
+        var history = EditHistory<Int>()
+        history.didChange(from: 0, to: 1)
+        _ = history.undo(from: 1)
+        #expect(history.canRedo)
+        history.didChange(from: 0, to: 7)
+        #expect(!history.canRedo)
+        #expect(history.undo(from: 7) == 0)
+    }
+
+    @Test func historyIsBounded() {
+        var history = EditHistory<Int>(limit: 3)
+        for value in 0..<10 { history.didChange(from: value, to: value + 1) }
+        #expect(history.undoStack == [7, 8, 9])
+        history.clear()
+        #expect(!history.canUndo && !history.canRedo)
+    }
+}
+
+// MARK: - Trim
+
+struct VideoTrimTests {
+    @Test func clampingKeepsTheTrimInsideTheClip() {
+        #expect(VideoTrim(start: -3, end: 50).clamped(toDuration: 10) == VideoTrim(start: 0, end: 10))
+        #expect(VideoTrim(start: 4, end: 4.1).clamped(toDuration: 10) == VideoTrim(start: 4, end: 4.5))
+        #expect(VideoTrim(start: 9.9, end: 10).clamped(toDuration: 10) == VideoTrim(start: 9.5, end: 10))
+        #expect(VideoTrim(start: 7, end: 2).clamped(toDuration: 10) == VideoTrim(start: 7, end: 7.5))
+        // A clip shorter than the minimum keeps its whole length.
+        #expect(VideoTrim(start: 0.1, end: 0.2).clamped(toDuration: 0.3) == VideoTrim(start: 0, end: 0.3))
+        #expect(VideoTrim(start: .nan, end: .infinity).clamped(toDuration: 5) == VideoTrim(start: 0, end: 5))
+    }
+
+    @Test func fullTrimAndLength() {
+        #expect(VideoTrim.full(8).isFull(duration: 8))
+        #expect(!VideoTrim(start: 0.5, end: 8).isFull(duration: 8))
+        #expect(VideoTrim(start: 1.5, end: 4).length == 2.5)
+    }
+
+    @Test func aTrimAloneIsWorthKeepingButRendersNothing() throws {
+        var recipe = EditRecipe()
+        recipe.trim = VideoTrim(start: 1, end: 3)
+        #expect(!recipe.isEmpty)
+        #expect(recipe.isIdentity)
+        let decoded = try JSONDecoder().decode(EditRecipe.self, from: JSONEncoder().encode(recipe))
+        #expect(decoded.trim == VideoTrim(start: 1, end: 3))
+    }
+}
+
+// MARK: - Editor undo
+
+@MainActor
+struct EditorModelUndoTests {
+    @Test func aDragATapToggleAndAFilterAreOneStepEach() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        let exposure = EditorTool.adjustment(.exposure)
+        #expect(!model.canUndo)
+
+        model.beginChange()
+        for tick in 1...71 { model.setValue(Double(tick) / 100, for: exposure) }
+        model.endChange()
+        #expect(model.history.undoStack.count == 1)
+
+        model.toggle(exposure)
+        #expect(model.isOff(exposure))
+        #expect(model.value(of: exposure) == 0.71)
+
+        model.selectFilter(.mono)
+        #expect(model.history.undoStack.count == 3)
+
+        model.undo()
+        #expect(model.recipe.filter == .original)
+        model.undo() // Exposure back on, at the same value
+        #expect(!model.isOff(exposure))
+        #expect(model.value(of: exposure) == 0.71)
+        model.undo()
+        #expect(model.value(of: exposure) == 0)
+        #expect(!model.canUndo)
+        #expect(!model.hasChanges)
+
+        model.redo()
+        model.redo()
+        #expect(model.isOff(exposure))
+        model.rotateLeft() // a new step: Redo is gone
+        #expect(!model.canRedo)
+        model.undo()
+        #expect(model.recipe.quarterTurns == 0)
     }
 }

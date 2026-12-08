@@ -12,6 +12,8 @@ struct EditorRuler: View {
     var tickStep: Double
     /// Where the ruler snaps and shows its dot (0 for sliders, also 0 for straighten).
     var neutral: Double = 0
+    /// True when a drag starts, false when it ends (one Undo step per drag).
+    var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var dragStart: Double?
     @State private var snaps = 0
@@ -44,7 +46,10 @@ struct EditorRuler: View {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { drag in
-                    if dragStart == nil { dragStart = value }
+                    if dragStart == nil {
+                        dragStart = value
+                        onEditingChanged(true)
+                    }
                     guard let start = dragStart else { return }
                     var next = start - Double(drag.translation.width / pointsPerUnit)
                     next = min(max(next, range.lowerBound), range.upperBound)
@@ -52,7 +57,10 @@ struct EditorRuler: View {
                     if next == neutral, value != neutral { snaps += 1 }
                     value = next
                 }
-                .onEnded { _ in dragStart = nil }
+                .onEnded { _ in
+                    if dragStart != nil { onEditingChanged(false) }
+                    dragStart = nil
+                }
         )
         .sensoryFeedback(.selection, trigger: snaps)
         .accessibilityElement()
@@ -89,7 +97,7 @@ struct AdjustToolDial: View {
                     LazyHStack(spacing: 12) {
                         ForEach(EditorTool.all) { tool in
                             ToolButton(tool: tool, value: model.value(of: tool), isSelected: tool == self.tool,
-                                       isBusy: tool == .auto && model.isComputingAuto)
+                                       isOff: model.isOff(tool), isBusy: tool == .auto && model.isComputingAuto)
                                 .id(tool.id)
                                 .onTapGesture { tap(tool) }
                         }
@@ -111,19 +119,27 @@ struct AdjustToolDial: View {
             }
 
             EditorRuler(value: Binding(get: { model.value(of: tool) }, set: { model.setValue($0, for: tool) }),
-                        range: tool.range, pointsPerUnit: 160, tickStep: 0.05)
-                .opacity(tool == .auto && model.recipe.auto == nil ? 0.35 : 1)
-                .disabled(tool == .auto && model.recipe.auto == nil)
+                        range: tool.range, pointsPerUnit: 160, tickStep: 0.05,
+                        onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
+                .opacity(rulerIsDimmed ? 0.35 : 1)
+                .disabled(rulerIsDimmed)
         }
     }
 
+    /// Auto not applied yet, or the tool switched off: the ruler is greyed out.
+    private var rulerIsDimmed: Bool {
+        (tool == .auto && model.recipe.auto == nil) || model.isOff(tool)
+    }
+
+    /// As in Photos: a tap on the selected button switches its tool off or back on;
+    /// a tap on another one only selects it (Auto is also applied the first time).
     private func tap(_ tapped: EditorTool) {
         if tapped == tool {
-            if tapped == .auto { model.toggleAuto() }
+            withAnimation(.snappy) { model.toggle(tapped) }
         } else {
             withAnimation(.snappy) { scrolledID = tapped.id }
             model.selectedTool = tapped
-            if tapped == .auto, model.recipe.auto == nil { model.toggleAuto() }
+            if tapped == .auto, model.recipe.auto == nil { model.applyAuto() }
         }
     }
 }
@@ -135,6 +151,8 @@ struct ToolButton: View {
     let tool: EditorTool
     let value: Double
     let isSelected: Bool
+    /// Switched off: the icon dimmed instead of the value, no ring.
+    var isOff = false
     var isBusy = false
 
     private var fraction: Double {
@@ -148,7 +166,7 @@ struct ToolButton: View {
                 .fill(.white.opacity(isSelected ? 0.16 : 0.08))
             Circle()
                 .stroke(.white.opacity(isSelected ? 0.7 : 0.25), lineWidth: 1)
-            if fraction > 0 {
+            if fraction > 0, !isOff {
                 Circle()
                     .trim(from: 0, to: fraction)
                     .stroke(.yellow, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
@@ -158,13 +176,13 @@ struct ToolButton: View {
             }
             if isBusy {
                 ProgressView().controlSize(.small)
-            } else if isSelected, abs(value) > 0.004, tool != .auto {
+            } else if isSelected, abs(value) > 0.004, tool != .auto, !isOff {
                 Text("\(Int((value * 100).rounded()))")
                     .font(.system(size: 15, weight: .semibold).monospacedDigit())
             } else {
                 Image(systemName: tool.symbol)
                     .font(.system(size: 18))
-                    .foregroundStyle(tool == .auto && value > 0 ? .yellow : .white)
+                    .foregroundStyle(isOff ? .white.opacity(0.35) : tool == .auto && value > 0 ? .yellow : .white)
             }
         }
         .foregroundStyle(.white)
@@ -172,8 +190,9 @@ struct ToolButton: View {
         .contentShape(Circle())
         .accessibilityElement()
         .accessibilityLabel(tool.title)
-        .accessibilityValue(Text("\(Int((value * 100).rounded()))"))
+        .accessibilityValue(isOff ? Text("Off") : Text("\(Int((value * 100).rounded()))"))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+        .accessibilityHint(isSelected && abs(value) > 0.004 ? Text(isOff ? "Tap to switch on" : "Tap to switch off") : Text(""))
     }
 }
 
@@ -210,6 +229,11 @@ struct FilterStrip: View {
                 .contentMargins(.horizontal, max(0, (geometry.size.width - Self.tile) / 2), for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollPosition(id: $scrolledID, anchor: .center)
+                // Scrolling through the filters picks each one in turn: one Undo step per scroll.
+                .onScrollPhaseChange { old, new in
+                    if old == .idle, new != .idle { model.beginChange() }
+                    if old != .idle, new == .idle { model.endChange() }
+                }
             }
             .frame(height: Self.tile)
             .onChange(of: scrolledID) { _, id in
@@ -220,7 +244,8 @@ struct FilterStrip: View {
                 if scrolledID != filter.id { scrolledID = filter.id }
             }
 
-            EditorRuler(value: $model.recipe.filterIntensity, range: 0...1, pointsPerUnit: 240, tickStep: 0.05, neutral: 1)
+            EditorRuler(value: $model.recipe.filterIntensity, range: 0...1, pointsPerUnit: 240, tickStep: 0.05, neutral: 1,
+                        onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
                 .opacity(model.recipe.filter == .original ? 0 : 1)
                 .disabled(model.recipe.filter == .original)
         }
@@ -321,7 +346,8 @@ struct CropBottomControls: View {
                     .font(.footnote.weight(.semibold).monospacedDigit())
                     .tracking(0.8)
                     .foregroundStyle(.white.opacity(0.85))
-                EditorRuler(value: $model.recipe.straighten, range: -45...45, pointsPerUnit: 6, tickStep: 1)
+                EditorRuler(value: $model.recipe.straighten, range: -45...45, pointsPerUnit: 6, tickStep: 1,
+                            onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
             }
         }
     }
@@ -365,18 +391,20 @@ struct MacEditorSidebar: View {
     @ViewBuilder
     private var adjust: some View {
         Button {
-            model.toggleAuto()
+            model.toggle(.auto)
         } label: {
-            Label(model.recipe.auto == nil ? "Auto Enhance" : "Auto Enhance On", systemImage: "wand.and.sparkles")
+            Label(model.recipe.isAutoActive ? "Auto Enhance On" : "Auto Enhance", systemImage: "wand.and.sparkles")
                 .frame(maxWidth: .infinity)
         }
         .controlSize(.large)
-        .tint(model.recipe.auto == nil ? nil : .yellow)
+        .tint(model.recipe.isAutoActive ? .yellow : nil)
         .buttonStyle(.bordered)
+        .disabled(model.isComputingAuto)
         if model.recipe.auto != nil {
             SliderRow(title: "Auto Strength", value: Binding(get: { model.recipe.autoIntensity },
                                                               set: { model.recipe.autoIntensity = $0 }),
-                      range: 0...1, neutral: 1)
+                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled,
+                      onToggle: { model.toggle(.auto) }, onEditingChanged: editing)
         }
         ForEach(EditAdjustment.Group.allCases) { group in
             VStack(alignment: .leading, spacing: 10) {
@@ -385,11 +413,17 @@ struct MacEditorSidebar: View {
                 ForEach(group.adjustments) { adjustment in
                     SliderRow(title: adjustment.title,
                               value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
-                              range: adjustment.range, neutral: 0)
+                              range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment),
+                              onToggle: { model.toggle(.adjustment(adjustment)) }, onEditingChanged: editing)
                 }
             }
             Divider()
         }
+    }
+
+    /// A slider drag is one Undo step.
+    private func editing(_ started: Bool) {
+        if started { model.beginChange() } else { model.endChange() }
     }
 
     @ViewBuilder
@@ -407,7 +441,8 @@ struct MacEditorSidebar: View {
             }
         }
         if model.recipe.filter != .original {
-            SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1)
+            SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
+                      onEditingChanged: editing)
         }
     }
 
@@ -434,7 +469,8 @@ struct MacEditorSidebar: View {
             Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.flip() }
         }
         .buttonStyle(.bordered)
-        SliderRow(title: "Straighten", value: $model.recipe.straighten, range: -45...45, neutral: 0, scale: 1, unit: "°")
+        SliderRow(title: "Straighten", value: $model.recipe.straighten, range: -45...45, neutral: 0, scale: 1, unit: "°",
+                  onEditingChanged: editing)
         Button("Reset") { model.resetGeometry() }
             .disabled(!model.hasGeometryChanges)
     }
@@ -447,11 +483,29 @@ private struct SliderRow: View {
     let neutral: Double
     var scale: Double = 100
     var unit = ""
+    /// Switched on (Photos for Mac's checkmark); only adjustments set away from
+    /// neutral can be switched off.
+    var isOn = true
+    var onToggle: (() -> Void)?
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    private var canToggle: Bool { onToggle != nil && (abs(value - neutral) > 0.0005 || !isOn) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
+            HStack(spacing: 6) {
+                if let onToggle {
+                    Button(action: onToggle) {
+                        Image(systemName: isOn && canToggle ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(isOn && canToggle ? Color.accentColor : .secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canToggle)
+                    .accessibilityLabel(isOn ? "Switch \(title) Off" : "Switch \(title) On")
+                    .help(isOn ? "Switch off (the value is kept)" : "Switch on")
+                }
                 Text(title)
+                    .foregroundStyle(isOn ? .primary : .secondary)
                 Spacer()
                 Text("\(Int((value * scale).rounded()))\(unit)")
                     .monospacedDigit()
@@ -460,9 +514,11 @@ private struct SliderRow: View {
             .font(.callout)
             .contentShape(Rectangle())
             .onTapGesture(count: 2) { value = neutral }
-            Slider(value: $value, in: range)
+            Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
                 .controlSize(.small)
                 .accessibilityLabel(title)
+                .disabled(!isOn)
+                .opacity(isOn ? 1 : 0.4)
         }
         .help("Double-click the name to reset")
     }

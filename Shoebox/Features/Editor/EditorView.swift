@@ -160,6 +160,8 @@ struct EditorView: View {
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
                 .controlSize(.large)
+            EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                .disabled(model.state != .ready)
             Spacer()
             Menu {
                 Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
@@ -225,6 +227,8 @@ struct EditorView: View {
                 if model.canRevert {
                     Button("Revert to Original") { confirmingRevert = true }
                 }
+                EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                    .disabled(model.state != .ready)
                 Spacer()
                 Picker("Mode", selection: $model.mode) {
                     ForEach(EditorModel.Mode.allCases) { mode in

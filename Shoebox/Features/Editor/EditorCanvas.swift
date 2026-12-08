@@ -156,15 +156,20 @@ struct CropOverlay: View {
     private func drag(_ handle: EditGeometry.Handle) -> some Gesture {
         DragGesture(minimumDistance: 1)
             .onChanged { value in
-                if dragStart == nil { dragStart = crop }
+                if dragStart == nil {
+                    dragStart = crop
+                    model.beginChange()
+                }
                 guard let start = dragStart, imageRect.width > 0, imageRect.height > 0 else { return }
                 let translation = CGSize(width: value.translation.width / imageRect.width,
                                          height: value.translation.height / imageRect.height)
                 model.recipe.crop = EditGeometry.drag(start, handle: handle, by: translation, unitRatio: model.cropUnitRatio)
             }
             .onEnded { _ in
+                guard dragStart != nil else { return }
                 dragStart = nil
                 if model.recipe.crop?.isFull == true { model.recipe.crop = nil }
+                model.endChange()
             }
     }
 }

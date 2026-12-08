@@ -87,8 +87,15 @@ final class EditorModel {
     }
 
     var recipe: EditRecipe {
-        didSet { if recipe != oldValue { scheduleRender() } }
+        didSet {
+            guard recipe != oldValue else { return }
+            if !isRestoringHistory { history.didChange(from: oldValue, to: recipe) }
+            scheduleRender()
+        }
     }
+
+    /// Undo / Redo of this session; gone when the editor closes.
+    private(set) var history = EditHistory<EditRecipe>()
 
     var selectedTool: EditorTool = .auto
     /// Press and hold on the photo: show the original.
@@ -104,6 +111,7 @@ final class EditorModel {
     private(set) var filterThumbnails: [EditFilter: CGImage] = [:]
     private(set) var isComputingAuto = false
 
+    @ObservationIgnored private var isRestoringHistory = false
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
@@ -160,6 +168,30 @@ final class EditorModel {
 
     // MARK: Editing
 
+    /// Switched off with a tap on its button: shown dimmed, rendered without it, value kept.
+    func isOff(_ tool: EditorTool) -> Bool {
+        switch tool {
+        case .auto: recipe.auto != nil && recipe.autoDisabled
+        case .adjustment(let adjustment): !recipe.isEnabled(adjustment)
+        }
+    }
+
+    /// A tap on the already selected tool button, as in Photos: switches the tool off
+    /// (keeping its value) or back on. A tool at 0 has nothing to switch; Auto that was
+    /// never applied is applied.
+    func toggle(_ tool: EditorTool) {
+        switch tool {
+        case .auto:
+            if recipe.auto == nil {
+                applyAuto()
+            } else {
+                recipe.autoDisabled.toggle()
+            }
+        case .adjustment(let adjustment):
+            recipe.toggleEnabled(adjustment)
+        }
+    }
+
     func value(of tool: EditorTool) -> Double {
         switch tool {
         case .auto: recipe.auto == nil ? 0 : recipe.autoIntensity
@@ -170,18 +202,18 @@ final class EditorModel {
     func setValue(_ value: Double, for tool: EditorTool) {
         switch tool {
         case .auto:
-            if recipe.auto == nil { toggleAuto() }
+            guard recipe.auto != nil, !recipe.autoDisabled else { return }
             recipe.autoIntensity = min(max(value, 0), 1)
         case .adjustment(let adjustment):
             recipe[adjustment] = value
         }
     }
 
-    /// Auto on (asks Core Image once, then keeps its answer in the recipe) or off.
-    func toggleAuto() {
+    /// Applies Auto: asks Core Image once, then keeps its answer in the recipe, switched on.
+    /// Already applied, it is only switched (back) on.
+    func applyAuto() {
         if recipe.auto != nil {
-            recipe.auto = nil
-            recipe.autoIntensity = 1
+            recipe.autoDisabled = false
             return
         }
         guard let original, !isComputingAuto else { return }
@@ -189,14 +221,58 @@ final class EditorModel {
         Task {
             let auto = await Self.computeAuto(original)
             isComputingAuto = false
-            recipe.auto = auto
-            recipe.autoIntensity = 1
+            change {
+                recipe.auto = auto
+                recipe.autoIntensity = 1
+                recipe.autoDisabled = false
+            }
         }
     }
 
     func selectFilter(_ filter: EditFilter) {
-        if recipe.filter != filter { recipe.filterIntensity = 1 }
-        recipe.filter = filter
+        change {
+            if recipe.filter != filter { recipe.filterIntensity = 1 }
+            recipe.filter = filter
+        }
+    }
+
+    // MARK: Undo
+
+    var canUndo: Bool { history.canUndo }
+    var canRedo: Bool { history.canRedo }
+
+    /// A continuous gesture (dial or slider drag, crop drag) starts: until `endChange`,
+    /// everything it changes is one Undo step.
+    func beginChange() {
+        history.beginGroup(recipe)
+    }
+
+    func endChange() {
+        history.endGroup(recipe)
+    }
+
+    /// Several changes to the recipe as one Undo step.
+    func change(_ body: () -> Void) {
+        beginChange()
+        body()
+        endChange()
+    }
+
+    func undo() {
+        guard let previous = history.undo(from: recipe) else { return }
+        restore(previous)
+    }
+
+    func redo() {
+        guard let next = history.redo(from: recipe) else { return }
+        restore(next)
+    }
+
+    private func restore(_ value: EditRecipe) {
+        isRestoringHistory = true
+        recipe = value
+        isRestoringHistory = false
+        if mode == .filters { refreshFilterThumbnails() }
     }
 
     // MARK: Crop
@@ -204,6 +280,8 @@ final class EditorModel {
     var hasGeometryChanges: Bool { recipe.hasGeometryChanges || recipe.cropAspect != .freeform }
 
     func rotateLeft() {
+        beginChange()
+        defer { endChange() }
         // Flip is applied after the rotation, so on a mirrored image the turn goes the other way.
         recipe.quarterTurns = (recipe.quarterTurns + (recipe.isFlipped ? 3 : 1)) % 4
         if let crop = recipe.crop { recipe.crop = EditGeometry.rotatedLeft(crop) }
@@ -211,11 +289,15 @@ final class EditorModel {
     }
 
     func flip() {
+        beginChange()
+        defer { endChange() }
         recipe.isFlipped.toggle()
         if let crop = recipe.crop { recipe.crop = EditGeometry.flipped(crop) }
     }
 
     func setAspect(_ aspect: CropAspect, portrait: Bool? = nil) {
+        beginChange()
+        defer { endChange() }
         recipe.cropAspect = aspect
         if let portrait { recipe.cropPortrait = portrait }
         guard let ratio = cropUnitRatio else { return }
@@ -225,6 +307,8 @@ final class EditorModel {
     }
 
     func resetGeometry() {
+        beginChange()
+        defer { endChange() }
         recipe.quarterTurns = 0
         recipe.isFlipped = false
         recipe.straighten = 0

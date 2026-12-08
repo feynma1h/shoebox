@@ -43,7 +43,7 @@ enum EditorDebugLaunch {
     static func configure(_ model: EditorModel) {
         guard environment["SHOEBOX_DEBUG_EDIT"] != nil else { return }
         if environment["SHOEBOX_DEBUG_EDIT_DEMO"] != nil, model.recipe.isIdentity {
-            model.toggleAuto()
+            model.applyAuto()
             model.recipe[.exposure] = 0.2
             model.recipe[.vibrance] = 0.3
             model.recipe[.definition] = 0.4
