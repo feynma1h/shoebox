@@ -16,7 +16,7 @@ extension Library {
     /// Copy). nil when the item is unedited, disconnected or unreadable. The caller
     /// owns the file and should delete it (or its folder) when done.
     func renderEditedImage(for item: MediaItem) async -> EditedImageFile? {
-        guard let recipe = EditStore.shared.recipe(for: item), let url = url(for: item) else { return nil }
+        guard item.kind == .photo, let recipe = EditStore.shared.recipe(for: item), let url = url(for: item) else { return nil }
         return await EditImageIO.renderEditedImage(sourceURL: url, recipe: recipe)
     }
 }

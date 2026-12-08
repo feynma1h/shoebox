@@ -49,8 +49,8 @@ nonisolated final class EditStore: Sendable {
     // MARK: Reading
 
     /// The recipe to apply to `item`, or nil when it is unedited (or its file changed since).
+    /// A video's recipe holds its trim.
     func recipe(for item: MediaItem) -> EditRecipe? {
-        guard item.kind == .photo else { return nil }
         let (entry, stale) = state.withLock { state -> (Entry?, Bool) in
             let entry = loadedEntries(&state, item.sourceID)[item.relativePath]
             guard let entry else { return (nil, false) }
@@ -67,6 +67,18 @@ nonisolated final class EditStore: Sendable {
         recipe(for: item) != nil
     }
 
+    /// The trim of a trimmed video, nil for anything else.
+    func trim(for item: MediaItem) -> VideoTrim? {
+        guard item.kind == .video else { return nil }
+        return recipe(for: item)?.trim
+    }
+
+    /// How long a video plays: its trimmed length when trimmed, else its own duration.
+    func playbackDuration(of item: MediaItem) -> TimeInterval? {
+        guard let trim = trim(for: item) else { return item.duration }
+        return (item.duration.map(trim.clamped(toDuration:)) ?? trim).length
+    }
+
     /// Identifies the current edit of `item` in cache keys; nil when unedited.
     func editKey(for item: MediaItem) -> String? {
         recipe(for: item)?.digest
@@ -76,7 +88,7 @@ nonisolated final class EditStore: Sendable {
 
     /// Stores `recipe` for `item`. An identity recipe is the same as `revert`.
     func save(_ recipe: EditRecipe, for item: MediaItem) {
-        guard !recipe.isIdentity else {
+        guard !recipe.isEmpty else {
             revert(item)
             return
         }

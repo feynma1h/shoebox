@@ -46,7 +46,7 @@ nonisolated enum EditRenderer {
         let longSide = max(extent.width, extent.height)
         var image = input
 
-        if let auto = recipe.auto, recipe.autoIntensity > 0.001 {
+        if let auto = recipe.auto, recipe.isAutoActive {
             image = blend(image, applying(auto, to: image), amount: recipe.autoIntensity)
         }
         if recipe.filter != .original, recipe.filterIntensity > 0.001 {
@@ -56,7 +56,7 @@ nonisolated enum EditRenderer {
         image = applyColorAdjustments(recipe, to: image)
         image = applyDetail(recipe, to: image, longSide: longSide)
 
-        let vignette = recipe[.vignette]
+        let vignette = recipe.effective(.vignette)
         if abs(vignette) > 0.001 {
             let filter = CIFilter.vignetteEffect()
             filter.inputImage = image
@@ -72,7 +72,7 @@ nonisolated enum EditRenderer {
     /// Exposure, Brilliance, Highlights, Shadows, Contrast, Brightness, Black Point.
     private static func applyLight(_ recipe: EditRecipe, to input: CIImage, longSide: CGFloat) -> CIImage {
         var image = input
-        let exposure = recipe[.exposure]
+        let exposure = recipe.effective(.exposure)
         if abs(exposure) > 0.001 {
             let filter = CIFilter.exposureAdjust()
             filter.inputImage = image
@@ -81,9 +81,9 @@ nonisolated enum EditRenderer {
         }
 
         // Brilliance (approximate): lift shadows, hold back highlights, flatten contrast a little.
-        let brilliance = recipe[.brilliance]
-        let highlights = recipe[.highlights]
-        let shadowAmount = min(max(recipe[.shadows] * 0.9 + brilliance * 0.35, -1), 1)
+        let brilliance = recipe.effective(.brilliance)
+        let highlights = recipe.effective(.highlights)
+        let shadowAmount = min(max(recipe.effective(.shadows) * 0.9 + brilliance * 0.35, -1), 1)
         var highlightAmount = 1.0
         if highlights < 0 { highlightAmount += highlights * 0.9 }
         if brilliance > 0 { highlightAmount -= brilliance * 0.3 }
@@ -98,9 +98,9 @@ nonisolated enum EditRenderer {
         }
 
         let curve = LightCurve(
-            contrast: recipe[.contrast] - brilliance * 0.15,
-            brightness: recipe[.brightness] + brilliance * 0.1,
-            blackPoint: recipe[.blackPoint],
+            contrast: recipe.effective(.contrast) - brilliance * 0.15,
+            brightness: recipe.effective(.brightness) + brilliance * 0.1,
+            blackPoint: recipe.effective(.blackPoint),
             highlightLift: max(highlights, 0)
         )
         if !curve.isIdentity {
@@ -117,21 +117,21 @@ nonisolated enum EditRenderer {
     /// Saturation, Vibrance, Warmth, Tint.
     private static func applyColorAdjustments(_ recipe: EditRecipe, to input: CIImage) -> CIImage {
         var image = input
-        let saturation = recipe[.saturation]
+        let saturation = recipe.effective(.saturation)
         if abs(saturation) > 0.001 {
             let filter = CIFilter.colorControls()
             filter.inputImage = image
             filter.saturation = Float(1 + saturation)
             image = filter.outputImage ?? image
         }
-        let vibrance = recipe[.vibrance]
+        let vibrance = recipe.effective(.vibrance)
         if abs(vibrance) > 0.001 {
             let filter = CIFilter.vibrance()
             filter.inputImage = image
             filter.amount = Float(vibrance)
             image = filter.outputImage ?? image
         }
-        let warmth = recipe[.warmth], tint = recipe[.tint]
+        let warmth = recipe.effective(.warmth), tint = recipe.effective(.tint)
         if abs(warmth) > 0.001 || abs(tint) > 0.001 {
             image = temperature(image, warmth: warmth, tint: tint)
         }
@@ -141,7 +141,7 @@ nonisolated enum EditRenderer {
     /// Sharpness, Definition (approximate: large-radius unsharp mask), Noise Reduction.
     private static func applyDetail(_ recipe: EditRecipe, to input: CIImage, longSide: CGFloat) -> CIImage {
         var image = input
-        let noise = recipe[.noiseReduction]
+        let noise = recipe.effective(.noiseReduction)
         if noise > 0.001 {
             let filter = CIFilter.noiseReduction()
             filter.inputImage = image
@@ -149,7 +149,7 @@ nonisolated enum EditRenderer {
             filter.sharpness = 0.2
             image = filter.outputImage ?? image
         }
-        let definition = recipe[.definition]
+        let definition = recipe.effective(.definition)
         if definition > 0.001 {
             let filter = CIFilter.unsharpMask()
             filter.inputImage = image
@@ -157,7 +157,7 @@ nonisolated enum EditRenderer {
             filter.intensity = Float(definition * 0.6)
             image = filter.outputImage ?? image
         }
-        let sharpness = recipe[.sharpness]
+        let sharpness = recipe.effective(.sharpness)
         if sharpness > 0.001 {
             let filter = CIFilter.sharpenLuminance()
             filter.inputImage = image

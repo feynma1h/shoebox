@@ -211,17 +211,59 @@ nonisolated struct AutoEnhancement: Codable, Hashable, Sendable {
     var steps: [Step]
 }
 
+/// The part of a video that plays, in seconds of the file. Videos are only trimmed
+/// (colour, filters and crop are photo-only for now).
+nonisolated struct VideoTrim: Codable, Hashable, Sendable {
+    var start: Double
+    var end: Double
+
+    /// The shortest trim the handles allow (shorter clips keep their whole length).
+    static let minimumLength = 0.5
+
+    init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
+    }
+
+    /// The whole of a clip of `duration` seconds.
+    static func full(_ duration: Double) -> VideoTrim {
+        VideoTrim(start: 0, end: max(duration, 0))
+    }
+
+    var length: Double { max(end - start, 0) }
+
+    /// Kept inside 0...duration, start before end, at least `minimumLength` long
+    /// (or the whole clip when it is shorter than that).
+    func clamped(toDuration duration: Double) -> VideoTrim {
+        let duration = max(duration, 0)
+        let minimum = min(Self.minimumLength, duration)
+        let start = min(max(self.start.isFinite ? self.start : 0, 0), duration - minimum)
+        let end = min(max(self.end.isFinite ? self.end : duration, start + minimum), duration)
+        return VideoTrim(start: start, end: end)
+    }
+
+    /// Whether this trim keeps (practically) the whole clip.
+    func isFull(duration: Double) -> Bool {
+        start < 0.01 && end > duration - 0.01
+    }
+}
+
 nonisolated struct EditRecipe: Codable, Hashable, Sendable {
     static let currentVersion = 1
 
     var version = Self.currentVersion
 
-    /// nil = Auto off.
+    /// nil = Auto never applied.
     var auto: AutoEnhancement?
     var autoIntensity: Double = 1
+    /// Auto switched off with a tap on its button; `auto` and its strength are kept.
+    var autoDisabled = false
 
     /// Slider values; an adjustment at 0 is absent.
     var adjustments: [EditAdjustment: Double] = [:]
+    /// Adjustments switched off with a tap on their button (Photos keeps the value):
+    /// rendered as if at 0 until switched back on.
+    var disabledAdjustments: Set<EditAdjustment> = []
 
     var filter: EditFilter = .original
     var filterIntensity: Double = 1
@@ -238,19 +280,46 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
     var cropAspect: CropAspect = .freeform
     var cropPortrait = false
 
+    /// Videos: the part that plays; nil = all of it.
+    var trim: VideoTrim?
+
     init() {}
 
+    /// The stored value of a slider, whether or not it is switched off.
     subscript(_ adjustment: EditAdjustment) -> Double {
         get { adjustments[adjustment] ?? 0 }
         set {
             let clamped = min(max(newValue, adjustment.range.lowerBound), adjustment.range.upperBound)
             adjustments[adjustment] = abs(clamped) < 0.0005 ? nil : clamped
+            if adjustments[adjustment] == nil { disabledAdjustments.remove(adjustment) }
         }
     }
 
+    func isEnabled(_ adjustment: EditAdjustment) -> Bool {
+        !disabledAdjustments.contains(adjustment)
+    }
+
+    /// The value the renderer applies: 0 while the adjustment is switched off.
+    func effective(_ adjustment: EditAdjustment) -> Double {
+        isEnabled(adjustment) ? self[adjustment] : 0
+    }
+
+    /// Switches a set adjustment off (value kept) or back on. An adjustment at 0 has
+    /// nothing to switch.
+    mutating func toggleEnabled(_ adjustment: EditAdjustment) {
+        if disabledAdjustments.contains(adjustment) {
+            disabledAdjustments.remove(adjustment)
+        } else if adjustments[adjustment] != nil {
+            disabledAdjustments.insert(adjustment)
+        }
+    }
+
+    /// Auto is applied and switched on.
+    var isAutoActive: Bool { auto != nil && !autoDisabled && autoIntensity > 0.001 }
+
     var hasColorChanges: Bool {
-        (auto != nil && autoIntensity > 0.001)
-            || adjustments.values.contains { abs($0) >= 0.0005 }
+        isAutoActive
+            || adjustments.contains { isEnabled($0.key) && abs($0.value) >= 0.0005 }
             || (filter != .original && filterIntensity > 0.001)
     }
 
@@ -258,8 +327,16 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         quarterTurns % 4 != 0 || isFlipped || abs(straighten) >= 0.01 || !(crop?.isFull ?? true)
     }
 
-    /// Nothing to apply: the item looks exactly like its file.
+    /// Nothing to apply: the photo looks exactly like its file.
     var isIdentity: Bool { !hasColorChanges && !hasGeometryChanges }
+
+    /// Nothing worth keeping: no value is set, even a switched-off one, and no trim.
+    /// (A recipe whose only adjustments are switched off still renders as the original,
+    /// but is kept, as Photos keeps it, so they can be switched back on.)
+    var isEmpty: Bool {
+        !hasGeometryChanges && auto == nil && adjustments.isEmpty
+            && (filter == .original || filterIntensity <= 0.001) && trim == nil
+    }
 
     /// Recipe with the crop rectangle removed (the Crop tool shows the whole canvas).
     var withoutCrop: EditRecipe {
@@ -280,6 +357,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case version, auto, autoIntensity, adjustments, filter, filterIntensity
         case quarterTurns, isFlipped, straighten, crop, cropAspect, cropPortrait
+        case autoDisabled, disabledAdjustments, trim
     }
 
     init(from decoder: any Decoder) throws {
@@ -296,6 +374,35 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         crop = try c.decodeIfPresent(EditCropRect.self, forKey: .crop)
         cropAspect = (try? c.decodeIfPresent(CropAspect.self, forKey: .cropAspect)) ?? .freeform
         cropPortrait = try c.decodeIfPresent(Bool.self, forKey: .cropPortrait) ?? false
+        autoDisabled = (try? c.decodeIfPresent(Bool.self, forKey: .autoDisabled)) ?? false
+        // Unknown names (from a later version) are skipped rather than failing the recipe.
+        let off = (try? c.decodeIfPresent([String].self, forKey: .disabledAdjustments)) ?? []
+        disabledAdjustments = Set(off.compactMap(EditAdjustment.init(rawValue:)))
+        trim = try? c.decodeIfPresent(VideoTrim.self, forKey: .trim)
+    }
+
+    /// Fields added after the first version are only written when set, so recipes
+    /// without them encode (and fingerprint) exactly as before.
+    func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encodeIfPresent(auto, forKey: .auto)
+        try c.encode(autoIntensity, forKey: .autoIntensity)
+        try c.encode(adjustments, forKey: .adjustments)
+        try c.encode(filter, forKey: .filter)
+        try c.encode(filterIntensity, forKey: .filterIntensity)
+        try c.encode(quarterTurns, forKey: .quarterTurns)
+        try c.encode(isFlipped, forKey: .isFlipped)
+        try c.encode(straighten, forKey: .straighten)
+        try c.encodeIfPresent(crop, forKey: .crop)
+        try c.encode(cropAspect, forKey: .cropAspect)
+        try c.encode(cropPortrait, forKey: .cropPortrait)
+        if autoDisabled { try c.encode(true, forKey: .autoDisabled) }
+        if !disabledAdjustments.isEmpty {
+            // Sorted, so the same recipe always has the same fingerprint.
+            try c.encode(disabledAdjustments.map(\.rawValue).sorted(), forKey: .disabledAdjustments)
+        }
+        try c.encodeIfPresent(trim, forKey: .trim)
     }
 }
 
