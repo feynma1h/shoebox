@@ -6,7 +6,9 @@
 	     the OS itself blocks every network connection. Do not add any. -->
 	<key>com.apple.security.app-sandbox</key>
 	<true/>
-	<key>com.apple.security.files.user-selected.read-only</key>
+	<!-- Read-write so that Duplicate, Delete and Recover (always explicit user
+	     actions) can change files in the folders the user picked. -->
+	<key>com.apple.security.files.user-selected.read-write</key>
 	<true/>
 	<key>com.apple.security.files.bookmarks.app-scope</key>
 	<true/>

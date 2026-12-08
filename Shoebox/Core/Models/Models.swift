@@ -66,6 +66,50 @@ nonisolated struct MediaSource: Identifiable, Hashable, Sendable, Codable {
     /// Security-scoped bookmark so access survives relaunch / reconnect.
     var bookmark: Data
     var dateAdded: Date
+    /// Whether `bookmark` was made with read-write scope. Sources added by
+    /// builds that only asked for read access decode as false: on macOS their
+    /// bookmark cannot be used to change anything, and the folder has to be
+    /// picked again before Duplicate or Delete can work.
+    var hasWriteGrant: Bool
+    /// The user has been asked once to grant write access (picking the folder again).
+    var didAskForWriteGrant: Bool
+
+    init(id: UUID, name: String, bookmark: Data, dateAdded: Date, hasWriteGrant: Bool = true, didAskForWriteGrant: Bool = false) {
+        self.id = id
+        self.name = name
+        self.bookmark = bookmark
+        self.dateAdded = dateAdded
+        self.hasWriteGrant = hasWriteGrant
+        self.didAskForWriteGrant = didAskForWriteGrant
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, bookmark, dateAdded, hasWriteGrant, didAskForWriteGrant
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(UUID.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        bookmark = try container.decode(Data.self, forKey: .bookmark)
+        dateAdded = try container.decode(Date.self, forKey: .dateAdded)
+        hasWriteGrant = try container.decodeIfPresent(Bool.self, forKey: .hasWriteGrant) ?? false
+        didAskForWriteGrant = try container.decodeIfPresent(Bool.self, forKey: .didAskForWriteGrant) ?? false
+    }
+}
+
+/// Whether Shoebox may change files on a source (Duplicate, Delete, Recover).
+nonisolated enum WriteAccess: Hashable, Sendable {
+    case allowed
+    /// The source was added with read-only access (by an earlier build); picking
+    /// the folder again grants write access.
+    case needsGrant
+    /// The drive or folder itself cannot be written to (locked card, read-only file system).
+    case readOnly
+    /// The source is not connected.
+    case unavailable
+
+    var isAllowed: Bool { self == .allowed }
 }
 
 nonisolated enum SourceStatus: Hashable, Sendable {
@@ -140,4 +184,32 @@ nonisolated struct MediaDetails: Sendable, Equatable {
     var frameRate: Double?
 
     init() {}
+}
+
+/// A photo or video in a source's Recently Deleted folder.
+nonisolated struct DeletedMedia: Identifiable, Hashable, Sendable {
+    /// The entry's folder name inside Recently Deleted.
+    let id: String
+    let sourceID: UUID
+    /// Where the file was, relative to the source root.
+    let originalPath: String
+    let deletionDate: Date
+    /// The file where it is now (inside Recently Deleted), for thumbnails and Share.
+    let item: MediaItem
+
+    var filename: String { (originalPath as NSString).lastPathComponent }
+
+    /// Days left before it is deleted for good, counted as Photos does: 30
+    /// right after deleting, 1 on the last day.
+    func daysRemaining(now: Date = .now, keptFor days: Int = RecentlyDeleted.retentionDays) -> Int {
+        let expiry = deletionDate.addingTimeInterval(TimeInterval(days) * 86_400)
+        return max(0, Int((expiry.timeIntervalSince(now) / 86_400).rounded(.up)))
+    }
+}
+
+nonisolated enum RecentlyDeleted {
+    /// Hidden folder at each source root. Moving a file in here is a rename on
+    /// the same volume; the scanner never looks inside it.
+    static let folderName = ".Shoebox Recently Deleted"
+    static let retentionDays = 30
 }

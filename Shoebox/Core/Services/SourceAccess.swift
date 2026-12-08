@@ -20,9 +20,10 @@ nonisolated enum SourceAccess {
     static func makeBookmark(for url: URL) throws -> Data {
         #if os(macOS)
         do {
-            // Read-only scope: the app is a viewer and must be unable to modify a source.
+            // Read-write scope: Duplicate, Delete and Recover change files on the
+            // source, always at the user's explicit request (see docs/ARCHITECTURE.md).
             return try url.bookmarkData(
-                options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
+                options: [.withSecurityScope],
                 includingResourceValuesForKeys: nil,
                 relativeTo: nil
             )
@@ -62,6 +63,8 @@ nonisolated enum SourceAccess {
         let path: String
         /// Set when the bookmark was stale and could be renewed.
         let renewedBookmark: Data?
+        /// Whether the folder can be written to right now (file system and grant allowing).
+        var isWritable = false
 
         func close() {
             if isScoped { url.stopAccessingSecurityScopedResource() }
@@ -81,7 +84,22 @@ nonisolated enum SourceAccess {
         // A stale bookmark still works once but may not next time; renew it
         // now, while the scope it granted is open.
         let renewed = resolved.isStale ? try? makeBookmark(for: resolved.url) : nil
-        return OpenedRoot(url: resolved.url, isScoped: isScoped, path: canonicalPath(resolved.url), renewedBookmark: renewed)
+        return OpenedRoot(
+            url: resolved.url,
+            isScoped: isScoped,
+            path: canonicalPath(resolved.url),
+            renewedBookmark: renewed,
+            isWritable: isWritableDirectory(resolved.url)
+        )
+    }
+
+    /// Whether files can be created in the folder: not on a read-only volume,
+    /// and `access(2)` (which also answers for the sandbox grant) allows it.
+    static func isWritableDirectory(_ url: URL) -> Bool {
+        var probe = url
+        probe.removeCachedResourceValue(forKey: .volumeIsReadOnlyKey)
+        if (try? probe.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true { return false }
+        return access(url.path(percentEncoded: false), W_OK) == 0
     }
 
     /// What `Library.addSource` needs to know about a folder the user picked.
