@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The viewer as the library presents it: `MediaViewerView` with Photos' actions in its
 /// chrome (Share at the bottom left, Edit beside Info, Delete at the bottom right, and
-/// Copy / Duplicate / Delete in the ⋯ menu), the share sheet and the editor.
+/// Copy / Duplicate in the ⋯ menu), the share sheet and the editor.
 ///
 /// It also keeps the viewer's list honest: an item deleted, or whose drive is
 /// disconnected, leaves the viewer (which moves to the nearest remaining item, or
@@ -70,7 +70,7 @@ struct ViewerWithActions: View {
             mediaActions?.duplicate($0)
         }
         #if os(iOS)
-        return ViewerActions(leading: share, center: [edit], trailing: delete, menu: [copy, duplicate, delete])
+        return ViewerActions(leading: share, center: [edit], trailing: delete, menu: [copy, duplicate])
         #else
         return ViewerActions(center: [edit])
         #endif
