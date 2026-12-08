@@ -27,6 +27,9 @@ struct ViewerAction: Identifiable {
     var role: ButtonRole?
     var isEnabled: (MediaItem) -> Bool = { _ in true }
     var perform: (MediaItem) -> Void
+    /// The action deletes the item: the button asks first in a pop-up that grows out of
+    /// it, as Photos' trash button does (`DeletePopUpButton`), and `perform` is not used.
+    var deletesWithPopUp = false
 
     init(id: String, title: String, systemImage: String, role: ButtonRole? = nil,
          isEnabled: @escaping (MediaItem) -> Bool = { _ in true }, perform: @escaping (MediaItem) -> Void) {
@@ -146,18 +149,24 @@ struct ViewerToolbarRow: View {
     @ViewBuilder
     private func slot(_ action: ViewerAction?) -> some View {
         if let action, let item = model.currentItem {
-            Button(role: action.role) {
-                action.perform(item)
-            } label: {
-                Image(systemName: action.systemImage)
-                    .font(.system(size: 19))
+            if action.deletesWithPopUp {
+                DeletePopUpButton(item: item, title: action.title, systemImage: action.systemImage,
+                                  isEnabled: action.isEnabled(item))
                     .frame(width: Self.height, height: Self.height)
-                    .contentShape(Circle())
+            } else {
+                Button(role: action.role) {
+                    action.perform(item)
+                } label: {
+                    Image(systemName: action.systemImage)
+                        .font(.system(size: 19))
+                        .frame(width: Self.height, height: Self.height)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!action.isEnabled(item))
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel(action.title)
             }
-            .buttonStyle(.plain)
-            .disabled(!action.isEnabled(item))
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel(action.title)
         }
     }
 
