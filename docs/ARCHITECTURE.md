@@ -117,6 +117,26 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   `GridModel.reload` holds back new snapshots (`CellMenuPresence`), so a scan cannot shift
   the cells under an open menu.
 
+## Editor
+
+- `EditorView(item:onClose:)` (`Shoebox/Features/Editor`) opens the photo editor (Adjust, Filters, Crop)
+  or, for a video, `VideoEditorView` (trim only: colour, filters and crop of videos are not offered).
+  Both follow the system appearance, as Photos' editor does (`EditorStyle`).
+- Edits are non-destructive `EditRecipe`s in `EditStore` (app storage, one JSON file per source).
+  Fields added later decode with defaults and are only written when set, so older recipes keep
+  their fingerprint (thumbnail cache keys).
+- Tapping the selected adjustment (or Auto) switches it off with its value kept
+  (`EditRecipe.disabledAdjustments`, `autoDisabled`); the renderer reads `effective(_:)`. On the Mac
+  each set slider has a checkmark for the same. Filters have no such toggle (neither does Photos).
+- Undo / Redo: `EditHistory` per editing session. Each discrete action is a step; gestures (a dial,
+  slider, crop or trim-handle drag, a scroll through the filters) are grouped with
+  `beginChange()` / `endChange()`. ⌘Z / ⇧⌘Z on a Mac or iPad keyboard.
+- A video's recipe holds its `VideoTrim`. `VideoPlayback` plays only that range (times count from the
+  trim's start); grid badges, the Info panel and thumbnails use the trimmed length and first frame.
+- Save as Copy: `Library.saveEditedCopy(of:recipe:)` for photos, `Library.saveTrimmedCopy(of:trim:)`
+  for videos (`AVAssetExportSession`, passthrough when possible), both "Name copy.ext" next to the
+  original with its dates.
+
 ## Signing
 
 `Config/Signing.xcconfig` optionally includes `Config/Local.xcconfig`, which is git-ignored.
@@ -158,9 +178,12 @@ Environment variables, compiled out of release builds:
   comes on screen.
 - `SHOEBOX_DEBUG_DROP=current|all` with `SHOEBOX_DEBUG_DROP_AFTER=<seconds>` — takes the current
   item (or every item) away from an open viewer, as a file or drive disappearing would.
-- `SHOEBOX_DEBUG_EDIT=<filename fragment>` — opens the photo editor on the first matching photo (full
+- `SHOEBOX_DEBUG_EDIT=<filename fragment>` — opens the editor on the first matching photo or video (full
   screen on iOS, its own window on macOS). With `SHOEBOX_DEBUG_EDIT_MODE=adjust|filters|crop`,
   `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment, e.g. warmth>` and `SHOEBOX_DEBUG_EDIT_DEMO=1` (starts with a
-  sample edit). See `Shoebox/Features/Editor/EditorDebugLaunch.swift`.
+  sample edit). It opens a video's trim editor for a video; `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` presets
+  a trim, `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off, and on macOS
+  `SHOEBOX_DEBUG_APPEARANCE=dark|light` shows the app in that appearance. See
+  `Shoebox/Features/Editor/EditorDebugLaunch.swift`.
 - macOS: `SHOEBOX_DEBUG_ACTIONS=right,info,dblclick@0.3:0.5,drag,click,esc,space` replays input
   events inside the app for scripted screenshots (see `Shoebox/Features/Viewer/ViewerDebugHooks.swift`).
