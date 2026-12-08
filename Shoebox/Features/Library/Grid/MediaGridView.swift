@@ -68,7 +68,6 @@ struct MediaGridView: View {
                         }
                     }
                 }
-                .coordinateSpace(.named(GridSpace.content))
             }
             .defaultScrollAnchor(startsAtNewest ? .bottom : .top, for: .initialOffset)
             .onScrollGeometryChange(for: ScrollTracker.Metrics.self) { geometry in
@@ -199,23 +198,19 @@ struct MediaGridView: View {
         let edge: CGFloat = 70
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(16))
-            guard !Task.isCancelled, let point = hitTester.dragPoint, tracker.isScrollable else { continue }
-            let top = tracker.offset
-            let bottom = tracker.offset + tracker.containerHeight
+            guard !Task.isCancelled, let point = hitTester.dragPoint,
+                  let visible = tracker.unobscuredFrame, tracker.isScrollable else { continue }
             var delta: CGFloat = 0
-            if point.y < top + edge {
-                delta = -(top + edge - point.y) / edge * 14
-            } else if point.y > bottom - edge {
-                delta = (point.y - (bottom - edge)) / edge * 14
+            if point.y < visible.minY + edge {
+                delta = -min(1, (visible.minY + edge - point.y) / edge) * 14
+            } else if point.y > visible.maxY - edge {
+                delta = min(1, (point.y - (visible.maxY - edge)) / edge) * 14
             }
             let target = tracker.clampedOffset(tracker.offset + delta)
             guard abs(target - tracker.offset) > 0.5 else { continue }
-            let moved = target - tracker.offset
             scrollPosition.scrollTo(y: target)
-            // The content moved under a still finger.
-            let shifted = CGPoint(x: point.x, y: point.y + moved)
-            hitTester.dragPoint = shifted
-            if let index = hitTester.index(at: shifted) { selection.updateDrag(to: index, in: snapshot.items) }
+            // Other cells are now under the still finger (once the rows have said where they are).
+            if let index = hitTester.index(at: point) { selection.updateDrag(to: index, in: snapshot.items) }
         }
     }
     #endif
@@ -375,8 +370,6 @@ final class ScrollTracker {
     /// How far the content is scrolled (0 at the top) and how far it can be.
     private(set) var offset: CGFloat = 0
     private(set) var maximumOffset: CGFloat = 0
-    /// Height of the part of the grid no bar covers.
-    private(set) var containerHeight: CGFloat = 0
 
     func clampedOffset(_ proposed: CGFloat) -> CGFloat { min(max(proposed, 0), maximumOffset) }
 
@@ -387,7 +380,6 @@ final class ScrollTracker {
     func record(old: Metrics, new: Metrics) {
         isScrollable = new.contentHeight > new.containerHeight + 1
         offset = new.offset
-        containerHeight = new.containerHeight
         maximumOffset = max(0, new.contentHeight - new.containerHeight)
         // A pure relayout (content height changed, offset did not) would give a
         // misleading fraction; keep the last scroll-driven value instead.

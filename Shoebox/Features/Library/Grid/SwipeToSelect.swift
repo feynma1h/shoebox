@@ -1,13 +1,7 @@
 import SwiftUI
 
-/// The grid's content coordinate space: rows report their frames in it, and the
-/// swipe-to-select gesture its location, so neither changes while scrolling.
-enum GridSpace {
-    static let content = "shoebox.grid.content"
-}
-
-/// Finds the item under a point of the grid's content, from the frames the
-/// visible rows report (only while iOS select mode is on). Deliberately not
+/// Finds the item under a point of the window, from the frames the visible rows
+/// report (only while iOS select mode is on, so scrolling costs nothing otherwise). Deliberately not
 /// observable: rows reporting must not update any view.
 final class GridHitTester {
     struct Row {
@@ -20,7 +14,7 @@ final class GridHitTester {
     }
 
     private var rows: [UUID: Row] = [:]
-    /// Where the finger of a swipe to select is, in the grid's content.
+    /// Where the finger of a swipe to select is, in the window.
     var dragPoint: CGPoint?
 
     func report(_ row: Row?, from reporter: UUID) {
@@ -74,7 +68,7 @@ private struct GridRowReporter: View {
     var body: some View {
         GeometryReader { proxy in
             Color.clear
-                .onChange(of: Key(frame: proxy.frame(in: .named(GridSpace.content)), start: start, count: count, pitch: pitch), initial: true) { _, key in
+                .onChange(of: Key(frame: proxy.frame(in: .global), start: start, count: count, pitch: pitch), initial: true) { _, key in
                     hitTester.report(GridHitTester.Row(frame: key.frame, start: key.start, count: key.count, pitch: key.pitch), from: id)
                 }
                 .onDisappear { hitTester.report(nil, from: id) }
@@ -84,7 +78,7 @@ private struct GridRowReporter: View {
 
 /// Photos' swipe to select: in select mode, a drag that starts sideways over the
 /// grid selects the cells it passes over (and can then go up and down); a drag
-/// that starts vertically scrolls as usual. Reports locations in `GridSpace.content`.
+/// that starts vertically scrolls as usual. Reports locations in the window.
 struct SwipeToSelectGesture: UIGestureRecognizerRepresentable {
     var isEnabled: Bool
     let onBegan: (CGPoint) -> Void
@@ -108,7 +102,7 @@ struct SwipeToSelectGesture: UIGestureRecognizerRepresentable {
     }
 
     func handleUIGestureRecognizerAction(_ recognizer: UIPanGestureRecognizer, context: Context) {
-        let location = context.converter.location(in: .named(GridSpace.content))
+        let location = context.converter.location(in: .global)
         switch recognizer.state {
         case .began: onBegan(location)
         case .changed: onChanged(location)
