@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Observation
+import SwiftUI
 
 /// State shared by every piece of the viewer: which item is shown, chrome
 /// visibility, zoom / dismissal gesture state and the single live video player.
@@ -12,7 +13,20 @@ final class ViewerModel {
     private(set) var itemsVersion = 0
 
     var chromeVisible = true
-    var showInfo = false
+    /// Whether the info is shown (or, mid-drag, where it was when the drag began).
+    /// Setting it also moves `infoProgress` to the matching end, inside the caller's
+    /// animation, so the button, the keyboard shortcut and a released drag all animate
+    /// the same value.
+    var showInfo = false {
+        didSet { infoProgress = showInfo ? 1 : 0 }
+    }
+    /// How far the stacked info panel is in (iPhone portrait): 0 put away, 1 shown.
+    /// Follows the finger during a drag; otherwise mirrors `showInfo`.
+    private(set) var infoProgress: CGFloat = 0
+    /// Finger travel between info hidden and shown in the stacked layout; set by the layout.
+    @ObservationIgnored var infoTravel: CGFloat = 400
+    /// Progress when the drag in progress began; nil with no drag.
+    @ObservationIgnored private var infoDragStart: CGFloat?
     /// The info panel is stacked under the media (iPhone portrait) rather than beside it.
     /// Set by the viewer's layout; the media then shares the screen with the panel.
     var infoIsInline = false
@@ -124,6 +138,40 @@ final class ViewerModel {
         // On the Mac the filmstrip sits beside the media rather than over it, and hiding it
         // mid-pinch would resize the zooming view under the user's fingers.
     }
+
+    // MARK: Info drag (stacked layout)
+
+    var isDraggingInfo: Bool { infoDragStart != nil }
+
+    /// A drag on the media or on the info panel has taken over the info's position.
+    func beginInfoDrag() {
+        guard infoDragStart == nil else { return }
+        infoDragStart = infoProgress
+    }
+
+    /// Moves the info with the finger: `translationY` points since the drag began.
+    func updateInfoDrag(translationY: CGFloat) {
+        guard let start = infoDragStart else { return }
+        infoProgress = ViewerMath.infoProgress(start: start, translationY: translationY, travel: infoTravel)
+    }
+
+    /// Settles on the side the drag was heading for, carrying the finger's velocity.
+    /// A cancelled drag (the system took the touch) goes back to where it started.
+    func endInfoDrag(velocityY: CGFloat, cancelled: Bool = false) {
+        guard let start = infoDragStart else { return }
+        infoDragStart = nil
+        let shown = cancelled
+            ? start >= 0.5
+            : ViewerMath.infoSettlesShown(progress: infoProgress, velocityY: velocityY, travel: infoTravel)
+        let velocity = cancelled ? 0 : ViewerMath.infoSpringVelocity(
+            progress: infoProgress, target: shown ? 1 : 0, velocityY: velocityY, travel: infoTravel)
+        withAnimation(.interpolatingSpring(Self.infoSpring, initialVelocity: velocity)) {
+            showInfo = shown
+        }
+    }
+
+    /// Critically damped, so a flick lands without bouncing past the end.
+    static let infoSpring = Spring(duration: 0.38, bounce: 0)
 
     // MARK: Video
 

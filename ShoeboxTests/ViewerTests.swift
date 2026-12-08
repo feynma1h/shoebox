@@ -321,6 +321,64 @@ struct ViewerMathTests {
         #expect(ViewerMath.infoDragOffset(translationY: -50, revealing: false) == 0)
     }
 
+    @Test func stackedInfoProgressFollowsTheFinger() {
+        let travel: CGFloat = 500
+        // 1:1 both ways: 100 pt up from hidden is a fifth of the way in.
+        #expect(ViewerMath.infoProgress(start: 0, translationY: -100, travel: travel) == 0.2)
+        #expect(ViewerMath.infoProgress(start: 1, translationY: 250, travel: travel) == 0.5)
+        // Clamped at both ends.
+        #expect(ViewerMath.infoProgress(start: 0, translationY: 80, travel: travel) == 0)
+        #expect(ViewerMath.infoProgress(start: 1, translationY: -80, travel: travel) == 1)
+        #expect(ViewerMath.infoTravel(container: CGSize(width: 402, height: 874), mediaHeight: 374) == 500)
+        #expect(ViewerMath.infoTravel(container: .zero, mediaHeight: 0) == 1)
+    }
+
+    @Test func stackedInfoReleaseSettlesWhereTheDragPoints() {
+        let travel: CGFloat = 500
+        // Held still: whichever half it is in.
+        #expect(!ViewerMath.infoSettlesShown(progress: 0.3, velocityY: 0, travel: travel))
+        #expect(ViewerMath.infoSettlesShown(progress: 0.6, velocityY: 0, travel: travel))
+        // A short upward flick carries it in; a downward flick past half way takes it back.
+        #expect(ViewerMath.infoSettlesShown(progress: 0.06, velocityY: -800, travel: travel))
+        #expect(!ViewerMath.infoSettlesShown(progress: 0.8, velocityY: 900, travel: travel))
+        // A slow drift does not.
+        #expect(!ViewerMath.infoSettlesShown(progress: 0.2, velocityY: -100, travel: travel))
+        // Projection: about half a second of the release velocity.
+        #expect(abs(ViewerMath.infoProjectedProgress(progress: 0.5, velocityY: -100, travel: travel) - 0.5998) < 0.0001)
+    }
+
+    @Test func stackedInfoSpringCarriesTheFingerVelocity() {
+        // 500 pt/s upward over a 500 pt travel is one progress per second; with half the
+        // way left that is two "remaining distances" per second.
+        #expect(ViewerMath.infoSpringVelocity(progress: 0.5, target: 1, velocityY: -500, travel: 500) == 2)
+        // Moving away from the target counts against it.
+        #expect(ViewerMath.infoSpringVelocity(progress: 0.5, target: 1, velocityY: 500, travel: 500) == -2)
+        #expect(ViewerMath.infoSpringVelocity(progress: 0.5, target: 0, velocityY: 500, travel: 500) == 2)
+        // Already there, or a wild flick right next to the end: bounded.
+        #expect(ViewerMath.infoSpringVelocity(progress: 1, target: 1, velocityY: -900, travel: 500) == 0)
+        #expect(ViewerMath.infoSpringVelocity(progress: 0.99, target: 1, velocityY: -5000, travel: 500) == 30)
+    }
+
+    @Test func stackedInfoRevealPose() {
+        let container = CGSize(width: 400, height: 800)
+        // A 4:3 landscape photo, fitted to the width in the middle of the screen.
+        let media = CGRect(x: 0, y: 250, width: 400, height: 300)
+        let rest = ViewerMath.infoRevealPose(media: media, container: container, mediaHeight: 360, progress: 0)
+        #expect(rest.pose == .rest)
+        #expect(rest.clip == CGRect(origin: .zero, size: container))
+        // Shown: it fills the 400 x 360 band at the top (cropped at the sides) and is clipped to it.
+        let shown = ViewerMath.infoRevealPose(media: media, container: container, mediaHeight: 360, progress: 1)
+        let drawn = shown.pose.apply(to: media, container: container)
+        #expect(abs(drawn.height - 360) < 0.001)
+        #expect(abs(drawn.midX - 200) < 0.001 && abs(drawn.midY - 180) < 0.001)
+        #expect(drawn.width >= 400)
+        #expect(shown.clip == CGRect(x: 0, y: 0, width: 400, height: 360))
+        // The panel's top meets the band.
+        #expect(ViewerMath.infoPanelTop(container: container, mediaHeight: 360, progress: 1) == 360)
+        #expect(ViewerMath.infoPanelTop(container: container, mediaHeight: 360, progress: 0) == 800)
+        #expect(ViewerMath.infoPanelTop(container: container, mediaHeight: 360, progress: 0.5) == 580)
+    }
+
     @Test func infoMediaHeightFollowsAspectWithinLimits() {
         let screen = CGSize(width: 400, height: 800)
         #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 4.0 / 3) == 300)
@@ -546,6 +604,38 @@ struct ViewerModelTests {
         #expect(!model.infoCoversChrome)
         model.toggleChrome()
         #expect(!model.chromeVisible)
+    }
+
+    @Test func stackedInfoDragDrivesTheModel() {
+        let model = ViewerModel()
+        model.setItems(makeItems(2), preferredID: nil)
+        model.infoTravel = 500
+
+        // A partial drag that is let go slowly goes back.
+        model.beginInfoDrag()
+        model.updateInfoDrag(translationY: -100)
+        #expect(model.infoProgress == 0.2)
+        #expect(!model.showInfo)
+        model.endInfoDrag(velocityY: 0)
+        #expect(!model.showInfo)
+        #expect(model.infoProgress == 0)
+
+        // A full drag commits; the drag back down from there puts it away.
+        model.beginInfoDrag()
+        model.updateInfoDrag(translationY: -400)
+        model.endInfoDrag(velocityY: -50)
+        #expect(model.showInfo)
+        #expect(model.infoProgress == 1)
+        model.beginInfoDrag()
+        model.updateInfoDrag(translationY: 300)
+        #expect(model.infoProgress == 0.4)
+        model.endInfoDrag(velocityY: 200, cancelled: true)
+        #expect(model.showInfo) // cancelled by the system: back where it started
+
+        // The button moves the progress too.
+        model.showInfo = false
+        #expect(model.infoProgress == 0)
+        #expect(!model.isDraggingInfo)
     }
 
     @Test func videosStartMutedAndUnmutingSticks() {

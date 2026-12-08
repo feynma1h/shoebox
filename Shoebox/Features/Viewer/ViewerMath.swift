@@ -257,10 +257,10 @@ nonisolated enum ViewerMath {
         return shown.width * shown.height >= cell.width * cell.height * 0.5
     }
 
-    // MARK: Swipe up for info
+    // MARK: Swipe up for info beside the media (iPad, landscape iPhone)
 
     /// How far the media follows a vertical drag that reveals (upward) or hides (downward)
-    /// the info panel. It resists, so the drag reads as a pull rather than a move.
+    /// the info panel beside it. It resists, so the drag reads as a pull rather than a move.
     static func infoDragOffset(translationY: CGFloat, revealing: Bool) -> CGFloat {
         let travel = revealing ? min(translationY, 0) : max(translationY, 0)
         return max(min(travel * 0.4, 80), -80)
@@ -271,6 +271,76 @@ nonisolated enum ViewerMath {
         let distance = revealing ? -translationY : translationY
         let speed = revealing ? -velocityY : velocityY
         return distance > 70 || (distance > 20 && speed > 600)
+    }
+
+    // MARK: Info stacked under the media (portrait iPhone)
+    //
+    // One progress value, 0 with the info put away and 1 with it shown, drives the media's
+    // frame, the panel's position and the chrome's fade. A drag moves it 1:1 with the finger:
+    // `travel` points of finger movement take it from one end to the other.
+
+    /// Finger travel between info hidden and info shown: the distance the top of the
+    /// panel moves, from the bottom of the screen to just under the media.
+    static func infoTravel(container: CGSize, mediaHeight: CGFloat) -> CGFloat {
+        max(container.height - mediaHeight, 1)
+    }
+
+    /// Progress for a drag that began at `start` and has moved `translationY` points
+    /// (upward is negative and reveals). Clamped to 0...1.
+    static func infoProgress(start: CGFloat, translationY: CGFloat, travel: CGFloat) -> CGFloat {
+        min(max(start - translationY / max(travel, 1), 0), 1)
+    }
+
+    /// Where a released drag would come to rest if it coasted on, as UIScrollView's
+    /// normal deceleration would carry it (about half a second of the release velocity).
+    static func infoProjectedProgress(progress: CGFloat, velocityY: CGFloat, travel: CGFloat) -> CGFloat {
+        let rate: CGFloat = 0.998
+        let coast = velocityY / 1000 * rate / (1 - rate)
+        return progress - coast / max(travel, 1)
+    }
+
+    /// Whether a released drag settles with the info shown: the side the projected
+    /// position is on.
+    static func infoSettlesShown(progress: CGFloat, velocityY: CGFloat, travel: CGFloat) -> Bool {
+        infoProjectedProgress(progress: progress, velocityY: velocityY, travel: travel) >= 0.5
+    }
+
+    /// Initial velocity for the spring that settles the progress from `progress` to
+    /// `target`, carrying on at the finger's speed: progress per second as a fraction of
+    /// the distance left (SwiftUI's convention for `initialVelocity`).
+    static func infoSpringVelocity(progress: CGFloat, target: CGFloat, velocityY: CGFloat, travel: CGFloat) -> CGFloat {
+        let remaining = target - progress
+        guard abs(remaining) > 0.001 else { return 0 }
+        let perSecond = -velocityY / max(travel, 1)
+        // Bounded so a flick that ends right next to the target does not overshoot wildly.
+        return min(max(perSecond / remaining, -10), 30)
+    }
+
+    /// The media's resting frame with the info shown: the full width, `mediaHeight` tall,
+    /// at the top of the screen (aspect-filled into it, so it is cropped).
+    static func infoMediaBand(container: CGSize, mediaHeight: CGFloat) -> CGRect {
+        CGRect(x: 0, y: 0, width: container.width, height: mediaHeight)
+    }
+
+    /// Pose and clip of the media at `progress`: its fitted frame on the full stage at 0,
+    /// aspect-filling the top band at 1, in a straight line in between.
+    /// - Parameters:
+    ///   - media: the media's aspect-fitted frame on the full stage.
+    ///   - container: the stage.
+    ///   - mediaHeight: the band's height with the info shown.
+    static func infoRevealPose(media: CGRect, container: CGSize, mediaHeight: CGFloat,
+                               progress: CGFloat) -> (pose: DismissPose, clip: CGRect) {
+        let band = infoMediaBand(container: container, mediaHeight: mediaHeight)
+        let frame = interpolate(media, band, progress)
+        let clipHeight = container.height + (mediaHeight - container.height) * progress
+        let clip = CGRect(x: 0, y: 0, width: container.width, height: max(clipHeight, 0))
+        return (fillPose(media: media, filling: frame, container: container), clip)
+    }
+
+    /// Top of the panel at `progress`: off the bottom of the screen at 0, just under the
+    /// media at 1. It moves with the finger.
+    static func infoPanelTop(container: CGSize, mediaHeight: CGFloat, progress: CGFloat) -> CGFloat {
+        container.height + (mediaHeight - container.height) * progress
     }
 
     /// Height of the media above the info panel when the two are stacked (iPhone portrait):
