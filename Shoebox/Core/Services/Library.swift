@@ -480,17 +480,46 @@ final class Library {
 
     /// Applies a change Shoebox itself made on the drive, so the grid updates
     /// without a rescan, and writes the snapshot when no scan will.
+    ///
+    /// The same files can belong to more than one source (a drive and a folder on it
+    /// added on its own, or one folder added twice). Each source keeps its own index,
+    /// so the change is also applied, with its paths translated, to every other
+    /// connected source whose folder contains or lies inside the changed source's
+    /// folder. Paths outside the other source's folder are left out.
     func applyLocalChange(upserts: [IndexEntry] = [], removedPaths: [String] = [], for id: UUID) {
+        var changed = applyLocalChangeToSource(upserts: upserts, removedPaths: removedPaths, for: id)
+        if let rootPath = roots[id]?.path {
+            for (otherID, otherRoot) in roots where otherID != id {
+                guard let offset = SourcePaths.offset(from: rootPath, to: otherRoot.path) else { continue }
+                let otherUpserts: [IndexEntry] = upserts.compactMap { entry in
+                    guard let path = SourcePaths.translate(entry.item.relativePath, by: offset) else { return nil }
+                    var moved = entry
+                    moved.item = entry.item.moved(to: otherID, relativePath: path)
+                    return moved
+                }
+                let otherRemoved = removedPaths.compactMap { SourcePaths.translate($0, by: offset) }
+                guard !otherUpserts.isEmpty || !otherRemoved.isEmpty else { continue }
+                if applyLocalChangeToSource(upserts: otherUpserts, removedPaths: otherRemoved, for: otherID) {
+                    changed = true
+                }
+            }
+        }
+        if changed { revision += 1 }
+    }
+
+    /// One source's part of `applyLocalChange`: the index, the paths a running scan
+    /// must not bring back, and the snapshot. Returns whether the index changed.
+    private func applyLocalChangeToSource(upserts: [IndexEntry], removedPaths: [String], for id: UUID) -> Bool {
         if !removedPaths.isEmpty, scans[id] != nil {
             locallyRemovedPaths[id, default: []].formUnion(removedPaths)
         }
         if !upserts.isEmpty { locallyRemovedPaths[id]?.subtract(upserts.map(\.item.relativePath)) }
-        guard index.apply(upserts: upserts, removedPaths: removedPaths, for: id) else { return }
-        revision += 1
+        guard index.apply(upserts: upserts, removedPaths: removedPaths, for: id) else { return false }
         if scans[id] == nil {
             let entries = index.entries(of: id)
             Task { [store] in await store.save(entries, for: id) }
         }
+        return true
     }
 
     private func updateWritable(_ id: UUID) {
