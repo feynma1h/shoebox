@@ -32,7 +32,9 @@ final class VideoPlayback {
     @ObservationIgnored private var statusObservation: NSKeyValueObservation?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var resumeAfterScrub = false
-    @ObservationIgnored private var isScrubbing = false
+    /// The scrubber is being dragged (playback is paused meanwhile, but the frame moves).
+    private(set) var isScrubbing = false
+    @ObservationIgnored private let asset: AVURLAsset
 
     init(item: MediaItem, url: URL, muted: Bool = true) {
         itemID = item.id
@@ -40,6 +42,7 @@ final class VideoPlayback {
         duration = item.duration ?? 0
         // Local file only: never follow references a movie file may carry to other files or URLs.
         let asset = AVURLAsset.localOnly(url: url)
+        self.asset = asset
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         player.allowsExternalPlayback = false
         player.isMuted = muted
@@ -123,6 +126,19 @@ final class VideoPlayback {
             resumeAfterScrub = false
             play()
         }
+    }
+
+    /// The frame on screen while paused, exactly (no tolerance), upright, for Live Text and
+    /// subject lifting. Nil once the player was torn down or the frame cannot be read.
+    func currentFrame() async -> CGImage? {
+        guard timeObserver != nil, !failed else { return nil }
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        // Live Text gains nothing past this size, and a 4K / 8K frame is a lot of memory.
+        generator.maximumSize = CGSize(width: 3840, height: 3840)
+        return try? await generator.image(at: player.currentTime()).image
     }
 
     /// Stops playback and lets go of the file. The object is dead afterwards.
