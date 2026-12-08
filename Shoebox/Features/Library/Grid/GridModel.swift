@@ -13,7 +13,7 @@ nonisolated struct GridSection: Identifiable, Sendable, Equatable {
 nonisolated struct DateCard: Identifiable, Sendable, Equatable {
     /// Start of the year or month.
     let date: Date
-    /// "2024", or "June 2024".
+    /// "2024", or "Jun 2024".
     let title: String
     /// The items it stands for: a contiguous range into the snapshot's items.
     let range: Range<Int>
@@ -176,7 +176,7 @@ final class GridModel {
             let date = interval?.start ?? sort.sectionDate(of: items[start])
             cards.append(DateCard(
                 date: date,
-                title: date.formatted(.dateTime.month(.wide).year()),
+                title: date.formatted(.dateTime.month(.abbreviated).year()),
                 range: start..<end,
                 keyIndex: keyIndex(in: start..<end, of: items)
             ))

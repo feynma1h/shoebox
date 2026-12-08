@@ -17,10 +17,10 @@ struct MediaGridView: View {
     let onOpenFolder: (FolderNode) -> Void
     /// Item to open scrolled to (its row at the top), if any: the month card tapped.
     var initialItem: Int? = nil
-    /// The item at the top left of the visible area changed (by scrolling).
-    var onTopItem: (Int) -> Void = { _ in }
-    /// The user started (true) or stopped (false) scrolling.
-    var onScrollPhase: (Bool) -> Void = { _ in }
+    /// The items on screen changed (by scrolling or zooming): the first and last visible
+    /// item, and whether the grid rests at the end it opens at (the newest end of the
+    /// Library, the top of a folder).
+    var onVisibleItems: (VisibleItems) -> Void = { _ in }
 
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
@@ -36,7 +36,7 @@ struct MediaGridView: View {
     @State private var followedSession: UUID?
     @State private var scrollPosition = ScrollPosition()
     @State private var foldersHeight: CGFloat = 0
-    @State private var lastTopItem: Int?
+    @State private var lastVisible: VisibleItems?
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -87,11 +87,8 @@ struct MediaGridView: View {
                 )
             } action: { old, new in
                 tracker.record(old: old, new: new)
-                reportTopItem(offset: new.offset, columns: columns, side: side)
+                reportVisibleItems(new, columns: columns, side: side)
                 DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
-            }
-            .onScrollPhaseChange { _, phase in
-                onScrollPhase(phase == .interacting || phase == .decelerating)
             }
             .onAppear {
                 guard let initialItem, let section = snapshot.sectionIndex(containing: initialItem) else { return }
@@ -141,16 +138,25 @@ struct MediaGridView: View {
         #endif
     }
 
-    /// Works out which item is at the top left of the visible area from the offset alone
-    /// (rows are all the same height), and tells the page when that changes.
-    private func reportTopItem(offset: CGFloat, columns: Int, side: CGFloat) {
-        guard !snapshot.items.isEmpty else { return }
+    /// Works out which items are on screen from the offset alone (rows are all the same
+    /// height), and tells the page when that changes.
+    private func reportVisibleItems(_ metrics: ScrollTracker.Metrics, columns: Int, side: CGFloat) {
+        let count = snapshot.items.count
+        guard count > 0, metrics.contentHeight > 0 else { return }
         let header = folders.isEmpty ? 0 : foldersHeight + GridMetrics.spacing
-        let row = Int(max(0, offset - header) / (side + GridMetrics.spacing))
-        let top = min(snapshot.items.count - 1, row * columns)
-        guard top != lastTopItem else { return }
-        lastTopItem = top
-        onTopItem(top)
+        let pitch = side + GridMetrics.spacing
+        let firstRow = Int(max(0, metrics.offset - header) / pitch)
+        let lastRow = Int(max(0, metrics.offset + metrics.containerHeight - header - 1) / pitch)
+        let first = min(count - 1, firstRow * columns)
+        let last = min(count - 1, max(first, (lastRow + 1) * columns - 1))
+        // Within a few points of the end the page opens at.
+        let atRest = startsAtNewest
+            ? metrics.offset + metrics.containerHeight >= metrics.contentHeight - 8
+            : metrics.offset <= 8
+        let visible = VisibleItems(range: first...last, isAtRest: atRest)
+        guard visible != lastVisible else { return }
+        lastVisible = visible
+        onVisibleItems(visible)
     }
 
     // MARK: Opening and selecting
@@ -377,6 +383,12 @@ struct MediaGridView: View {
             proxy.scrollTo(layout.row(forItem: target, sectionIndex: section))
         }
     }
+}
+
+/// What part of the grid is on screen.
+nonisolated struct VisibleItems: Equatable, Sendable {
+    var range: ClosedRange<Int>
+    var isAtRest: Bool
 }
 
 enum GridMoveDirection {

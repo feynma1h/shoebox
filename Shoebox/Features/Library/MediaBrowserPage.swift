@@ -24,10 +24,9 @@ struct MediaBrowserPage: View {
     /// Index of the item at the top of the visible area, kept up to date while scrolling
     /// without redrawing the page (it is not observed).
     @State private var topItem = TopItemBox()
-    /// The date of the top visible row, shown in place of the title while scrolling.
-    @State private var scrollDate: String?
-    @State private var showsScrollDate = false
-    @State private var hideScrollDate: Task<Void, Never>?
+    /// The dates on screen, shown under the title in place of the item count once the
+    /// grid has moved away from the end it opens at, as in Photos.
+    @State private var visibleDates: String?
 
     init(target: BrowseTarget) {
         self.target = target
@@ -82,9 +81,10 @@ struct MediaBrowserPage: View {
         .toolbarTitleDisplayMode(.inline)
         .toolbar(removing: selection.isSelecting ? nil : .title)
         .toolbar {
-            if !selection.isSelecting {
+            // Photos shows no title over its Years and Months cards.
+            if !selection.isSelecting, grouping == .all {
                 ToolbarItem(placement: .topBarLeading) {
-                    PageLargeTitle(title: title, subtitle: subtitle, date: showsScrollDate ? scrollDate : nil)
+                    PageLargeTitle(title: title, subtitle: visibleDates ?? subtitle)
                 }
                 .sharedBackgroundVisibility(.hidden)
             }
@@ -199,8 +199,7 @@ struct MediaBrowserPage: View {
                         selectedItems: selectedItems,
                         onOpenFolder: openFolder,
                         initialItem: entry.grouping == .all ? entry.index : nil,
-                        onTopItem: { scrolled(toItem: $0) },
-                        onScrollPhase: scrollPhaseChanged
+                        onVisibleItems: { visibleItemsChanged($0) }
                     )
                     .id(ViewKey(grouping: .all, reset: model.snapshot.resetToken))
                     .transition(entry.transition)
@@ -216,8 +215,7 @@ struct MediaBrowserPage: View {
                         initialCard: entry.grouping == grouping ? entry.index : nil,
                         onOpenFolder: openFolder,
                         onOpen: { openCard($0) },
-                        onTopCard: { scrolled(toItem: cards[$0].range.lowerBound) },
-                        onScrollPhase: scrollPhaseChanged
+                        onTopCard: { topItem.index = cards[$0].range.lowerBound }
                     )
                     .id(ViewKey(grouping: grouping, reset: model.snapshot.resetToken))
                     .transition(entry.transition)
@@ -261,33 +259,25 @@ struct MediaBrowserPage: View {
         }
         entry = ViewEntry(grouping: newGrouping, index: index, isFiner: isFiner)
         if let item { topItem.index = item }
-        showsScrollDate = false
+        visibleDates = nil
         withAnimation(.smooth(duration: 0.4)) { storedGrouping = newGrouping }
     }
 
-    // MARK: Date while scrolling
+    // MARK: Dates on screen
 
-    private func scrolled(toItem index: Int) {
-        topItem.index = index
-        let label = ScrollDateLabel.text(
-            for: model.snapshot.items, at: index, sort: sort, grouping: grouping, zoomLevel: zoomLevel
-        )
-        if label != scrollDate { scrollDate = label }
-    }
-
-    /// As in Photos: the date replaces the title as soon as the user scrolls, stays a
-    /// moment after the scrolling stops, then the title comes back, cross-fading each way.
-    private func scrollPhaseChanged(_ isScrolling: Bool) {
-        hideScrollDate?.cancel()
-        if isScrolling {
-            guard !showsScrollDate else { return }
-            withAnimation(.easeInOut(duration: ScrollDateLabel.fade)) { showsScrollDate = true }
-        } else if showsScrollDate {
-            hideScrollDate = Task {
-                try? await Task.sleep(for: ScrollDateLabel.hold)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeInOut(duration: ScrollDateLabel.fade)) { showsScrollDate = false }
-            }
+    /// As in Photos: once the grid is away from the end it opens at, the subtitle gives the
+    /// dates on screen ("21 Jul – 30 Aug 2026"), following the scrolling; back at that end
+    /// it gives the item count again. The title never changes.
+    private func visibleItemsChanged(_ visible: VisibleItems) {
+        // A switch to Years or Months opens on what is in the middle of the screen.
+        topItem.index = (visible.range.lowerBound + visible.range.upperBound) / 2
+        let text = visible.isAtRest ? nil : VisibleDatesLabel.text(for: model.snapshot.items, in: visible.range, sort: sort)
+        guard text != visibleDates else { return }
+        // Cross-fades between the count and the dates; plain changes while scrolling.
+        if (text == nil) != (visibleDates == nil) {
+            withAnimation(.easeInOut(duration: 0.2)) { visibleDates = text }
+        } else {
+            visibleDates = text
         }
     }
 
@@ -393,16 +383,11 @@ private extension View {
 }
 
 #if os(iOS)
-/// Photos' page title: the name in large bold type over the item count; while the
-/// user scrolls, the date of the top row in its place.
+/// Photos' page title: the name in large bold type over the item count, or over the
+/// dates on screen once the grid has been scrolled away from where it opens.
 private struct PageLargeTitle: View {
     let title: String
     let subtitle: String
-    /// Shown instead of the title and count while scrolling.
-    let date: String?
-
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var titleWidth: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -413,24 +398,10 @@ private struct PageLargeTitle: View {
                 Text(subtitle)
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(1)
+                    .contentTransition(.opacity)
             }
         }
         .fixedSize()
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleWidth = $0 }
-        .opacity(date == nil ? 1 : 0)
-        // Drawn over the title, so a date wider than the name never pushes the bar's
-        // buttons into an overflow menu; a long one shrinks a little instead.
-        .overlay(alignment: .leading) {
-            if let date {
-                Text(date)
-                    .font(.title.bold())
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: max(titleWidth, horizontalSizeClass == .compact ? 150 : 320), alignment: .leading)
-                    .contentTransition(.opacity)
-                    .transition(.opacity)
-            }
-        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
     }
@@ -458,26 +429,19 @@ final class TopItemBox {
     var index: Int?
 }
 
-/// The date shown in place of the page title while scrolling.
-nonisolated enum ScrollDateLabel {
-    /// How long the date stays after scrolling stops, and the cross-fade each way.
-    static let hold: Duration = .milliseconds(1200)
-    static let fade: Double = 0.25
-
-    /// "14 Jun 2024" in All at the larger sizes, "June 2024" at the smallest (where a row
-    /// spans days) and in Months, "2024" in Years. Nil in an order without dates (Name).
-    static func text(for items: [MediaItem], at index: Int, sort: MediaSort, grouping: GridGrouping, zoomLevel: Int) -> String? {
-        guard sort.groupsByDate, items.indices.contains(index) else { return nil }
-        let date = sort.sectionDate(of: items[index])
-        switch grouping {
-        case .years:
-            return date.formatted(.dateTime.year())
-        case .months:
-            return date.formatted(.dateTime.month(.wide).year())
-        case .all:
-            return zoomLevel <= 1
-                ? date.formatted(.dateTime.month(.wide).year())
-                : date.formatted(.dateTime.day().month(.abbreviated).year())
+/// The dates on screen, shown under the page title while the grid is scrolled.
+nonisolated enum VisibleDatesLabel {
+    /// "21 Jul – 30 Aug 2026", "3 – 9 Aug 2026", or "4 Aug 2026" when everything on screen
+    /// is from one day, in the order's date (date taken, or modified). Nil in Name order.
+    static func text(for items: [MediaItem], in range: ClosedRange<Int>, sort: MediaSort) -> String? {
+        guard sort.groupsByDate, items.indices.contains(range.lowerBound), items.indices.contains(range.upperBound) else { return nil }
+        let a = sort.sectionDate(of: items[range.lowerBound])
+        let b = sort.sectionDate(of: items[range.upperBound])
+        let (start, end) = a <= b ? (a, b) : (b, a)
+        let calendar = Calendar.current
+        if calendar.isDate(start, inSameDayAs: end) {
+            return start.formatted(.dateTime.day().month(.abbreviated).year())
         }
+        return (start..<end).formatted(.interval.day().month(.abbreviated).year())
     }
 }

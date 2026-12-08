@@ -15,9 +15,9 @@ struct DateCardsView: View {
     let initialCard: Int?
     let onOpenFolder: (FolderNode) -> Void
     let onOpen: (DateCard) -> Void
-    /// The card at the top of the visible area changed (by scrolling).
+    /// The card in the middle of the visible area changed (by scrolling): where a switch
+    /// to another view opens.
     let onTopCard: (Int) -> Void
-    let onScrollPhase: (Bool) -> Void
 
     @Environment(\.displayScale) private var displayScale
     @State private var foldersHeight: CGFloat = 0
@@ -34,7 +34,7 @@ struct DateCardsView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldersHeight = $0 }
                     }
                     ForEach(0..<rows, id: \.self) { row in
-                        HStack(spacing: layout.spacing) {
+                        HStack(alignment: .top, spacing: layout.gutter) {
                             ForEach(row * layout.columns..<min(cards.count, (row + 1) * layout.columns), id: \.self) { index in
                                 DateCardView(
                                     card: cards[index],
@@ -49,19 +49,20 @@ struct DateCardsView: View {
                     }
                 }
                 .padding(.horizontal, layout.margin)
-                .padding(.vertical, layout.spacing)
+                .padding(.vertical, 16)
             }
             .defaultScrollAnchor(startsAtNewest ? .bottom : .top, for: .initialOffset)
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                let pitch = layout.cardHeight + layout.spacing
+            .onScrollGeometryChange(for: CGFloat.self) {
+                $0.contentOffset.y + $0.contentInsets.top + $0.containerSize.height / 2
+            } action: { _, middle in
+                let pitch = layout.rowHeight + layout.spacing
                 let headerHeight = folders.isEmpty ? 0 : foldersHeight + layout.spacing
-                let row = Int(max(0, offset - headerHeight - layout.spacing) / pitch)
+                let row = Int(max(0, middle - headerHeight - 16) / pitch)
                 let top = min(cards.count - 1, row * layout.columns)
                 guard top >= 0, top != lastTopCard else { return }
                 lastTopCard = top
                 onTopCard(top)
             }
-            .onScrollPhaseChange { _, phase in onScrollPhase(phase.isScrolling) }
             .onAppear {
                 guard let initialCard, initialCard < cards.count else { return }
                 proxy.scrollTo(initialCard / layout.columns, anchor: .top)
@@ -70,25 +71,39 @@ struct DateCardsView: View {
     }
 }
 
-/// Sizes of the cards: full width on iPhone, in columns on wider screens, as in Photos.
+/// Sizes of the cards, measured on Photos: on iPhone one full-width card per row with
+/// 20-point margins, Years cards 4:3, Months cards 3:2 under their month; columns on
+/// wider screens.
 nonisolated struct CardLayout {
     let columns: Int
+    /// Vertical gap between rows (from a card to the next row's month title in Months).
     let spacing: CGFloat
+    /// Horizontal gap between columns.
+    let gutter: CGFloat
     let margin: CGFloat
     let cardWidth: CGFloat
     let cardHeight: CGFloat
+    /// The month title above each Months card, with its gap to the card (0 in Years).
+    let headerHeight: CGFloat
+
+    static let monthTitleHeight: CGFloat = 30
+    static let monthTitleGap: CGFloat = 10
 
     init(grouping: GridGrouping, width: CGFloat) {
         let isYears = grouping == .years
-        margin = width < 500 ? 16 : 20
-        spacing = width < 500 ? 12 : 16
+        margin = 20
+        gutter = 20
+        spacing = isYears ? 30 : 26
         // Narrowest a card may get before another column fits.
         let minimum: CGFloat = isYears ? 420 : 330
-        columns = max(1, Int((width - 2 * margin + spacing) / (minimum + spacing)))
-        cardWidth = max(1, (width - 2 * margin - CGFloat(columns - 1) * spacing) / CGFloat(columns))
-        // Years: nearly square; months a little flatter.
-        cardHeight = (cardWidth * (isYears ? 1.0 : 0.82)).rounded()
+        columns = max(1, Int((width - 2 * margin + gutter) / (minimum + gutter)))
+        cardWidth = max(1, (width - 2 * margin - CGFloat(columns - 1) * gutter) / CGFloat(columns))
+        cardHeight = (cardWidth * (isYears ? 3.0 / 4.0 : 2.0 / 3.0)).rounded()
+        headerHeight = isYears ? 0 : Self.monthTitleHeight + Self.monthTitleGap
     }
+
+    /// Height of one row: the card and, in Months, its title.
+    var rowHeight: CGFloat { headerHeight + cardHeight }
 }
 
 struct DateCardView: View {
@@ -100,36 +115,60 @@ struct DateCardView: View {
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            Color.clear
-                .frame(width: size.width, height: size.height)
-                .overlay {
-                    ThumbnailView(item: item, pixelSize: pixelSize)
-                }
-                .overlay(alignment: .topLeading) {
-                    Text(card.title)
-                        .font(grouping == .years ? .system(size: 34, weight: .bold) : .system(size: 26, weight: .bold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.35), radius: 6, y: 1)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .padding(.horizontal, 18)
-                        .padding(.top, 16)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .background(alignment: .top) {
-                            // Keeps white type readable over a light photo.
-                            LinearGradient(colors: [.black.opacity(0.35), .clear], startPoint: .top, endPoint: .bottom)
-                                .frame(height: 110)
-                        }
-                }
-                .clipShape(.rect(cornerRadius: 22))
-                .contentShape(.rect(cornerRadius: 22))
+        VStack(alignment: .leading, spacing: CardLayout.monthTitleGap) {
+            if grouping == .months {
+                // Photos puts the month over the card, in the page's own colour.
+                Text(card.title)
+                    .font(.title2.bold())
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .frame(height: CardLayout.monthTitleHeight, alignment: .bottomLeading)
+            }
+            Button(action: action) {
+                Color.clear
+                    .frame(width: size.width, height: size.height)
+                    .overlay {
+                        ThumbnailView(item: item, pixelSize: pixelSize)
+                    }
+                    .overlay(alignment: .topLeading) { label }
+                    .clipShape(.rect(cornerRadius: 14))
+                    .contentShape(.rect(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+            }
+            .buttonStyle(CardButtonStyle())
         }
-        .buttonStyle(CardButtonStyle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.title)
         .accessibilityValue("\(card.range.count) items")
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { action() }
+    }
+
+    /// Years: the year on the card. Months: how many items the month holds.
+    private var label: some View {
+        Group {
+            if grouping == .years {
+                Text(card.title)
+                    .font(.system(size: 24, weight: .bold))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 14)
+            } else {
+                Text(card.range.count, format: .number)
+                    .font(.title3.weight(.medium))
+                    .monospacedDigit()
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(alignment: .top) {
+            // Keeps white type readable over a light photo.
+            LinearGradient(colors: [.black.opacity(0.22), .clear], startPoint: .top, endPoint: .bottom)
+                .frame(height: 80)
+        }
     }
 }
 

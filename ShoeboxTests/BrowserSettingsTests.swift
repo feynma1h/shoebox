@@ -42,16 +42,23 @@ struct BrowserSettingsTests {
         #expect(FolderCoverRule().sort == StorageKeys.defaultFolderSort)
     }
 
-    @Test func scrollDateFollowsTheView() {
+    @Test func visibleDatesSpanWhatIsOnScreen() {
         let day: TimeInterval = 86_400
-        let items = [MediaItem(sourceID: UUID(), relativePath: "a.jpg", kind: .photo, fileSize: 1,
-                               date: Date(timeIntervalSinceReferenceDate: 800 * day), modificationDate: .now)]
-        let date = items[0].date
-        #expect(ScrollDateLabel.text(for: items, at: 0, sort: .oldestFirst, grouping: .years, zoomLevel: 2) == date.formatted(.dateTime.year()))
-        #expect(ScrollDateLabel.text(for: items, at: 0, sort: .oldestFirst, grouping: .months, zoomLevel: 2) == date.formatted(.dateTime.month(.wide).year()))
-        #expect(ScrollDateLabel.text(for: items, at: 0, sort: .oldestFirst, grouping: .all, zoomLevel: 0) == date.formatted(.dateTime.month(.wide).year()))
-        #expect(ScrollDateLabel.text(for: items, at: 0, sort: .oldestFirst, grouping: .all, zoomLevel: 3) == date.formatted(.dateTime.day().month(.abbreviated).year()))
-        #expect(ScrollDateLabel.text(for: items, at: 0, sort: .name, grouping: .all, zoomLevel: 3) == nil)
-        #expect(ScrollDateLabel.text(for: items, at: 5, sort: .oldestFirst, grouping: .all, zoomLevel: 3) == nil)
+        func item(_ days: Double) -> MediaItem {
+            MediaItem(sourceID: UUID(), relativePath: "\(days).jpg", kind: .photo, fileSize: 1,
+                      date: Date(timeIntervalSinceReferenceDate: 800 * day + days * day), modificationDate: .now)
+        }
+        let items = [item(0), item(0.1), item(40)]
+        let first = items[0].date, last = items[2].date
+        #expect(VisibleDatesLabel.text(for: items, in: 0...2, sort: .oldestFirst)
+                == (first..<last).formatted(.interval.day().month(.abbreviated).year()))
+        // Newest first: the same span, earliest date first.
+        #expect(VisibleDatesLabel.text(for: items.reversed(), in: 0...2, sort: .newestFirst)
+                == (first..<last).formatted(.interval.day().month(.abbreviated).year()))
+        // One day on screen: just that day.
+        #expect(VisibleDatesLabel.text(for: items, in: 0...1, sort: .oldestFirst)
+                == first.formatted(.dateTime.day().month(.abbreviated).year()))
+        #expect(VisibleDatesLabel.text(for: items, in: 0...2, sort: .name) == nil)
+        #expect(VisibleDatesLabel.text(for: items, in: 0...5, sort: .oldestFirst) == nil)
     }
 }
