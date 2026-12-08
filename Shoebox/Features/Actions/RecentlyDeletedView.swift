@@ -94,6 +94,7 @@ struct RecentlyDeletedView: View {
                 ForEach(items) { item in
                     RecentlyDeletedCell(item: item, pixelSize: ThumbnailTier.pixelSize(points: Self.minimumCell * 1.5, scale: displayScale))
                         .onTapGesture { chosen = item }
+                        .accessibilityAction { chosen = item }
                         .contextMenu {
                             Button("Recover", systemImage: "arrow.uturn.backward") { recover([item]) }
                             Divider()

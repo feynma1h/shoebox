@@ -38,6 +38,9 @@ struct RootView: View {
         }
         .onChange(of: appState.selection) {
             appState.path = []
+            // Picking another place in the sidebar leaves the viewer, as in Photos
+            // (on the Mac it would otherwise stay over the new page).
+            if appState.isViewerOpen { appState.closeViewer(animated: false) }
         }
         #if DEBUG
         // Test hook: SHOEBOX_DEBUG_OPEN=<filename fragment> opens the viewer on the

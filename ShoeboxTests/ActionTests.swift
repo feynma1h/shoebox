@@ -250,6 +250,43 @@ struct ActionTests {
         #expect(library.items(in: .everything).isEmpty)
     }
 
+    @Test func pickingTheFolderAgainGrantsWriteAccess() async throws {
+        let context = try Context()
+        defer { context.cleanUp() }
+        try context.fixture.writeImage("a.jpg")
+        let other = context.fixture.base.appending(path: "other", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+
+        // A source as saved by a read-only build: no write grant recorded.
+        let storage = LibraryStorage.contained(in: context.fixture.storage)
+        let legacy = MediaSource(
+            id: UUID(), name: "drive", bookmark: try SourceAccess.makeBookmark(for: context.fixture.drive),
+            dateAdded: .now, hasWriteGrant: false
+        )
+        SourceListStore(file: storage.sourcesFile).save([legacy])
+        let library = context.makeLibrary()
+        await library.bootstrap()
+        await library.waitUntilIdle()
+        #if os(macOS)
+        #expect(library.writeAccess(for: legacy.id) == .needsGrant)
+        #expect(library.sourcesAwaitingWriteGrantPrompt.map(\.id) == [legacy.id])
+        let item = try #require(library.items(in: .everything).first)
+        await #expect(throws: MediaActionError.self) { try await library.duplicate(item) }
+
+        // Asked once: not offered again, even after a relaunch.
+        library.markAskedForWriteGrant(legacy.id)
+        #expect(library.sourcesAwaitingWriteGrantPrompt.isEmpty)
+
+        // Another folder is refused; the source's own folder grants access.
+        await #expect(throws: LibraryError.self) { try await library.grantWriteAccess(to: legacy.id, pickedFolder: other) }
+        #expect(library.writeAccess(for: legacy.id) == .needsGrant)
+        #endif
+        try await library.grantWriteAccess(to: legacy.id, pickedFolder: context.fixture.drive)
+        #expect(library.writeAccess(for: legacy.id) == .allowed)
+        #expect(SourceListStore(file: storage.sourcesFile).load()?.first?.hasWriteGrant == true)
+        #expect(SourceListStore(file: storage.sourcesFile).load()?.first?.didAskForWriteGrant == true)
+    }
+
     @Test func legacySourcesDecodeWithoutAWriteGrant() throws {
         let json = #"[{"id":"\#(UUID().uuidString)","name":"Old","bookmark":"","dateAdded":0}]"#
         let sources = try JSONDecoder().decode([MediaSource].self, from: Data(json.utf8))
