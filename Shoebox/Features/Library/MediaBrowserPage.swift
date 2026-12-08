@@ -169,11 +169,46 @@ struct MediaBrowserPage: View {
             return String(localized: "Scanning… \(found) found")
         }
         guard model.isLoaded, !library.sources.isEmpty else { return "" }
-        let count = model.snapshot.items.count
-        switch appState.filter {
-        case .all: return String(localized: "\(count) Items")
-        case .photos: return String(localized: "\(count) Photos")
-        case .videos: return String(localized: "\(count) Videos")
+        let searching = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return BrowserSubtitle.text(
+            itemCount: model.snapshot.items.count,
+            filter: appState.filter,
+            folders: visibleFolders,
+            // A folder's count is unfiltered and ignores the search: shown only when
+            // nothing narrows the page, so it never sits next to filtered numbers.
+            showsFolderContents: appState.filter == .all && !searching
+        )
+    }
+}
+
+/// The page subtitle: what the page really holds, items and subfolders.
+nonisolated enum BrowserSubtitle {
+    /// - "40 Items", "12 Photos", "3 Videos" for a page without subfolders;
+    /// - "40 Items · 3 Folders" for items and subfolders;
+    /// - "3 Folders · 128 Items" for subfolders only, the items being everything
+    ///   inside them (when `showsFolderContents`), else just "3 Folders".
+    static func text(itemCount: Int, filter: MediaFilter, folders: [FolderNode], showsFolderContents: Bool) -> String {
+        let folderCount = folders.count
+        guard folderCount > 0 else { return items(itemCount, filter: filter) }
+        let foldersText = inflected("^[\(folderCount) Folder](inflect: true)")
+        if itemCount > 0 {
+            return "\(items(itemCount, filter: filter)) · \(foldersText)"
         }
+        let inside = folders.reduce(0) { $0 + $1.itemCount }
+        guard showsFolderContents, inside > 0 else { return foldersText }
+        return "\(foldersText) · \(items(inside, filter: .all))"
+    }
+
+    private static func items(_ count: Int, filter: MediaFilter) -> String {
+        switch filter {
+        case .all: inflected("^[\(count) Item](inflect: true)")
+        case .photos: inflected("^[\(count) Photo](inflect: true)")
+        case .videos: inflected("^[\(count) Video](inflect: true)")
+        }
+    }
+
+    /// Applies the `^[…](inflect: true)` grammar agreement ("1 Item", "2 Items").
+    private static func inflected(_ value: String.LocalizationValue) -> String {
+        String(AttributedString(localized: value).characters)
     }
 }
