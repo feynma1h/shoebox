@@ -79,9 +79,40 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   Duplicate, divider, Delete) and `WriteAccessNote(sourceID:)`. They need a
   `.mediaActionsHost()` above them for the confirmation and error alerts: the library window
   has one; a full-screen cover (the iOS viewer) needs its own inside the cover.
-- Mac menus (`ShoeboxCommands`): Edit ▸ Copy (⌘C) and the Image menu (Share, Duplicate ⌘D,
-  Delete ⌫ with confirmation, Move to Recently Deleted ⌘⌫) act on the viewer's item when it
-  is open, otherwise on the grid's selection (`FocusedValues.selectedMediaItem`).
+- Mac menus (`ShoeboxCommands`): Edit ▸ Copy (⌘C), Edit ▸ Select All (⌘A) and the Image menu
+  (Share, Duplicate ⌘D, Delete ⌫ with confirmation, Move to Recently Deleted ⌘⌫) act on the
+  viewer's item when it is open, otherwise on the grid's selection
+  (`FocusedValues.selectedMediaItems`, published by the top browser page).
+- Many items (`LibraryBulkActions.swift`): `copyToPasteboard(_:[MediaItem])`, `duplicate(_:)` and
+  `moveToRecentlyDeleted(_:)` return a `BulkActionOutcome` (successes and per-item failures); each
+  drive's files are handled in one `DriveIO` job and the index is changed once at the end, so the
+  grid updates once. UI: `BulkShareButton` (one share sheet with every file), `BulkCopyButton`,
+  `BulkDuplicateButton`, `BulkDeleteButton` ("Delete 12 Photos" confirmation naming the drives),
+  `BulkActionMenuItems`, `WriteAccessNotes`; the host's controller has `requestDelete(_:onConfirm:)`,
+  `delete(_:)`, `copy(_:)`, `duplicate(_:)` for arrays, with one alert summing up failures.
+  Duplicate and Delete are disabled unless every selected item's drive can be changed.
+
+## Multi-select
+
+- `GridSelection` (`Grid/GridSelection.swift`) is a value owned by each `MediaBrowserPage` and
+  bound into the grid and toolbar: selected ids, an anchor and a lead (⇧ ranges, arrow keys), the
+  iOS select mode, and the state of a swipe-to-select drag. After every reload the page prunes it
+  to the items still in the grid (deleted, gone with a drive, or hidden by filter or search).
+  Switching the sidebar makes a new page, so its selection starts empty; a pushed folder page has
+  its own and the page below keeps its.
+- iPhone / iPad: Select (top right) enters select mode: the title reads "N Photos Selected", a tap
+  toggles a cell (blue checkmark, veiled picture) instead of opening it, and the bottom bar holds
+  Share, the count, a ⋯ menu (Copy, Duplicate, Select All / Deselect All, write-access notes) and
+  Delete; Cancel leaves. Delete and Duplicate end select mode. Swipe to select:
+  `SwipeToSelectGesture` (`Grid/SwipeToSelect.swift`, a `UIPanGestureRecognizer` that only
+  begins on a sideways start, and that the scroll view's pan waits for) plus `GridHitTester`,
+  which visible rows keep told of their frames in the grid's content space while select mode is
+  on; holding the finger near the top or bottom edge scrolls on.
+- Mac: click selects one, ⌘-click toggles, ⇧-click / ⇧-arrows extend from the anchor, arrows move
+  a single selection, Esc clears, ⌘A selects all; a Share button in the toolbar shares the
+  selection.
+- The context menu of a selected cell (in a selection of several) acts on the whole selection;
+  any other cell's menu acts on that item alone.
 - The grid's long-press menu lifts the whole photo as its own preview; while it is up,
   `GridModel.reload` holds back new snapshots (`CellMenuPresence`), so a scan cannot shift
   the cells under an open menu.
