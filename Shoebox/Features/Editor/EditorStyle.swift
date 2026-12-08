@@ -24,43 +24,81 @@ enum EditorStyle {
 }
 
 #if os(iOS)
-/// Cancel, as Photos' editor labels it: text in a glass capsule.
-struct EditorCancelButton: View {
-    let action: () -> Void
+/// The editors' top bar on iPhone and iPad, as Photos has it: ✕, then the tools of the
+/// tab (Undo / Redo, or mute in the Video tab) in one capsule; on the right •••, then ✓.
+/// They are real toolbar items, so they get the system's glass buttons (all the same
+/// size) and the discard pop-up grows out of the ✕ as it does in Photos.
+struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
+    let hasChanges: Bool
+    let canFinish: Bool
+    let isSaving: Bool
+    let close: () -> Void
+    let done: () -> Void
+    @ViewBuilder let tools: Tools
+    @ViewBuilder let more: More
 
-    var body: some View {
-        Button(action: action) {
-            Text("Cancel").lineLimit(1).fixedSize()
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            EditorCancelButton(hasChanges: hasChanges, close: close)
         }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
+        ToolbarSpacer(.fixed, placement: .topBarLeading)
+        ToolbarItemGroup(placement: .topBarLeading) {
+            tools
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                more
+            } label: {
+                Label("More", systemImage: isSaving ? "hourglass" : "ellipsis")
+            }
+        }
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) {
+            EditorDoneButton(hasChanges: hasChanges, action: done)
+                .disabled(!canFinish)
+        }
     }
 }
 
-/// Done: yellow with dark text while there are changes, a plain glass capsule otherwise.
+/// ✕: closes the editor, first asking in a pop-up that grows out of the button (as
+/// Photos does) when there are changes to lose.
+struct EditorCancelButton: View {
+    let hasChanges: Bool
+    let close: () -> Void
+
+    @State private var confirmingDiscard = false
+
+    var body: some View {
+        Button("Cancel", systemImage: "xmark") {
+            if hasChanges { confirmingDiscard = true } else { close() }
+        }
+        .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .hidden) {
+            Button("Discard Changes", role: .destructive, action: close)
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to discard your changes?")
+        }
+    }
+}
+
+/// ✓: yellow with a dark tick while there are changes, a plain glass circle with a grey
+/// tick otherwise (as in Photos).
 struct EditorDoneButton: View {
     let hasChanges: Bool
     let action: () -> Void
 
     var body: some View {
         if hasChanges {
-            Button(action: action) {
-                Text("Done").fontWeight(.semibold).lineLimit(1).fixedSize()
-            }
-            .buttonStyle(.glassProminent)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .tint(.yellow)
-            .foregroundStyle(.black)
+            Button("Done", systemImage: "checkmark", action: action)
+                .buttonStyle(.glassProminent)
+                .tint(.yellow)
+                .foregroundStyle(.black)
         } else {
+            // A toolbar draws its buttons' labels in the tint; the tick is grey as in Photos.
             Button(action: action) {
-                Text("Done").fontWeight(.semibold).lineLimit(1).fixedSize()
+                Label("Done", systemImage: "checkmark")
             }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
-            .foregroundStyle(.secondary)
+            .tint(.secondary)
         }
     }
 }

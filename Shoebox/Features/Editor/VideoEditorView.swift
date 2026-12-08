@@ -34,10 +34,12 @@ struct VideoEditorView: View {
                 #endif
             }
             .onDisappear { model.teardown() }
+            #if os(macOS)
             .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
                 Button("Discard Changes", role: .destructive) { onClose() }
                 Button("Keep Editing", role: .cancel) {}
             }
+            #endif
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
@@ -214,10 +216,16 @@ struct VideoEditorView: View {
 
     #if os(iOS)
     private var phoneLayout: some View {
+        NavigationStack {
+            phoneContent
+                .toolbar { toolbar }
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .statusBarHidden()
+    }
+
+    private var phoneContent: some View {
         VStack(spacing: 0) {
-            phoneTopBar
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
             stage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .overlay(alignment: .top) {
@@ -244,38 +252,29 @@ struct VideoEditorView: View {
         .statusBarHidden()
     }
 
-    private var phoneTopBar: some View {
-        HStack(spacing: 12) {
-            EditorCancelButton(action: cancel)
+    private var toolbar: some ToolbarContent {
+        EditorToolbar(hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
+                      isSaving: isSavingCopy, close: onClose, done: done) {
+            // Mute in the Video tab, Undo / Redo in the others (⌘Z works in every tab).
             if model.tab == .video {
                 muteButton
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.circle)
-                    .controlSize(.large)
                     .background { undoShortcuts }
             } else {
-                EditorUndoControls(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
-                    .disabled(model.state != .ready)
+                Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
+                    .disabled(!model.canUndo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: .command)
+                Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
+                    .disabled(!model.canRedo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
             }
-            Spacer()
-            Menu {
-                Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
-                    .disabled(!canSaveCopy)
-                if model.canRevert {
-                    Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
-                        confirmingRevert = true
-                    }
+        } more: {
+            Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
+                .disabled(!canSaveCopy)
+            if model.canRevert {
+                Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
+                    confirmingRevert = true
                 }
-            } label: {
-                Image(systemName: isSavingCopy ? "hourglass" : "ellipsis")
-                    .frame(width: 22, height: 22)
             }
-            .accessibilityLabel("More")
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            EditorDoneButton(hasChanges: model.hasChanges, action: done)
-                .disabled(model.state != .ready || isSavingCopy)
         }
     }
     #endif
