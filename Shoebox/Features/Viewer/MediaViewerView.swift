@@ -6,6 +6,7 @@ import SwiftUI
 /// - `items`: the ordered list being browsed (same order as the grid).
 /// - `currentID`: the item shown; the viewer updates it as the user pages, so
 ///   the grid can scroll to it on close.
+/// - `actions`: buttons the presenter adds to the chrome (empty by default); see `ViewerActions`.
 /// - `onClose`: ask the presenter to dismiss.
 /// `Library` is read from the environment.
 ///
@@ -14,6 +15,7 @@ import SwiftUI
 struct MediaViewerView: View {
     let items: [MediaItem]
     @Binding var currentID: MediaItem.ID
+    var actions: ViewerActions
     var onClose: () -> Void
 
     @Environment(Library.self) private var library
@@ -27,9 +29,11 @@ struct MediaViewerView: View {
     @State private var stageFrame: CGRect = .zero
     #endif
 
-    init(items: [MediaItem], currentID: Binding<MediaItem.ID>, onClose: @escaping () -> Void) {
+    init(items: [MediaItem], currentID: Binding<MediaItem.ID>, actions: ViewerActions = ViewerActions(),
+         onClose: @escaping () -> Void) {
         self.items = items
         self._currentID = currentID
+        self.actions = actions
         self.onClose = onClose
     }
 
@@ -62,11 +66,12 @@ struct MediaViewerView: View {
         return 320
     }
 
-    /// Info stacked under the media (portrait iPhone).
-    private var inlineInfoShown: Bool { model.showInfo && !usesSidePanel }
+    /// How far the info stacked under the media is in (portrait iPhone): 0 put away (or
+    /// beside the media instead), 1 shown. Follows the finger during a drag.
+    private var stackedInfoProgress: CGFloat { usesSidePanel ? 0 : model.infoProgress }
 
     /// The stacked info panel always comes with the chrome: it holds the way back out.
-    private var chromeShown: Bool { model.chromeVisible || inlineInfoShown }
+    private var chromeShown: Bool { model.chromeVisible || stackedInfoProgress > 0 }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -82,7 +87,7 @@ struct MediaViewerView: View {
         .environment(model)
         #if os(iOS)
         // Photos hides the status bar under its info as well: the media runs to the top edge.
-        .statusBarHidden(!chromeShown || inlineInfoShown)
+        .statusBarHidden(!chromeShown || stackedInfoProgress >= 0.5)
         .persistentSystemOverlays(chromeShown ? .automatic : .hidden)
         // The viewer draws its own background, which a swipe down fades to reveal the grid.
         .presentationBackground(.clear)
@@ -93,6 +98,19 @@ struct MediaViewerView: View {
         .task { await ViewerDebugHooks.runActionsIfRequested() }
         #endif
         #if DEBUG
+        .task {
+            // Test hook: SHOEBOX_DEBUG_INFO=<0...1> poses the info that far in, as a drag
+            // held there would (1 shows it, as the button does).
+            guard let value = ProcessInfo.processInfo.environment["SHOEBOX_DEBUG_INFO"].flatMap(Double.init) else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            if value >= 1 {
+                withAnimation(.interpolatingSpring(ViewerModel.infoSpring)) { model.showInfo = true }
+            } else {
+                model.beginInfoDrag()
+                model.updateInfoDrag(translationY: -CGFloat(value) * model.infoTravel)
+            }
+        }
         .task {
             // Test hook: the current item (or every item) disappears from under the viewer.
             guard let drop = DebugHooks.drop else { return }
@@ -141,45 +159,54 @@ struct MediaViewerView: View {
             #else
             if let item = model.currentItem {
                 GeometryReader { proxy in
+                    let size = proxy.size
                     // Swiping up (or the info button) on a portrait iPhone moves the media to
-                    // the top of the screen and brings the info up underneath it.
-                    let mediaHeight = inlineInfoShown
-                        ? ViewerMath.infoMediaHeight(container: proxy.size, aspectRatio: aspectRatio(of: item))
-                        : proxy.size.height
-                    let pagerFrame = CGRect(origin: proxy.frame(in: .global).origin,
-                                            size: CGSize(width: proxy.size.width, height: mediaHeight))
+                    // the top of the screen, filling its width, and brings the info up under it.
+                    let infoMediaHeight = ViewerMath.infoMediaHeight(container: size, aspectRatio: aspectRatio(of: item))
+                    let progress = stackedInfoProgress
+                    let pagerFrame = CGRect(origin: proxy.frame(in: .global).origin, size: size)
                     ZStack(alignment: .top) {
                         ViewerPager(model: model, library: library, currentID: item.id,
                                     itemsVersion: model.itemsVersion) { dismiss, velocity in
                             endDismissDrag(dismiss: dismiss, velocity: velocity, item: item)
                         }
-                            .frame(height: mediaHeight)
-                            .clipped()
+                            .frame(width: size.width, height: size.height)
+                            .modifier(InfoRevealEffect(progress: progress, media: fallbackMediaRect(of: item, in: size),
+                                                       container: size, mediaHeight: infoMediaHeight))
                             .offset(y: model.infoDragOffset)
                             .modifier(dismissPose(of: item, in: pagerFrame))
                             .opacity(model.dismissal.phase == .fading ? 1 - model.dismissal.flightProgress : 1)
                             .allowsHitTesting(!model.dismissal.isLeaving)
-                        if inlineInfoShown {
-                            InfoPanelView(item: item)
-                                .contentMargins(.top, 12, for: .scrollContent)
-                                .contentMargins(.bottom, 32, for: .scrollContent)
-                                .padding(.top, mediaHeight)
-                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        if !usesSidePanel {
+                            // Always there in this layout, off the bottom edge while put away,
+                            // so a drag can bring it in from any point.
+                            InfoPanelView(item: item, isStacked: true, isActive: progress > 0)
+                                .contentMargins(.top, 18, for: .scrollContent)
+                                // Room for the button row, which stays over the panel.
+                                .contentMargins(.bottom, 120, for: .scrollContent)
+                                .frame(width: size.width, height: max(size.height - infoMediaHeight, 0))
+                                .offset(y: ViewerMath.infoPanelTop(container: size, mediaHeight: infoMediaHeight,
+                                                                   progress: progress))
+                                .allowsHitTesting(progress > 0 && !model.dismissal.isActive)
+                                .accessibilityHidden(progress == 0)
                         }
                     }
-                    .frame(width: proxy.size.width, height: proxy.size.height, alignment: .top)
+                    .frame(width: size.width, height: size.height, alignment: .top)
                     .onChange(of: pagerFrame, initial: true) {
                         stageFrame = pagerFrame
                         // Rotated or resized under the finger: the drag no longer means
                         // what it did, so it is taken back.
                         model.cancelDismissDrag()
                     }
+                    .onChange(of: ViewerMath.infoTravel(container: size, mediaHeight: infoMediaHeight), initial: true) { _, travel in
+                        model.infoTravel = travel
+                    }
                 }
                 .ignoresSafeArea()
             }
 
             // The bars fade with the distance dragged, not on a timer.
-            ViewerChrome(model: model, onClose: close)
+            ViewerChrome(model: model, actions: actions, infoProgress: stackedInfoProgress, onClose: close)
                 .dismissFade(.bars, model.dismissal)
                 .opacity(chromeShown ? 1 : 0)
                 .allowsHitTesting(chromeShown && !model.dismissal.isActive)
@@ -261,6 +288,40 @@ private extension MediaViewerView {
         model.commitDismissDrag(velocity: velocity, stage: stageFrame,
                                 fallbackMedia: fallbackMediaRect(of: item, in: stageFrame.size),
                                 cell: dismissDestination.cellFrame(), reduceMotion: reduceMotion, remove: remove)
+    }
+}
+
+// MARK: - Info stacked under the media
+
+/// Draws the pager for the stacked info's progress: the media aspect-fitted on the whole
+/// screen at 0, aspect-filling the band above the panel at 1 (cropped, edge to edge),
+/// along a straight line in between. Animatable in the progress, so the settling spring
+/// moves along the same path as the finger did.
+@Animatable
+struct InfoRevealEffect: ViewModifier {
+    var progress: CGFloat
+    /// The media's aspect-fitted frame on the full stage.
+    @AnimatableIgnored var media: CGRect
+    @AnimatableIgnored var container: CGSize
+    /// Height of the band above the panel with the info shown.
+    @AnimatableIgnored var mediaHeight: CGFloat
+
+    func body(content: Content) -> some View {
+        let reveal = ViewerMath.infoRevealPose(media: media, container: container, mediaHeight: mediaHeight,
+                                               progress: progress)
+        content
+            .scaleEffect(reveal.pose.scale)
+            .offset(reveal.pose.offset)
+            .mask { InfoRevealClip(rect: progress > 0 ? reveal.clip : nil) }
+    }
+}
+
+/// Clips the media to the band above the stacked info. At rest it clips nothing.
+private nonisolated struct InfoRevealClip: Shape {
+    var rect: CGRect?
+
+    func path(in bounds: CGRect) -> Path {
+        Path(rect ?? bounds.insetBy(dx: -4000, dy: -4000))
     }
 }
 #endif

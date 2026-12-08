@@ -35,6 +35,16 @@ struct FilmstripView: View {
             .gesture(scrub)
         }
         .frame(height: Self.cellSize.height)
+        #if os(iOS)
+        // Photos fades the strip out towards both edges rather than cutting it off.
+        .mask {
+            LinearGradient(stops: [.init(color: .clear, location: 0),
+                                   .init(color: .black, location: 0.14),
+                                   .init(color: .black, location: 0.86),
+                                   .init(color: .clear, location: 1)],
+                           startPoint: .leading, endPoint: .trailing)
+        }
+        #endif
         .onAppear { position = Double(model.index) }
         .onChange(of: model.index) { _, new in
             guard dragStart == nil else { return }

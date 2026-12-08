@@ -176,9 +176,16 @@ struct ViewerPager: UIViewControllerRepresentable {
             }
         }
 
-        /// The media follows the finger a little; letting go far or fast enough shows or
-        /// hides the info panel (the info button mirrors it: both drive `model.showInfo`).
+        /// Info under the media (portrait iPhone): the media, the panel and the chrome all
+        /// follow the finger 1:1 through `model.infoProgress`, and letting go settles on the
+        /// side the drag was heading for. Info beside the media: the media follows the
+        /// finger a little; letting go far or fast enough shows or hides the panel (the
+        /// info button mirrors it: both drive `model.showInfo`).
         private func handleInfoPan(_ pan: UIPanGestureRecognizer, revealing: Bool) {
+            guard !model.infoIsInline else {
+                handleStackedInfoPan(pan)
+                return
+            }
             let translation = pan.translation(in: pan.view)
             switch pan.state {
             case .began, .changed:
@@ -193,6 +200,28 @@ struct ViewerPager: UIViewControllerRepresentable {
                     if toggle { model.showInfo = revealing }
                     model.infoDragOffset = 0
                 }
+            default:
+                break
+            }
+        }
+
+        private func handleStackedInfoPan(_ pan: UIPanGestureRecognizer) {
+            // In the window: the pager itself is scaled and moved by this very drag.
+            let translationY = pan.translation(in: pan.view?.window).y
+            switch pan.state {
+            case .began:
+                setPagingEnabled(false)
+                freezeZoomView()
+                model.beginInfoDrag()
+                fallthrough
+            case .changed:
+                model.updateInfoDrag(translationY: translationY)
+            case .ended, .cancelled, .failed:
+                setPagingEnabled(true)
+                unfreezeZoomView()
+                let velocityY = pan.velocity(in: pan.view?.window).y
+                DebugHooks.trace("info drag ends translation=\(translationY) velocity=\(velocityY)")
+                model.endInfoDrag(velocityY: velocityY, cancelled: pan.state != .ended)
             default:
                 break
             }
