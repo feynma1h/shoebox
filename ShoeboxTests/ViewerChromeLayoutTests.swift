@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import Testing
 @testable import Shoebox
 
@@ -71,5 +72,17 @@ struct ViewerChromeLayoutTests {
         #expect(!ViewerChromeLayout.actionsOnTop(regularWidth: false, compactHeight: false))
         #expect(ViewerChromeLayout.actionsOnTop(regularWidth: false, compactHeight: true))
         #expect(ViewerChromeLayout.actionsOnTop(regularWidth: true, compactHeight: false))
+    }
+
+    @Test func menuEntriesCompareByWhatTheyShow() {
+        let item = MediaItem(sourceID: UUID(), relativePath: "a.jpg", kind: .photo, fileSize: 1, date: .now, modificationDate: .now)
+        let copy = ViewerAction(id: "copy", title: "Copy", systemImage: "doc.on.doc") { _ in }
+        // The presenter hands over new closures on every redraw: the menu must not change.
+        let copyAgain = ViewerAction(id: "copy", title: "Copy", systemImage: "doc.on.doc") { _ in }
+        #expect(ViewerMenuEntry.entries(for: [copy], item: item) == ViewerMenuEntry.entries(for: [copyAgain], item: item))
+        // What the menu shows does change it.
+        let disabled = ViewerAction(id: "copy", title: "Copy", systemImage: "doc.on.doc", isEnabled: { _ in false }) { _ in }
+        #expect(ViewerMenuEntry.entries(for: [copy], item: item) != ViewerMenuEntry.entries(for: [disabled], item: item))
+        #expect(ViewerMenuEntry.entries(for: [copy], item: nil).isEmpty)
     }
 }

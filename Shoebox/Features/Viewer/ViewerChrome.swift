@@ -39,6 +39,25 @@ struct ViewerAction: Identifiable {
     }
 }
 
+/// One line of the ⋯ menu as it looks for the item on screen: everything that decides
+/// whether an open menu needs redrawing, and nothing else.
+struct ViewerMenuEntry: Equatable, Identifiable {
+    var id: String
+    var title: String
+    var systemImage: String
+    var isDestructive: Bool
+    var isEnabled: Bool
+
+    /// The menu for `item`; empty with no item on screen.
+    static func entries(for actions: [ViewerAction], item: MediaItem?) -> [ViewerMenuEntry] {
+        guard let item else { return [] }
+        return actions.map { action in
+            ViewerMenuEntry(id: action.id, title: action.title, systemImage: action.systemImage,
+                            isDestructive: action.role == .destructive, isEnabled: action.isEnabled(item))
+        }
+    }
+}
+
 #if os(iOS)
 /// The auto-hiding controls drawn over the media, laid out as in Photos (see
 /// `ViewerChromeLayout`): a solid band in the viewer's background colour across the top,
@@ -188,6 +207,7 @@ struct ViewerChrome: View {
                     ViewerToolbarRow(model: model, actions: actions, onTop: true)
                 } else if !actions.menu.isEmpty {
                     ViewerMenuButton(model: model, actions: actions)
+                        .equatable()
                         .buttonStyle(.glass)
                         .buttonBorderShape(.circle)
                 }
@@ -226,21 +246,42 @@ private struct ViewerBand: View {
 }
 
 /// The ⋯ menu of the presenter's extra actions.
-private struct ViewerMenuButton: View {
-    let model: ViewerModel
-    let actions: ViewerActions
+///
+/// The viewer redraws often (a scan bumping the library, the full-size photo arriving,
+/// Live Text, playback, paging), and each redraw hands the chrome a new `ViewerActions`
+/// of new closures. Rebuilding an open menu's content makes UIKit rebuild the menu,
+/// which flickers. So this button sees only what the menu shows (`ViewerMenuEntry`
+/// values) and redraws only when that changes; the action runs on whatever item is on
+/// screen when it is chosen.
+private struct ViewerMenuButton: View, Equatable {
+    let entries: [ViewerMenuEntry]
     var width: CGFloat = 30
+    let perform: (_ actionID: String) -> Void
+
+    init(model: ViewerModel, actions: ViewerActions, width: CGFloat = 30) {
+        entries = ViewerMenuEntry.entries(for: actions.menu, item: model.currentItem)
+        self.width = width
+        perform = { [model] id in
+            guard let item = model.currentItem, let action = actions.menu.first(where: { $0.id == id }),
+                  action.isEnabled(item) else { return }
+            action.perform(item)
+        }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.entries == rhs.entries && lhs.width == rhs.width
+    }
 
     var body: some View {
-        if let item = model.currentItem {
+        if !entries.isEmpty {
             Menu {
-                ForEach(actions.menu) { action in
-                    Button(role: action.role) {
-                        action.perform(item)
+                ForEach(entries) { entry in
+                    Button(role: entry.isDestructive ? .destructive : nil) {
+                        perform(entry.id)
                     } label: {
-                        Label(action.title, systemImage: action.systemImage)
+                        Label(entry.title, systemImage: entry.systemImage)
                     }
-                    .disabled(!action.isEnabled(item))
+                    .disabled(!entry.isEnabled)
                 }
             } label: {
                 Image(systemName: "ellipsis")
@@ -357,6 +398,7 @@ struct ViewerToolbarRow: View {
             plainButtons(actions.trailing.map { [$0] } ?? [])
             if !actions.menu.isEmpty {
                 ViewerMenuButton(model: model, actions: actions, width: Self.height + 4)
+                    .equatable()
             }
         }
         .buttonStyle(.plain)
