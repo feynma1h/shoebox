@@ -85,4 +85,28 @@ struct ViewerChromeLayoutTests {
         #expect(ViewerMenuEntry.entries(for: [copy], item: item) != ViewerMenuEntry.entries(for: [disabled], item: item))
         #expect(ViewerMenuEntry.entries(for: [copy], item: nil).isEmpty)
     }
+
+    /// The Info card on iPad, against Photos on an 11-inch iPad Air (820 × 1180 pt): x 425–800
+    /// and top 131 in portrait, x 785–1160 in landscape.
+    @Test func iPadInfoCardMatchesPhotos() {
+        let portrait = ViewerChromeLayout(size: CGSize(width: 820, height: 1180),
+                                          safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
+                                          actionsOnTop: true, isPad: true)
+        #expect(portrait.infoCardFrame.minX == 425 && portrait.infoCardFrame.maxX == 800)
+        #expect(portrait.infoCardFrame.minY == 131)
+        // It may grow down to 20 pt above the filmstrip (1122 here).
+        #expect(portrait.filmstripMinY == 1122 && portrait.infoCardFrame.maxY == 1102)
+
+        let landscape = ViewerChromeLayout(size: CGSize(width: 1180, height: 820),
+                                           safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
+                                           actionsOnTop: true, isPad: true)
+        #expect(landscape.infoCardFrame.minX == 785 && landscape.infoCardFrame.maxX == 1160)
+        #expect(landscape.infoCardFrame.minY == 131)
+
+        // A window narrower than the card and its margins gives it what is left.
+        let narrow = ViewerChromeLayout(size: CGSize(width: 400, height: 900),
+                                        safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
+                                        actionsOnTop: true, isPad: true)
+        #expect(narrow.infoCardFrame.minX == 20 && narrow.infoCardFrame.width == 360)
+    }
 }

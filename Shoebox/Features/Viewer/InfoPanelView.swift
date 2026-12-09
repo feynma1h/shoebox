@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Metadata for the current item, led by a summary card laid out like the one in Photos.
-/// Beside the media on Mac, iPad and a landscape iPhone; under it on a portrait iPhone.
+/// Beside the media on Mac and a landscape iPhone; under it on a portrait iPhone; in a
+/// card floating over it on iPad.
 /// Text only. Location is shown as coordinates, never on a map or as a place name
 /// (both would need the network). Nothing here can be edited.
 struct InfoPanelView: View {
@@ -12,6 +13,10 @@ struct InfoPanelView: View {
     /// False while the stacked panel waits off screen: the details are not read until
     /// it comes in.
     var isActive = true
+    /// A card floating over the media (iPad), with a title and a close button.
+    var isFloating = false
+    /// The tallest the floating card may grow; its content scrolls past that.
+    var maxHeight: CGFloat = .infinity
 
     @Environment(Library.self) private var library
     #if os(iOS)
@@ -19,6 +24,8 @@ struct InfoPanelView: View {
     #endif
     @State private var details: MediaDetails?
     @State private var detailsID: MediaItem.ID?
+    /// Height of the floating card's content, once laid out.
+    @State private var contentHeight: CGFloat?
 
     private var sourceName: String? {
         library.sources.first { $0.id == item.sourceID }?.name
@@ -44,57 +51,116 @@ struct InfoPanelView: View {
     #if os(iOS)
     /// Photos' layout: the date and name as a heading, then grey cards on the grouped
     /// background. Shoebox's File section (drive, folder, kind) comes last.
+    @ViewBuilder
     private var cards: some View {
+        if isFloating {
+            floatingCard
+        } else {
+            ScrollView {
+                cardsContent
+                    .background {
+                        if isStacked { InfoPanelDragBridge(model: model) }
+                    }
+            }
+            .background(Color(uiColor: .systemGroupedBackground))
+            .task(id: isActive ? item.id : nil) {
+                if isActive { await loadDetails() }
+            }
+        }
+    }
+
+    /// iPad: a glass card over the media, as in Photos. It carries its own "Info" title and
+    /// close button, is as tall as its content up to `maxHeight`, and scrolls past that.
+    private var floatingCard: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 8) {
+                Text("Info")
+                    .font(.title2.bold())
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button {
+                    withAnimation(.interpolatingSpring(ViewerModel.infoSpring)) { model.showInfo = false }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 20, weight: .regular))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close Info")
+            }
+            .padding(.leading, Self.floatingTitleInset)
+            .padding(.trailing, 5)
+            .padding(.top, 9)
+            .padding(.bottom, 14)
+
+            ScrollView {
+                cardsContent
+                    .padding(.bottom, 16)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            // Unmeasured for the first frame only; the card then fits its content.
+            .frame(height: min(contentHeight ?? 0, max(0, maxHeight - Self.floatingHeaderHeight)))
+        }
+        // Photos' card is heavily frosted, nearly white (nearly black in dark mode): over pure
+        // green it reads about 88 % white, the photo underneath only a soft wash. Glass
+        // blurs far less and lets too much through.
+        // Drawn as its own layer: a material set as the background style would make the
+        // secondary text vibrant, and too faint to read over a light photo.
+        .background { Self.floatingShape.fill(.thickMaterial) }
+        .shadow(color: .black.opacity(0.12), radius: 18, y: 4)
+        .task(id: item.id) { await loadDetails() }
+    }
+
+    /// Measured on Photos (iPadOS 27): the title starts 17 pt in, centred 31 pt below the
+    /// card's top edge; the header takes the top 67 pt.
+    private static let floatingTitleInset: CGFloat = 17
+    static let floatingHeaderHeight: CGFloat = 67
+    private static let floatingShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+
+    private var cardsContent: some View {
         _ = EditActivity.shared.revision // a video's length follows its trim
         let summary = ViewerFormat.infoSummary(item: item, details: loaded)
         let sections = ViewerFormat.infoSections(item: item, details: loaded, sourceName: sourceName)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(summary.dateLine)
-                        .font(.headline)
-                    // The extension is in the badge on the card below.
-                    Text((summary.filename as NSString).deletingPathExtension)
-                        .font(.subheadline)
+        return VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(summary.dateLine)
+                    .font(.headline)
+                // The extension is in the badge on the card below.
+                Text((summary.filename as NSString).deletingPathExtension)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+            .padding(.horizontal, 6)
+            .accessibilityElement(children: .combine)
+
+            summaryCard(summary)
+
+            ForEach(sections) { section in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(section.title)
+                        .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .lineLimit(3)
-                }
-                .padding(.horizontal, 6)
-                .accessibilityElement(children: .combine)
-
-                summaryCard(summary)
-
-                ForEach(sections) { section in
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(section.title)
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 6)
-                        VStack(spacing: 0) {
-                            ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
-                                if index > 0 { Divider().padding(.leading, 16) }
-                                LabeledContent(row.label) {
-                                    Text(row.value)
-                                        .multilineTextAlignment(.trailing)
-                                }
-                                .font(.callout)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 11)
+                        .padding(.horizontal, 6)
+                    VStack(spacing: 0) {
+                        ForEach(Array(section.rows.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 { Divider().padding(.leading, 16) }
+                            LabeledContent(row.label) {
+                                Text(row.value)
+                                    .multilineTextAlignment(.trailing)
                             }
+                            .font(.callout)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 11)
                         }
-                        .background(Self.cardFill, in: Self.cardShape)
                     }
+                    .background(Self.cardFill, in: Self.cardShape)
                 }
             }
-            .padding(.horizontal, 16)
-            .background {
-                if isStacked { InfoPanelDragBridge(model: model) }
-            }
         }
-        .background(Color(uiColor: .systemGroupedBackground))
-        .task(id: isActive ? item.id : nil) {
-            if isActive { await loadDetails() }
-        }
+        .padding(.horizontal, 16)
     }
 
     private static let cardFill = Color(uiColor: .secondarySystemFill)

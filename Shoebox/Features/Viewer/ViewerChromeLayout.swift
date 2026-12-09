@@ -84,6 +84,30 @@ nonisolated struct ViewerChromeLayout: Equatable, Sendable {
     var videoControlsMaxY: CGFloat { filmstripMinY - (isPad ? Self.padVideoControlsGap : Self.videoControlsGap) }
     var videoControlsMinY: CGFloat { videoControlsMaxY - Self.videoControlsHeight }
 
+    // MARK: Info card (iPad)
+    //
+    // Photos on iPad shows Info in a card over the media rather than beside it, measured on
+    // an 11-inch iPad Air (820 × 1180 pt): 375 pt wide, 20 pt in from the trailing edge,
+    // its top 55 pt below the top row's bottom edge, as tall as its content. The same in
+    // portrait and landscape. The media and the bars stay where they are.
+
+    static let infoCardWidth: CGFloat = 375
+    static let infoCardMargin: CGFloat = 20
+    static let infoCardTopGap: CGFloat = 55
+    /// The card stops this far above the filmstrip; its content scrolls past that.
+    static let infoCardBottomGap: CGFloat = 20
+
+    /// Where the card goes, with `height` the tallest it may grow. Narrower windows give it
+    /// their width less a margin on each side.
+    var infoCardFrame: CGRect {
+        let available = size.width - safeArea.leading - safeArea.trailing - 2 * Self.infoCardMargin
+        let width = max(0, min(Self.infoCardWidth, available))
+        let minY = topRowMaxY + Self.infoCardTopGap
+        let maxY = filmstripMinY - Self.infoCardBottomGap
+        return CGRect(x: size.width - safeArea.trailing - Self.infoCardMargin - width, y: minY,
+                      width: width, height: max(0, maxY - minY))
+    }
+
     var buttonRowInsets: (leading: CGFloat, trailing: CGFloat) {
         (safeArea.leading + Self.sideMargin, safeArea.trailing + Self.sideMargin)
     }

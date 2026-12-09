@@ -49,15 +49,19 @@ struct MediaViewerView: View {
         ItemsSignature(count: items.count, first: items.first?.id, last: items.last?.id, revision: library.revision)
     }
 
-    /// Where the info goes, as in Photos: beside the media on Mac, iPad and a landscape
-    /// iPhone; under it on a portrait iPhone.
-    private var usesSidePanel: Bool {
+    /// Where the info goes, as in Photos: beside the media on Mac and a landscape iPhone;
+    /// under it on a portrait iPhone; in a card over it on iPad.
+    private var infoStyle: ViewerInfoStyle {
         #if os(macOS)
-        true
+        .side
         #else
-        horizontalSizeClass == .regular || verticalSizeClass == .compact
+        ViewerInfoStyle(isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                        regularWidth: horizontalSizeClass == .regular,
+                        compactHeight: verticalSizeClass == .compact)
         #endif
     }
+
+    private var usesSidePanel: Bool { infoStyle == .side }
 
     private var sidePanelWidth: CGFloat {
         #if os(iOS)
@@ -67,11 +71,14 @@ struct MediaViewerView: View {
     }
 
     /// How far the info stacked under the media is in (portrait iPhone): 0 put away (or
-    /// beside the media instead), 1 shown. Follows the finger during a drag.
-    private var stackedInfoProgress: CGFloat { usesSidePanel ? 0 : model.infoProgress }
+    /// shown another way), 1 shown. Follows the finger during a drag.
+    private var stackedInfoProgress: CGFloat { infoStyle == .stacked ? model.infoProgress : 0 }
 
-    /// The stacked info panel always comes with the chrome: it holds the way back out.
-    private var chromeShown: Bool { model.chromeVisible || stackedInfoProgress > 0 }
+    /// The stacked info panel always comes with the chrome: it holds the way back out. So
+    /// does the floating card, which lives in the chrome.
+    private var chromeShown: Bool {
+        model.chromeVisible || stackedInfoProgress > 0 || (infoStyle == .floating && model.showInfo)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -121,7 +128,10 @@ struct MediaViewerView: View {
             if !model.setItems(remaining, preferredID: currentID) { closeWithNothingLeft() }
         }
         #endif
-        .onChange(of: usesSidePanel, initial: true) { model.infoIsInline = !usesSidePanel }
+        .onChange(of: infoStyle, initial: true) {
+            model.infoIsInline = infoStyle == .stacked
+            model.infoFloats = infoStyle == .floating
+        }
         .onAppear { applyItems() }
         .onDisappear { model.releasePlayback() }
         .onChange(of: itemsSignature) { applyItems() }
@@ -177,7 +187,7 @@ struct MediaViewerView: View {
                             .modifier(dismissPose(of: item, in: pagerFrame))
                             .opacity(model.dismissal.phase == .fading ? 1 - model.dismissal.flightProgress : 1)
                             .allowsHitTesting(!model.dismissal.isLeaving)
-                        if !usesSidePanel {
+                        if infoStyle == .stacked {
                             // Always there in this layout, off the bottom edge while put away,
                             // so a drag can bring it in from any point.
                             InfoPanelView(item: item, isStacked: true, isActive: progress > 0)
@@ -206,7 +216,8 @@ struct MediaViewerView: View {
             }
 
             // The bars fade with the distance dragged, not on a timer.
-            ViewerChrome(model: model, actions: actions, infoProgress: stackedInfoProgress, onClose: close)
+            ViewerChrome(model: model, actions: actions, infoProgress: stackedInfoProgress,
+                         showsInfoCard: infoStyle == .floating, onClose: close)
                 .dismissFade(.bars, model.dismissal)
                 .opacity(chromeShown ? 1 : 0)
                 .allowsHitTesting(chromeShown && !model.dismissal.isActive)
@@ -325,3 +336,25 @@ private nonisolated struct InfoRevealClip: Shape {
     }
 }
 #endif
+
+/// How the viewer shows Info, as Photos does on each device.
+enum ViewerInfoStyle: Equatable {
+    /// Under the media, which moves up to make room (portrait iPhone).
+    case stacked
+    /// In a panel beside the media (Mac, landscape iPhone).
+    case side
+    /// In a card floating over the media, which stays where it is (iPad).
+    case floating
+
+    /// iPad at regular width floats it; a narrower iPad window falls back to the iPhone
+    /// layouts. A large iPhone in landscape is regular width too, but keeps the panel.
+    init(isPad: Bool, regularWidth: Bool, compactHeight: Bool) {
+        if isPad && regularWidth {
+            self = .floating
+        } else if regularWidth || compactHeight {
+            self = .side
+        } else {
+            self = .stacked
+        }
+    }
+}
