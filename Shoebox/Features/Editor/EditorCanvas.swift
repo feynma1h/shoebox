@@ -130,6 +130,7 @@ struct CropOverlay: View {
     let isActive: Bool
 
     @State private var dragStart: EditCropRect?
+    @Environment(\.colorScheme) private var colorScheme
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
 
@@ -137,7 +138,7 @@ struct CropOverlay: View {
         let rect = cropRect
         ZStack(alignment: .topLeading) {
             CropDimming(outer: imageRect.insetBy(dx: -1, dy: -1), inner: rect)
-                .fill(EditorStyle.background.opacity(0.7), style: FillStyle(eoFill: true))
+                .fill(EditorStyle.cropBackground.opacity(0.7), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
 
             if dragStart != nil {
@@ -155,14 +156,16 @@ struct CropOverlay: View {
                 .allowsHitTesting(false)
             }
 
+            // The outline and marks in the text colour, as Photos draws them on its grey
+            // Crop page (black in light mode, white in dark).
             Rectangle()
-                .stroke(.white.opacity(0.9), lineWidth: 1)
+                .stroke(EditorStyle.ink(colorScheme), lineWidth: 1)
                 .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)
                 .allowsHitTesting(false)
 
-            CornerMarks(rect: rect)
-                .stroke(.white, style: StrokeStyle(lineWidth: 3.5, lineCap: .square))
+            CropMarks(rect: rect)
+                .fill(EditorStyle.ink(colorScheme))
                 .allowsHitTesting(false)
 
             if isActive {
@@ -246,9 +249,15 @@ private nonisolated struct CropDimming: Shape {
     }
 }
 
-/// The thick L-shaped marks at the crop box's corners.
-private nonisolated struct CornerMarks: Shape {
+/// The thick marks around the crop box: an L at each corner and a short bar at the middle
+/// of each side. They sit just outside the box (their outer edges flush with it), so they
+/// never cover the picture. Animatable so they move with the zoom into Crop.
+nonisolated struct CropMarks: Shape {
     var rect: CGRect
+
+    static let armLength: CGFloat = 20
+    static let edgeLength: CGFloat = 25
+    static let thickness: CGFloat = 3
 
     var animatableData: CGRect.AnimatableData {
         get { rect.animatableData }
@@ -256,8 +265,11 @@ private nonisolated struct CornerMarks: Shape {
     }
 
     func path(in _: CGRect) -> Path {
-        let length = min(20, rect.width / 3, rect.height / 3)
         var path = Path()
+        guard rect.width > 0, rect.height > 0 else { return path }
+        let t = Self.thickness
+        let arm = Self.armLength
+        // Corners: each arm runs from the outer corner along the side, outside the box.
         let corners: [(CGPoint, CGFloat, CGFloat)] = [
             (CGPoint(x: rect.minX, y: rect.minY), 1, 1),
             (CGPoint(x: rect.maxX, y: rect.minY), -1, 1),
@@ -265,10 +277,30 @@ private nonisolated struct CornerMarks: Shape {
             (CGPoint(x: rect.maxX, y: rect.maxY), -1, -1),
         ]
         for (point, dx, dy) in corners {
-            path.move(to: CGPoint(x: point.x + dx * length, y: point.y))
-            path.addLine(to: point)
-            path.addLine(to: CGPoint(x: point.x, y: point.y + dy * length))
+            let outer = CGPoint(x: point.x - dx * t, y: point.y - dy * t)
+            // `arm` long in all, counted from the outer corner.
+            let horizontalArm = min(arm - t, rect.width / 3)
+            let verticalArm = min(arm - t, rect.height / 3)
+            // Along the top or bottom.
+            path.addRect(Self.rect(from: outer, to: CGPoint(x: point.x + dx * horizontalArm, y: point.y)))
+            // Along the left or right side.
+            path.addRect(Self.rect(from: outer, to: CGPoint(x: point.x, y: point.y + dy * verticalArm)))
+        }
+        // Middle of each side, if there is room between the corner arms.
+        let horizontal = min(Self.edgeLength, max(rect.width - 2 * arm, 0))
+        if horizontal > 0 {
+            path.addRect(CGRect(x: rect.midX - horizontal / 2, y: rect.minY - t, width: horizontal, height: t))
+            path.addRect(CGRect(x: rect.midX - horizontal / 2, y: rect.maxY, width: horizontal, height: t))
+        }
+        let vertical = min(Self.edgeLength, max(rect.height - 2 * arm, 0))
+        if vertical > 0 {
+            path.addRect(CGRect(x: rect.minX - t, y: rect.midY - vertical / 2, width: t, height: vertical))
+            path.addRect(CGRect(x: rect.maxX, y: rect.midY - vertical / 2, width: t, height: vertical))
         }
         return path
+    }
+
+    private static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
+        CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
     }
 }

@@ -165,7 +165,7 @@ private struct PhotoEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
         }
-        .background(EditorStyle.background.ignoresSafeArea())
+        .background(EditorStyle.page(cropping: model.mode == .crop).ignoresSafeArea())
         .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
@@ -234,7 +234,7 @@ private struct PhotoEditorView: View {
             HStack(spacing: 0) {
                 EditorCanvas(model: model, insets: EditorLayout.macInsets, cropInsets: EditorLayout.macCropInsets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(EditorStyle.background)
+                    .background(EditorStyle.page(cropping: model.mode == .crop))
                 Divider()
                 MacEditorSidebar(model: model)
                     .frame(width: 290)

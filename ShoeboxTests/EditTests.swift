@@ -831,3 +831,48 @@ struct FilterStripLayoutTests {
         #expect(EditorStripTaper.place(distance: 6).opacity == 0)
     }
 }
+
+/// The crop box's marks sit just outside the box, so they never cover the picture.
+struct CropMarksTests {
+    @Test(arguments: [
+        CGRect(x: 40, y: 60, width: 300, height: 200),
+        CGRect(x: 0, y: 0, width: 50, height: 30),
+        CGRect(x: 10, y: 10, width: 12, height: 400),
+    ])
+    func marksLieOutsideTheBoxAndTouchIt(box: CGRect) {
+        let path = CropMarks(rect: box).path(in: .zero)
+        let bounds = path.boundingRect
+        // They touch the box all round, and reach out exactly their thickness.
+        let t = CropMarks.thickness
+        #expect(bounds == box.insetBy(dx: -t, dy: -t))
+        // No point of the box's inside is covered, sampled on a grid including its edges.
+        var covered = 0
+        for i in 0...20 {
+            for j in 0...20 {
+                let point = CGPoint(x: box.minX + 0.01 + (box.width - 0.02) * CGFloat(i) / 20,
+                                    y: box.minY + 0.01 + (box.height - 0.02) * CGFloat(j) / 20)
+                if path.contains(point) { covered += 1 }
+            }
+        }
+        #expect(covered == 0)
+        // Just outside each corner and each side's middle there is a mark.
+        for point in [CGPoint(x: box.minX - 1, y: box.minY - 1), CGPoint(x: box.maxX + 1, y: box.maxY + 1),
+                      CGPoint(x: box.minX - 1, y: box.minY + 1), CGPoint(x: box.maxX - 1, y: box.minY - 1)] {
+            #expect(path.contains(point))
+        }
+    }
+
+    @Test func aLargeBoxHasTwentyPointCornersAndMidEdgeMarks() {
+        let box = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let path = CropMarks(rect: box).path(in: .zero)
+        // Corner arm: 20 pt from the outer corner, not beyond.
+        #expect(path.contains(CGPoint(x: box.minX - 3 + 19.5, y: box.minY - 1)))
+        #expect(!path.contains(CGPoint(x: box.minX - 3 + 20.5, y: box.minY - 1)))
+        // Middle of the top and left sides.
+        #expect(path.contains(CGPoint(x: box.midX + 12, y: box.minY - 1)))
+        #expect(!path.contains(CGPoint(x: box.midX + 13, y: box.minY - 1)))
+        #expect(path.contains(CGPoint(x: box.minX - 1, y: box.midY)))
+        // Nothing between the corner and the middle.
+        #expect(!path.contains(CGPoint(x: box.minX + 100, y: box.minY - 1)))
+    }
+}

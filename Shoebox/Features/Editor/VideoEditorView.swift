@@ -258,7 +258,7 @@ struct VideoEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
         }
-        .background(EditorStyle.background.ignoresSafeArea())
+        .background(EditorStyle.page(cropping: model.tab == .crop).ignoresSafeArea())
         .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
@@ -344,7 +344,7 @@ struct VideoEditorView: View {
                 HStack(spacing: 0) {
                     stage
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(EditorStyle.background)
+                        .background(EditorStyle.page(cropping: model.tab == .crop))
                     Divider()
                     MacEditorSidebar(model: editor)
                         .frame(width: 290)

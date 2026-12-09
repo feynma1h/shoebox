@@ -12,6 +12,29 @@ enum EditorStyle {
         #endif
     }
 
+    /// The page in Crop, as Photos has it: light grey in light mode, dark grey in dark, so
+    /// the crop box and its marks (drawn in `ink`) stand out from the picture.
+    /// Nonisolated: SwiftUI resolves the dynamic colour off the main thread.
+    nonisolated static var cropBackground: Color {
+        #if os(macOS)
+        Color(nsColor: NSColor(name: nil) { @Sendable appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                ? NSColor(white: 0x21 / 255, alpha: 1) : NSColor(white: 0xF3 / 255, alpha: 1)
+        })
+        #else
+        Color(uiColor: UIColor { @Sendable traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(white: 0x21 / 255, alpha: 1) : UIColor(white: 0xF3 / 255, alpha: 1)
+        })
+        #endif
+    }
+
+    /// The page behind the editor: `cropBackground` in Crop, `background` otherwise. Only
+    /// the colour changes, so it fades in step with the zoom into or out of Crop.
+    static func page(cropping: Bool) -> some View {
+        Rectangle().fill(cropping ? cropBackground : background)
+    }
+
     /// Text, icons and tick marks drawn on `background`.
     static func ink(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? .white : .black
