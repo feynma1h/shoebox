@@ -797,5 +797,37 @@ struct FilterStripLayoutTests {
         // A shadow fades out over about twice its radius.
         let raised = FilterStrip.tile + 2 * (FilterTile.rim + 2 * FilterTile.shadowRadius)
         #expect(FilterStrip.height >= raised)
+        #expect(FilterStrip.overhang >= EditorOriginalDot.reach)
+    }
+
+    /// Photos' widths out from the middle: 52, 52, 44, 36 pt, about 2 pt apart after the first.
+    @Test func tilesNarrowAwayFromTheMiddle() {
+        let pitch = 52.0
+        let widths = (0...3).map { EditorStripTaper.place(distance: Double($0)).scale * pitch }
+        #expect(widths.map { $0.rounded() } == [52, 52, 44, 36])
+        // Edge to edge between neighbours, as drawn.
+        func edges(_ k: Int) -> (near: Double, far: Double) {
+            let place = EditorStripTaper.place(distance: Double(k))
+            return (place.distance * pitch - place.scale * pitch / 2, place.distance * pitch + place.scale * pitch / 2)
+        }
+        #expect(abs(edges(1).near - edges(0).far) < 0.01)
+        for k in 2...3 {
+            let gap = edges(k).near - edges(k - 1).far
+            #expect(gap > 1 && gap < 2.5)
+        }
+    }
+
+    @Test func taperIsSymmetricAndKeepsTilesInOrder() {
+        var previous = -Double.infinity
+        for step in stride(from: -8.0, through: 8.0, by: 0.25) {
+            let place = EditorStripTaper.place(distance: step)
+            let mirror = EditorStripTaper.place(distance: -step)
+            #expect(abs(place.distance + mirror.distance) < 1e-9)
+            #expect(place.scale == mirror.scale && place.opacity == mirror.opacity)
+            #expect(place.distance > previous)
+            previous = place.distance
+        }
+        #expect(EditorStripTaper.place(distance: 0) == .init(distance: 0, scale: 1, opacity: 1))
+        #expect(EditorStripTaper.place(distance: 6).opacity == 0)
     }
 }

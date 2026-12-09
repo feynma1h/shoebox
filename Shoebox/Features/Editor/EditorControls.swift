@@ -208,22 +208,27 @@ struct FilterStrip: View {
 
     /// Photos' iPhone strip: 52 pt tiles that touch, the picked one raised by its rim.
     static let tile: CGFloat = 52
-    /// Room above and below the tiles for the picked tile's rim and shadow, so the scroll view doesn't clip them.
-    static let overhang: CGFloat = FilterTile.rim + 2 * FilterTile.shadowRadius
+    /// Room above and below the tiles for the picked tile's rim and shadow and the Original tile's dot,
+    /// so the scroll view doesn't clip them.
+    static let overhang: CGFloat = max(FilterTile.rim + 2 * FilterTile.shadowRadius, EditorOriginalDot.reach) + 1
     static var height: CGFloat { tile + 2 * overhang }
+    /// Photos: 34.5 pt from the bottom of the name to the top of the tiles.
+    static let nameSpacing: CGFloat = 34.5 - overhang
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(model.recipe.filter.title.uppercased())
-                .font(.footnote.weight(.semibold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
+            EditorNamePill(title: model.recipe.filter.title)
+                .padding(.bottom, Self.nameSpacing - 10)
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 0) {
                         ForEach(EditFilter.allCases) { filter in
                             FilterTile(filter: filter, image: model.filterThumbnails[filter],
-                                       isSelected: model.recipe.filter == filter, side: Self.tile)
+                                       isSelected: model.recipe.filter == filter, side: Self.tile,
+                                       stripEnd: filter == EditFilter.allCases.first ? .leading
+                                           : filter == EditFilter.allCases.last ? .trailing : nil)
+                                .editorOriginalDot(filter == .original, edge: .top)
+                                .editorStripTaper(axis: .horizontal, pitch: Self.tile)
                                 // The picked tile's rim lies over its neighbours' edges.
                                 .zIndex(model.recipe.filter == filter ? 1 : 0)
                                 .id(filter.id)
@@ -247,6 +252,7 @@ struct FilterStrip: View {
                 }
             }
             .frame(height: Self.height)
+            .editorStripFade(axis: .horizontal)
             .onChange(of: scrolledID) { _, id in
                 if let id, let filter = EditFilter(rawValue: id), filter != model.recipe.filter { model.selectFilter(filter) }
             }
@@ -286,10 +292,30 @@ struct FilterTile: View {
     let side: CGFloat
     /// The tiles' own rounding; Photos' strip tiles are square so neighbours meet edge to edge.
     var cornerRadius: CGFloat = 0
+    /// The end of a strip this tile closes, if any: its two outer corners are rounded, as the
+    /// ends of Photos' strip are.
+    var stripEnd: Edge? = nil
     var selection: Selection = .raised
+
+    static let stripEndRadius: CGFloat = 3.5
 
     private var isRaised: Bool { isSelected && selection == .raised }
     private var radius: CGFloat { isRaised ? max(cornerRadius, 4) : cornerRadius }
+
+    private var shape: UnevenRoundedRectangle {
+        var radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius,
+                                         bottomTrailing: radius, topTrailing: radius)
+        if !isRaised, let stripEnd {
+            let end = max(radius, Self.stripEndRadius)
+            switch stripEnd {
+            case .leading: radii.topLeading = end; radii.bottomLeading = end
+            case .trailing: radii.topTrailing = end; radii.bottomTrailing = end
+            case .top: radii.topLeading = end; radii.topTrailing = end
+            case .bottom: radii.bottomLeading = end; radii.bottomTrailing = end
+            }
+        }
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous)
+    }
 
     var body: some View {
         ZStack {
@@ -302,7 +328,7 @@ struct FilterTile: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .clipShape(shape)
         .background {
             if isRaised {
                 RoundedRectangle(cornerRadius: radius + Self.rim, style: .continuous)

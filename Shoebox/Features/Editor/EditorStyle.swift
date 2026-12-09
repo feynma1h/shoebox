@@ -153,3 +153,154 @@ struct EditorModeTabs<Mode: Hashable & Identifiable>: View {
     }
 }
 #endif
+
+// MARK: - Shared pieces of the filter strip and the tool dials
+
+extension EditorStyle {
+    /// Fill of `EditorNamePill` (Photos: #EFEFEF in light mode, #222222 in dark).
+    static func pillFill(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(white: 0.133) : Color(white: 0.937)
+    }
+
+    /// Text of `EditorNamePill` (Photos: #909090 in light mode, #989898 in dark).
+    static func pillText(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(white: 0.596) : Color(white: 0.565)
+    }
+}
+
+/// The picked filter's or tool's name in a small tinted rounded box, uppercase and grey,
+/// as Photos shows it over its filter strip and beside its tool dials.
+struct EditorNamePill: View {
+    @Environment(\.colorScheme) private var colorScheme
+    let title: String
+
+    static let cornerRadius: CGFloat = 4
+
+    var body: some View {
+        Text(title.uppercased())
+            .font(.callout)
+            .tracking(-0.2)
+            .lineLimit(1)
+            .foregroundStyle(EditorStyle.pillText(colorScheme))
+            .padding(.horizontal, 8)
+            .padding(.top, 3.2)
+            .padding(.bottom, 2.5)
+            .background(EditorStyle.pillFill(colorScheme),
+                        in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+    }
+}
+
+/// The small dot Photos puts beside the "Original" filter tile, so the unfiltered picture is
+/// easy to find in the strip: black in light mode, white in dark.
+struct EditorOriginalDot: View {
+    @Environment(\.colorScheme) private var colorScheme
+
+    static let size: CGFloat = 5
+    /// From the dot to the edge of the tile it marks.
+    static let gap: CGFloat = 6.5
+    /// How far the dot reaches out from the tile's edge.
+    static var reach: CGFloat { size + gap }
+
+    var body: some View {
+        Circle()
+            .fill(EditorStyle.ink(colorScheme))
+            .frame(width: Self.size, height: Self.size)
+            .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// Puts `EditorOriginalDot` outside this view's `edge`, centred along it (above a tile in a
+    /// row, beside it in a column). It draws outside the view's frame and doesn't change layout.
+    func editorOriginalDot(_ isShown: Bool, edge: Edge) -> some View {
+        let alignment: Alignment = switch edge {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+        let reach = EditorOriginalDot.reach
+        let offset: CGSize = switch edge {
+        case .top: CGSize(width: 0, height: -reach)
+        case .bottom: CGSize(width: 0, height: reach)
+        case .leading: CGSize(width: -reach, height: 0)
+        case .trailing: CGSize(width: reach, height: 0)
+        }
+        return overlay(alignment: alignment) {
+            if isShown { EditorOriginalDot().offset(offset) }
+        }
+    }
+
+    /// Photos' filter strip narrows its tiles away from the middle: the two beside the middle
+    /// keep their size, the next ones are squeezed along the strip and drawn closer in, with a
+    /// sliver between them. Pair it with `editorStripFade` on the strip. `axis` is the strip's scroll axis and
+    /// `pitch` the tiles' laid-out spacing; the tiles themselves are laid out edge to edge.
+    func editorStripTaper(axis: Axis, pitch: CGFloat) -> some View {
+        visualEffect { effect, proxy in
+            guard let viewport = proxy.bounds(of: .scrollView) else {
+                return effect.scaleEffect(CGSize(width: 1, height: 1)).offset(.zero).opacity(1)
+            }
+            let horizontal = axis == .horizontal
+            // How far this tile's centre is from the middle of the strip, in tiles.
+            let centre = horizontal ? proxy.size.width / 2 - viewport.midX : proxy.size.height / 2 - viewport.midY
+            let place = EditorStripTaper.place(distance: centre / pitch)
+            let shift = (place.distance * pitch) - centre
+            // Squeeze about the tile's own centre first, then move it, so the move isn't squeezed too.
+            return effect
+                .scaleEffect(horizontal ? CGSize(width: place.scale, height: 1) : CGSize(width: 1, height: place.scale))
+                .offset(horizontal ? CGSize(width: shift, height: 0) : CGSize(width: 0, height: shift))
+                .opacity(place.opacity)
+        }
+    }
+}
+
+extension View {
+    /// Fades a filter strip out towards both ends as Photos does: fully drawn up to `opaque` points
+    /// from its middle, gone at `clear`. `axis` is the strip's scroll axis.
+    func editorStripFade(axis: Axis, opaque: CGFloat = 162, clear: CGFloat = 178) -> some View {
+        mask {
+            GeometryReader { geometry in
+                let length = max(1, axis == .horizontal ? geometry.size.width : geometry.size.height)
+                let near = min(0.5, opaque / length), far = min(0.5, clear / length)
+                LinearGradient(stops: [.init(color: .clear, location: 0.5 - far),
+                                       .init(color: .black, location: 0.5 - near),
+                                       .init(color: .black, location: 0.5 + near),
+                                       .init(color: .clear, location: 0.5 + far)],
+                               startPoint: axis == .horizontal ? .leading : .top,
+                               endPoint: axis == .horizontal ? .trailing : .bottom)
+            }
+        }
+    }
+}
+
+/// Where Photos draws a filter tile that is `distance` tiles from the middle of the strip
+/// (measured on iPhone: tiles 52, 52, 44, 36 pt wide out from the middle, 2 pt apart after the first).
+nonisolated enum EditorStripTaper {
+    /// Drawn distance from the middle, in tiles, at whole-tile distances 0, 1, 2, …
+    private static let distances: [Double] = [0, 1, 1.962, 2.769, 3.413, 3.904]
+    /// Size along the strip at those distances.
+    private static let scales: [Double] = [1, 1, 0.846, 0.692, 0.538, 0.385]
+    /// The strip's ends fade out with `editorStripFade`; the tiles past them are hidden.
+    private static let opacities: [Double] = [1, 1, 1, 1, 1, 0]
+
+    struct Place: Equatable {
+        var distance: Double
+        var scale: Double
+        var opacity: Double
+    }
+
+    static func place(distance: Double) -> Place {
+        let a = abs(distance)
+        let sign: Double = distance < 0 ? -1 : 1
+        let last = distances.count - 1
+        guard a < Double(last) else {
+            // Past the last knot the tiles are hidden; keep them moving at the last spacing.
+            let step = distances[last] - distances[last - 1]
+            return Place(distance: sign * (distances[last] + (a - Double(last)) * step), scale: scales[last], opacity: 0)
+        }
+        let i = Int(a)
+        let f = a - Double(i)
+        func mix(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * f }
+        return Place(distance: sign * mix(distances), scale: mix(scales), opacity: mix(opacities))
+    }
+}
