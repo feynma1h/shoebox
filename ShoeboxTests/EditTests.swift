@@ -784,3 +784,18 @@ struct EditorCanvasLayoutTests {
         #expect(model.preview === canvas)
     }
 }
+
+/// The iPhone filter strip's metrics, as measured in Photos.
+@MainActor
+struct FilterStripLayoutTests {
+    @Test func tilesMatchPhotos() {
+        #expect(FilterStrip.tile == 52)
+        #expect(FilterTile.rim == 3)
+    }
+
+    @Test func stripLeavesRoomForThePickedTilesRimAndShadow() {
+        // A shadow fades out over about twice its radius.
+        let raised = FilterStrip.tile + 2 * (FilterTile.rim + 2 * FilterTile.shadowRadius)
+        #expect(FilterStrip.height >= raised)
+    }
+}

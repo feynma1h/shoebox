@@ -206,7 +206,11 @@ struct FilterStrip: View {
     @Bindable var model: EditorModel
     @State private var scrolledID: String?
 
-    private static let tile: CGFloat = 66
+    /// Photos' iPhone strip: 52 pt tiles that touch, the picked one raised by its rim.
+    static let tile: CGFloat = 52
+    /// Room above and below the tiles for the picked tile's rim and shadow, so the scroll view doesn't clip them.
+    static let overhang: CGFloat = FilterTile.rim + 2 * FilterTile.shadowRadius
+    static var height: CGFloat { tile + 2 * overhang }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -216,10 +220,12 @@ struct FilterStrip: View {
                 .foregroundStyle(.secondary)
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing: 8) {
+                    LazyHStack(spacing: 0) {
                         ForEach(EditFilter.allCases) { filter in
                             FilterTile(filter: filter, image: model.filterThumbnails[filter],
                                        isSelected: model.recipe.filter == filter, side: Self.tile)
+                                // The picked tile's rim lies over its neighbours' edges.
+                                .zIndex(model.recipe.filter == filter ? 1 : 0)
                                 .id(filter.id)
                                 .onTapGesture {
                                     withAnimation(.snappy) { scrolledID = filter.id }
@@ -227,6 +233,7 @@ struct FilterStrip: View {
                                 }
                         }
                     }
+                    .padding(.vertical, Self.overhang)
                     .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
@@ -239,7 +246,7 @@ struct FilterStrip: View {
                     if old != .idle, new == .idle { model.endChange() }
                 }
             }
-            .frame(height: Self.tile)
+            .frame(height: Self.height)
             .onChange(of: scrolledID) { _, id in
                 if let id, let filter = EditFilter(rawValue: id), filter != model.recipe.filter { model.selectFilter(filter) }
             }
@@ -256,13 +263,33 @@ struct FilterStrip: View {
     }
 }
 
+/// One filter's preview. It lays out at `side` × `side` whatever the arrangement (a row on iPhone, a column
+/// on iPad, a grid on the Mac); the picked tile's rim and shadow are drawn outside that square.
 struct FilterTile: View {
+    /// How the picked tile stands out.
+    enum Selection {
+        /// Raised on a white rim with a soft shadow, over its neighbours (Photos' filter strip).
+        case raised
+        /// A yellow outline (the Mac's filter grid).
+        case outlined
+    }
+
+    /// Width of the picked tile's white rim, outside the tile's square.
+    static let rim: CGFloat = 3
+    static let shadowRadius: CGFloat = 4
+
     @Environment(\.colorScheme) private var colorScheme
     private var ink: Color { EditorStyle.ink(colorScheme) }
     let filter: EditFilter
     let image: CGImage?
     let isSelected: Bool
     let side: CGFloat
+    /// The tiles' own rounding; Photos' strip tiles are square so neighbours meet edge to edge.
+    var cornerRadius: CGFloat = 0
+    var selection: Selection = .raised
+
+    private var isRaised: Bool { isSelected && selection == .raised }
+    private var radius: CGFloat { isRaised ? max(cornerRadius, 4) : cornerRadius }
 
     var body: some View {
         ZStack {
@@ -275,10 +302,20 @@ struct FilterTile: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .background {
+            if isRaised {
+                RoundedRectangle(cornerRadius: radius + Self.rim, style: .continuous)
+                    .fill(.white)
+                    .padding(-Self.rim)
+                    .shadow(color: .black.opacity(0.4), radius: Self.shadowRadius)
+            }
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isSelected ? Color.yellow : .clear, lineWidth: 2)
+            if isSelected && selection == .outlined {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(Color.yellow, lineWidth: 2)
+            }
         }
         .contentShape(Rectangle())
         .accessibilityElement()
@@ -449,7 +486,8 @@ struct MacEditorSidebar: View {
             ForEach(EditFilter.allCases) { filter in
                 VStack(spacing: 6) {
                     FilterTile(filter: filter, image: model.filterThumbnails[filter],
-                               isSelected: model.recipe.filter == filter, side: 110)
+                               isSelected: model.recipe.filter == filter, side: 110,
+                               cornerRadius: 8, selection: .outlined)
                     Text(filter.title)
                         .font(.caption)
                         .foregroundStyle(model.recipe.filter == filter ? .primary : .secondary)
