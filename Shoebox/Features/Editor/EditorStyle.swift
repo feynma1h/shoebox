@@ -29,10 +29,17 @@ enum EditorStyle {
         #endif
     }
 
-    /// The page behind the editor: `cropBackground` in Crop, `background` otherwise. Only
-    /// the colour changes, so it fades in step with the zoom into or out of Crop.
+    /// The page behind the editor: `cropBackground` in Crop, `background` otherwise (and
+    /// while a crop handle is dragged). Only the colour changes, so it fades in step with
+    /// the zoom into or out of Crop.
     static func page(cropping: Bool) -> some View {
         Rectangle().fill(cropping ? cropBackground : background)
+    }
+
+    /// Outside the crop box: hidden under the Crop page at rest, and seen through the
+    /// page colour at half strength while a handle is dragged (as Photos does).
+    static func cropDimming(dragging: Bool) -> Color {
+        dragging ? background.opacity(0.5) : cropBackground
     }
 
     /// Text, icons and tick marks drawn on `background`.
@@ -43,6 +50,27 @@ enum EditorStyle {
     /// The video editor's trim bar (Photos' grey rounded bar behind the frames).
     static func trimBar(_ scheme: ColorScheme) -> Color {
         scheme == .dark ? Color(white: 0.42) : Color(white: 0.72)
+    }
+}
+
+/// Photos' small yellow "RESET" pill, shown once the crop, straighten, rotation or
+/// aspect has changed: dark text on systemYellow in both appearances. The iPhone editor
+/// puts it just inside the top of the crop box.
+struct EditorResetPill: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text("RESET")
+                .font(.subheadline)
+                .foregroundStyle(.black.opacity(0.68))
+                .padding(.horizontal, 5)
+                .frame(height: 26.5)
+                .background(Color.yellow, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .contentShape(Rectangle().inset(by: -8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Reset")
     }
 }
 

@@ -108,6 +108,9 @@ final class EditorModel {
     var selectedTool: EditorTool = .auto
     /// Press and hold on the photo: show the original.
     var showsOriginal = false
+    /// A crop handle is being dragged: the page turns plain white or black and the
+    /// picture outside the box shows through, as in Photos.
+    var isDraggingCrop = false
 
     private(set) var state = LoadState.loading
     /// The unedited photo at preview size, orientation applied.

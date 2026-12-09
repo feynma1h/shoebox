@@ -133,12 +133,14 @@ struct CropOverlay: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
+    /// From the top of the crop box to the top of the Reset pill.
+    private static let resetInset: CGFloat = 5
 
     var body: some View {
         let rect = cropRect
         ZStack(alignment: .topLeading) {
             CropDimming(outer: imageRect.insetBy(dx: -1, dy: -1), inner: rect)
-                .fill(EditorStyle.cropBackground.opacity(0.7), style: FillStyle(eoFill: true))
+                .fill(EditorStyle.cropDimming(dragging: model.isDraggingCrop), style: FillStyle(eoFill: true))
                 .allowsHitTesting(false)
 
             if dragStart != nil {
@@ -171,6 +173,15 @@ struct CropOverlay: View {
             if isActive {
                 handles(rect)
             }
+
+            #if os(iOS)
+            if isActive, EditorLayout.showsResetInCrop, model.hasGeometryChanges, !model.isDraggingCrop {
+                EditorResetPill { withAnimation(.snappy) { model.resetGeometry() } }
+                    .fixedSize()
+                    .position(x: rect.midX, y: rect.minY + Self.resetInset + 13.25)
+                    .transition(.opacity)
+            }
+            #endif
         }
         .opacity(isActive ? 1 : 0)
         .accessibilityHidden(!isActive)
@@ -215,6 +226,7 @@ struct CropOverlay: View {
                 if dragStart == nil {
                     dragStart = crop
                     model.beginChange()
+                    withAnimation(.easeInOut(duration: 0.2)) { model.isDraggingCrop = true }
                 }
                 guard let start = dragStart, imageRect.width > 0, imageRect.height > 0 else { return }
                 let translation = CGSize(width: value.translation.width / imageRect.width,
@@ -224,6 +236,7 @@ struct CropOverlay: View {
             .onEnded { _ in
                 guard dragStart != nil else { return }
                 dragStart = nil
+                withAnimation(.easeInOut(duration: 0.3)) { model.isDraggingCrop = false }
                 if model.recipe.crop?.isFull == true { model.recipe.crop = nil }
                 model.endChange()
             }

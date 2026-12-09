@@ -365,12 +365,6 @@ struct CropToolbar: View {
                 model.flip()
             }
             Spacer()
-            if model.hasGeometryChanges {
-                Button("Reset") { withAnimation(.snappy) { model.resetGeometry() } }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.yellow)
-            }
-            Spacer()
             Button("Aspect Ratio", systemImage: "aspectratio") { withAnimation(.snappy) { showsAspects.toggle() } }
                 .foregroundStyle(showsAspects || model.recipe.cropAspect != .freeform ? .yellow : ink)
         }

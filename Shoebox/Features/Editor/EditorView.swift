@@ -165,7 +165,7 @@ private struct PhotoEditorView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 6)
         }
-        .background(EditorStyle.page(cropping: model.mode == .crop).ignoresSafeArea())
+        .background(EditorStyle.page(cropping: model.mode == .crop && !model.isDraggingCrop).ignoresSafeArea())
         .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
@@ -234,7 +234,7 @@ private struct PhotoEditorView: View {
             HStack(spacing: 0) {
                 EditorCanvas(model: model, insets: EditorLayout.macInsets, cropInsets: EditorLayout.macCropInsets)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(EditorStyle.page(cropping: model.mode == .crop))
+                    .background(EditorStyle.page(cropping: model.mode == .crop && !model.isDraggingCrop))
                 Divider()
                 MacEditorSidebar(model: model)
                     .frame(width: 290)
@@ -261,6 +261,8 @@ enum EditorLayout {
     /// it also names the tab in the middle of the top bar.
     static var hidesStatusBar: Bool { UIDevice.current.userInterfaceIdiom != .pad }
     static var showsTitle: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    /// Reset as Photos' yellow pill just inside the top of the crop box.
+    static var showsResetInCrop: Bool { true }
 
     /// The crop toolbar in its row above the photo, fading in and out with Crop.
     static func cropToolbar(_ toolbar: CropToolbar) -> some View {
