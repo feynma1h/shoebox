@@ -81,6 +81,7 @@ final class EditorModel {
     var mode: Mode = .adjust {
         didSet {
             guard mode != oldValue else { return }
+            if mode != .crop { cropAnchor = nil }
             if mode == .filters { refreshFilterThumbnails() }
         }
     }
@@ -111,6 +112,10 @@ final class EditorModel {
     /// A crop handle is being dragged: the page turns plain white or black and the
     /// picture outside the box shows through, as in Photos.
     var isDraggingCrop = false
+    /// In Crop the canvas fits the crop box to the room it has. While a handle is dragged,
+    /// and for a moment after, it stays fitted to the crop the drag began with (the picture
+    /// holds still under the moving box); then it zooms to fit the new crop, as Photos does.
+    var cropAnchor: EditCropRect?
 
     private(set) var state = LoadState.loading
     /// The unedited photo at preview size, orientation applied.

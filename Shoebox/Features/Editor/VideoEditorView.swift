@@ -93,8 +93,8 @@ struct VideoEditorView: View {
             let container = CGRect(origin: .zero, size: geometry.size)
             let videoRect = editor.displayed.map {
                 EditorCanvasLayout(imageSize: CGSize(width: $0.image.width, height: $0.image.height), crop: $0.crop,
-                                   showsWhole: cropping, in: container, insets: cropping ? insets.crop : insets.normal).cropRect
-            } ?? EditorCanvasLayout(imageSize: geometry.size, crop: .full, showsWhole: false,
+                                   in: container, insets: cropping ? insets.crop : insets.normal).cropRect
+            } ?? EditorCanvasLayout(imageSize: geometry.size, crop: .full,
                                     in: container, insets: insets.normal).cropRect
             ZStack(alignment: .topLeading) {
                 EditorCanvas(model: editor, insets: insets.normal, cropInsets: insets.crop)

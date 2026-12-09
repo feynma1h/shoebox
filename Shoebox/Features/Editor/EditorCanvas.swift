@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The photo being edited, aspect-fitted. Every mode shows the same uncropped canvas
-/// image: outside Crop it is scaled and clipped so only the crop shows; in Crop the
-/// whole canvas shows, with the crop box on top. Changing mode inside an animation is
-/// therefore one continuous zoom, as in Photos. Press and hold shows the original
-/// (outside Crop).
+/// image, scaled and clipped so only the crop shows; in Crop the crop is fitted to a
+/// smaller area with the crop box around it, and while a handle is dragged the rest of
+/// the image shows too. Changing mode inside an animation is therefore one continuous
+/// zoom, as in Photos. Press and hold shows the original (outside Crop).
 struct EditorCanvas: View {
     @Bindable var model: EditorModel
     /// Around the photo outside Crop, and in Crop (room for the crop handles).
@@ -16,10 +16,13 @@ struct EditorCanvas: View {
     var body: some View {
         GeometryReader { geometry in
             if let displayed = model.displayed {
-                // In Crop the box follows the recipe as it is dragged; the image stays put.
+                // In Crop the box follows the recipe as it is dragged; the image stays put,
+                // fitted to the crop the drag began with, until the canvas settles.
+                let anchor = isCropping ? model.cropAnchor : nil
                 let layout = EditorCanvasLayout(
                     imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
-                    crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, showsWhole: isCropping,
+                    crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, fitting: anchor,
+                    revealsWhole: anchor != nil,
                     in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
                 ZStack(alignment: .topLeading) {
                     Image(decorative: displayed.image, scale: 1)
@@ -36,8 +39,10 @@ struct EditorCanvas: View {
                         .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
                     // Always there, so it moves with the image and only fades in and out.
                     CropOverlay(model: model, imageRect: layout.imageRect, cropRect: layout.cropRect,
-                                isActive: isCropping)
+                                area: layout.area, isActive: isCropping)
                 }
+                // While a handle is dragged the zoomed image reaches past the canvas.
+                .clipped()
             } else if model.state == .loading {
                 ProgressView()
                     .controlSize(.large)
@@ -76,30 +81,41 @@ struct EditorCanvasLayout: Equatable {
     var imageRect: CGRect
     /// The crop on screen.
     var cropRect: CGRect
-    /// What shows of the image: the crop, or in Crop the whole image.
+    /// What shows of the image: the crop, or the whole image while a crop handle is dragged.
     var visibleRect: CGRect
+    /// `container` inset by `insets`: the room the crop is fitted to.
+    var area: CGRect
 
-    /// `showsWhole` (Crop): the whole image fitted in `container` inset by `insets`.
-    /// Otherwise the crop is fitted there and the image scaled and moved to match it.
-    init(imageSize: CGSize, crop: EditCropRect, showsWhole: Bool, in container: CGRect, insets: EdgeInsets) {
-        let area = CGRect(x: container.minX + insets.leading, y: container.minY + insets.top,
-                          width: max(container.width - insets.leading - insets.trailing, 0),
-                          height: max(container.height - insets.top - insets.bottom, 0))
-        if showsWhole {
-            imageRect = EditorCanvas.fittedRect(imageSize, in: area)
-            cropRect = CGRect(x: imageRect.minX + crop.x * imageRect.width,
-                              y: imageRect.minY + crop.y * imageRect.height,
-                              width: crop.width * imageRect.width, height: crop.height * imageRect.height)
-            visibleRect = imageRect
-        } else {
-            let cropped = CGSize(width: imageSize.width * crop.width, height: imageSize.height * crop.height)
-            cropRect = EditorCanvas.fittedRect(cropped, in: area)
-            let scale = cropped.width > 0 ? cropRect.width / cropped.width : 0
-            imageRect = CGRect(x: cropRect.minX - crop.x * imageSize.width * scale,
-                               y: cropRect.minY - crop.y * imageSize.height * scale,
-                               width: imageSize.width * scale, height: imageSize.height * scale)
-            visibleRect = cropRect
-        }
+    /// The `fitting` crop (by default `crop`) is fitted to `container` inset by `insets`,
+    /// the image scaled and moved to match it, and `crop` placed on that image.
+    /// `revealsWhole` shows all of the image instead of only the crop.
+    init(imageSize: CGSize, crop: EditCropRect, fitting: EditCropRect? = nil, revealsWhole: Bool = false,
+         in container: CGRect, insets: EdgeInsets) {
+        area = CGRect(x: container.minX + insets.leading, y: container.minY + insets.top,
+                      width: max(container.width - insets.leading - insets.trailing, 0),
+                      height: max(container.height - insets.top - insets.bottom, 0))
+        let fit = fitting ?? crop
+        let fitted = CGSize(width: imageSize.width * fit.width, height: imageSize.height * fit.height)
+        let fitRect = EditorCanvas.fittedRect(fitted, in: area)
+        let scale = fitted.width > 0 ? fitRect.width / fitted.width : 0
+        imageRect = CGRect(x: fitRect.minX - fit.x * imageSize.width * scale,
+                           y: fitRect.minY - fit.y * imageSize.height * scale,
+                           width: imageSize.width * scale, height: imageSize.height * scale)
+        cropRect = fitting == nil ? fitRect
+            : CGRect(x: imageRect.minX + crop.x * imageRect.width, y: imageRect.minY + crop.y * imageRect.height,
+                     width: crop.width * imageRect.width, height: crop.height * imageRect.height)
+        visibleRect = revealsWhole ? imageRect : cropRect
+    }
+
+    /// The part of the image (in unit coordinates) that is inside `area`: how far a crop
+    /// handle may be dragged while the image holds still.
+    static func unitBounds(of imageRect: CGRect, in area: CGRect) -> EditCropRect {
+        guard imageRect.width > 0, imageRect.height > 0 else { return .full }
+        let x0 = max((area.minX - imageRect.minX) / imageRect.width, 0)
+        let y0 = max((area.minY - imageRect.minY) / imageRect.height, 0)
+        let x1 = min((area.maxX - imageRect.minX) / imageRect.width, 1)
+        let y1 = min((area.maxY - imageRect.minY) / imageRect.height, 1)
+        return EditCropRect(x: x0, y: y0, width: max(x1 - x0, 0), height: max(y1 - y0, 0))
     }
 }
 
@@ -125,11 +141,15 @@ struct CropOverlay: View {
     @Bindable var model: EditorModel
     let imageRect: CGRect
     let cropRect: CGRect
+    /// The room the crop is fitted to: the box is kept inside it while dragged.
+    let area: CGRect
     /// In Crop: shown and draggable. Otherwise invisible, but laid out with the image so
     /// that it fades in and out in step with the zoom.
     let isActive: Bool
 
     @State private var dragStart: EditCropRect?
+    /// Zooms the canvas to fit the new crop a moment after a drag ends.
+    @State private var settle: Task<Void, Never>?
     @Environment(\.colorScheme) private var colorScheme
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
@@ -225,13 +245,21 @@ struct CropOverlay: View {
             .onChanged { value in
                 if dragStart == nil {
                     dragStart = crop
+                    settle?.cancel()
+                    if model.cropAnchor == nil { model.cropAnchor = crop }
                     model.beginChange()
                     withAnimation(.easeInOut(duration: 0.2)) { model.isDraggingCrop = true }
                 }
                 guard let start = dragStart, imageRect.width > 0, imageRect.height > 0 else { return }
                 let translation = CGSize(width: value.translation.width / imageRect.width,
                                          height: value.translation.height / imageRect.height)
-                model.recipe.crop = EditGeometry.drag(start, handle: handle, by: translation, unitRatio: model.cropUnitRatio)
+                let bounds = unitBounds
+                let dragged = EditGeometry.drag(start, handle: handle, by: Self.clamp(translation, of: start,
+                                                handle: handle, to: bounds), unitRatio: model.cropUnitRatio)
+                // The image holds still, so the box stays in the room it has (with an aspect
+                // ratio a corner can still push the other side out: then it stops).
+                guard bounds.contains(dragged) else { return }
+                model.recipe.crop = dragged
             }
             .onEnded { _ in
                 guard dragStart != nil else { return }
@@ -239,7 +267,32 @@ struct CropOverlay: View {
                 withAnimation(.easeInOut(duration: 0.3)) { model.isDraggingCrop = false }
                 if model.recipe.crop?.isFull == true { model.recipe.crop = nil }
                 model.endChange()
+                // As in Photos: a second later the canvas zooms to fit the new crop.
+                settle = Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.smooth(duration: 0.45)) { model.cropAnchor = nil }
+                }
             }
+    }
+
+    /// The part of the image inside the crop area, in unit coordinates.
+    private var unitBounds: EditCropRect { EditorCanvasLayout.unitBounds(of: imageRect, in: area) }
+
+    /// Limits a drag so the edges it moves stay inside `bounds`.
+    static func clamp(_ translation: CGSize, of start: EditCropRect, handle: EditGeometry.Handle,
+                      to bounds: EditCropRect) -> CGSize {
+        var dx = translation.width, dy = translation.height
+        if handle == .move {
+            dx = min(max(dx, bounds.minX - start.minX), bounds.maxX - start.maxX)
+            dy = min(max(dy, bounds.minY - start.minY), bounds.maxY - start.maxY)
+            return CGSize(width: dx, height: dy)
+        }
+        if handle.movesLeft { dx = max(dx, bounds.minX - start.minX) }
+        if handle.movesRight { dx = min(dx, bounds.maxX - start.maxX) }
+        if handle.movesTop { dy = max(dy, bounds.minY - start.minY) }
+        if handle.movesBottom { dy = min(dy, bounds.maxY - start.maxY) }
+        return CGSize(width: dx, height: dy)
     }
 }
 
@@ -315,5 +368,14 @@ nonisolated struct CropMarks: Shape {
 
     private static func rect(from a: CGPoint, to b: CGPoint) -> CGRect {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(b.x - a.x), height: abs(b.y - a.y))
+    }
+}
+
+extension EditCropRect {
+    /// Whether `other` lies inside this rectangle (allowing for rounding).
+    func contains(_ other: EditCropRect) -> Bool {
+        let slack = 1e-6
+        return other.minX >= minX - slack && other.minY >= minY - slack
+            && other.maxX <= maxX + slack && other.maxY <= maxY + slack
     }
 }

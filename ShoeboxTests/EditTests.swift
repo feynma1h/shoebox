@@ -753,7 +753,7 @@ struct EditorCanvasLayoutTests {
 
     @Test func outsideCropTheCropFillsTheAreaAndTheImageLinesUpWithIt() {
         let crop = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
-        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop, showsWhole: false,
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop,
                                         in: container, insets: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
         // The crop is 400 × 150 pixels: 400 points wide, centred.
         #expect(layout.cropRect == CGRect(x: 0, y: 225, width: 400, height: 150))
@@ -761,13 +761,35 @@ struct EditorCanvasLayoutTests {
         #expect(layout.imageRect == CGRect(x: -200, y: -75, width: 800, height: 600))
     }
 
-    @Test func inCropTheWholeImageShowsInsideTheInsets() {
-        let crop = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
-        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop, showsWhole: true,
-                                        in: container, insets: EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20))
-        #expect(layout.imageRect == CGRect(x: 20, y: 165, width: 360, height: 270))
+    /// While a handle is dragged the image stays fitted to the crop the drag began with,
+    /// the box follows the new crop, and all of the image shows.
+    @Test func whileDraggingTheImageHoldsStillAndShowsWhole() {
+        let start = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        let dragged = EditCropRect(x: 0.25, y: 0.5, width: 0.25, height: 0.25)
+        let insets = EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+        let atStart = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: start,
+                                         in: container, insets: insets)
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: dragged, fitting: start,
+                                        revealsWhole: true, in: container, insets: insets)
+        #expect(layout.imageRect == atStart.imageRect)
+        #expect(layout.cropRect == CGRect(x: 0, y: 225, width: 200, height: 150))
         #expect(layout.visibleRect == layout.imageRect)
-        #expect(layout.cropRect == CGRect(x: 110, y: 300, width: 180, height: 67.5))
+        // Settled: the smaller crop is zoomed to fill the area.
+        let settled = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: dragged,
+                                         in: container, insets: insets)
+        #expect(settled.cropRect == CGRect(x: 0, y: 150, width: 400, height: 300))
+    }
+
+    @Test func aDragStaysInsideTheArea() {
+        // The image is twice the area's width, so only its middle half is in the area.
+        let bounds = EditorCanvasLayout.unitBounds(of: CGRect(x: -100, y: 0, width: 400, height: 300),
+                                                   in: CGRect(x: 0, y: 0, width: 200, height: 300))
+        #expect(bounds == EditCropRect(x: 0.25, y: 0, width: 0.5, height: 1))
+        let start = EditCropRect(x: 0.3, y: 0.2, width: 0.4, height: 0.6)
+        let out = CropOverlay.clamp(CGSize(width: 0.5, height: 0), of: start, handle: .trailing, to: bounds)
+        #expect(abs(out.width - 0.05) < 1e-9)
+        let moved = CropOverlay.clamp(CGSize(width: -0.5, height: 0.5), of: start, handle: .move, to: bounds)
+        #expect(abs(moved.width + 0.05) < 1e-9 && abs(moved.height - 0.2) < 1e-9)
     }
 
     @Test func changingOnlyTheCropKeepsTheCanvasAndShowsTheNewCrop() async throws {
