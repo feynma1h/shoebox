@@ -2,48 +2,46 @@ import SwiftUI
 
 // MARK: - Ruler
 
-/// Photos' value ruler: tick marks that slide under a fixed centre line.
+/// Photos' value ruler: tick marks that slide under a fixed centre line. Horizontal under
+/// the iPhone controls; vertical at the screen's edge in the iPad side layout, where (as in
+/// Photos) higher values lie above the centre line, so the ticks follow the finger and a
+/// drag downwards raises the value.
 struct EditorRuler: View {
+    enum Axis { case horizontal, vertical }
+
     @Environment(\.colorScheme) private var colorScheme
     private var ink: Color { EditorStyle.ink(colorScheme) }
     @Binding var value: Double
     var range: ClosedRange<Double>
     /// Points of drag per unit of value.
     var pointsPerUnit: CGFloat
-    /// Value between two ticks; every fifth tick is long.
+    /// Value between two ticks; every fifth tick is long (every tenth on the vertical ruler).
     var tickStep: Double
     /// Where the ruler snaps and shows its dot (0 for sliders, also 0 for straighten).
     var neutral: Double = 0
+    var axis = Axis.horizontal
+    /// The vertical ruler's centre line is yellow while its tool is in use, grey otherwise.
+    var isActive = true
     /// True when a drag starts, false when it ends (one Undo step per drag).
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var dragStart: Double?
     @State private var snaps = 0
 
+    /// Width of the vertical ruler: the centre line's length.
+    static let verticalWidth: CGFloat = 28
+
     var body: some View {
-        Canvas { context, size in
-            let center = size.width / 2
-            let first = (range.lowerBound / tickStep).rounded(.up)
-            let last = (range.upperBound / tickStep).rounded(.down)
-            guard first <= last else { return }
-            for index in Int(first)...Int(last) {
-                let tick = Double(index) * tickStep
-                let x = center + CGFloat(tick - value) * pointsPerUnit
-                guard x > -2, x < size.width + 2 else { continue }
-                let major = index % 5 == 0
-                let height: CGFloat = major ? 16 : 9
-                let fade = 1 - min(abs(x - center) / (size.width / 2), 1) * 0.75
-                let rect = CGRect(x: x - 0.5, y: size.height - height - 4, width: 1, height: height)
-                context.fill(Path(rect), with: .color(ink.opacity((major ? 0.8 : 0.45) * fade)))
-                if abs(tick - neutral) < tickStep / 2 {
-                    let dot = CGRect(x: x - 2, y: size.height - 26, width: 4, height: 4)
-                    context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.9 * fade)))
-                }
+        Group {
+            switch axis {
+            case .horizontal:
+                Canvas { context, size in drawHorizontal(in: &context, size: size) }
+                    .frame(height: 36)
+            case .vertical:
+                Canvas { context, size in drawVertical(in: &context, size: size) }
+                    .frame(width: Self.verticalWidth)
             }
-            let indicator = CGRect(x: center - 1, y: size.height - 28, width: 2, height: 26)
-            context.fill(Path(roundedRect: indicator, cornerRadius: 1), with: .color(.yellow))
         }
-        .frame(height: 36)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -53,7 +51,10 @@ struct EditorRuler: View {
                         onEditingChanged(true)
                     }
                     guard let start = dragStart else { return }
-                    var next = start - Double(drag.translation.width / pointsPerUnit)
+                    var next = switch axis {
+                    case .horizontal: start - Double(drag.translation.width / pointsPerUnit)
+                    case .vertical: start + Double(drag.translation.height / pointsPerUnit)
+                    }
                     next = min(max(next, range.lowerBound), range.upperBound)
                     if abs(next - neutral) < tickStep * 0.6 { next = neutral }
                     if next == neutral, value != neutral { snaps += 1 }
@@ -75,6 +76,58 @@ struct EditorRuler: View {
             @unknown default: break
             }
         }
+    }
+
+    /// The ticks' indices within the range.
+    private var tickIndices: ClosedRange<Int>? {
+        let first = (range.lowerBound / tickStep).rounded(.up)
+        let last = (range.upperBound / tickStep).rounded(.down)
+        return first <= last ? Int(first)...Int(last) : nil
+    }
+
+    private func drawHorizontal(in context: inout GraphicsContext, size: CGSize) {
+        let center = size.width / 2
+        guard let indices = tickIndices else { return }
+        for index in indices {
+            let tick = Double(index) * tickStep
+            let x = center + CGFloat(tick - value) * pointsPerUnit
+            guard x > -2, x < size.width + 2 else { continue }
+            let major = index % 5 == 0
+            let height: CGFloat = major ? 16 : 9
+            let fade = 1 - min(abs(x - center) / (size.width / 2), 1) * 0.75
+            let rect = CGRect(x: x - 0.5, y: size.height - height - 4, width: 1, height: height)
+            context.fill(Path(rect), with: .color(ink.opacity((major ? 0.8 : 0.45) * fade)))
+            if abs(tick - neutral) < tickStep / 2 {
+                let dot = CGRect(x: x - 2, y: size.height - 26, width: 4, height: 4)
+                context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.9 * fade)))
+            }
+        }
+        let indicator = CGRect(x: center - 1, y: size.height - 28, width: 2, height: 26)
+        context.fill(Path(roundedRect: indicator, cornerRadius: 1), with: .color(.yellow))
+    }
+
+    /// Photos on iPad: 14 pt ticks at the trailing edge, a darker one every tenth, the
+    /// neutral dot before its tick, and a 28 pt centre line.
+    private func drawVertical(in context: inout GraphicsContext, size: CGSize) {
+        let center = size.height / 2
+        let tickLength: CGFloat = 14
+        guard let indices = tickIndices else { return }
+        for index in indices {
+            let tick = Double(index) * tickStep
+            let y = center - CGFloat(tick - value) * pointsPerUnit
+            guard y > -2, y < size.height + 2 else { continue }
+            let major = index % 10 == 0
+            let fade = 1 - min(abs(y - center) / (size.height / 2), 1) * 0.85
+            let rect = CGRect(x: size.width - tickLength, y: y - 0.75, width: tickLength, height: 1.5)
+            context.fill(Path(rect), with: .color(ink.opacity((major ? 0.75 : 0.3) * fade)))
+            if abs(tick - neutral) < tickStep / 2 {
+                let dot = CGRect(x: size.width - tickLength - 8, y: y - 2.5, width: 5, height: 5)
+                context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.35 * fade)))
+            }
+        }
+        let indicator = CGRect(x: 0, y: center - 1, width: size.width, height: 2)
+        context.fill(Path(roundedRect: indicator, cornerRadius: 1),
+                     with: .color(isActive ? .yellow : ink.opacity(0.4)))
     }
 }
 
@@ -158,6 +211,8 @@ struct ToolButton: View {
     /// Switched off: the icon dimmed instead of the value, no ring.
     var isOff = false
     var isBusy = false
+    /// 50 pt in the iPad side layout.
+    var diameter: CGFloat = ToolButton.size
 
     private var fraction: Double {
         let span = max(abs(tool.range.lowerBound), abs(tool.range.upperBound))
@@ -190,7 +245,7 @@ struct ToolButton: View {
             }
         }
         .foregroundStyle(ink)
-        .frame(width: Self.size, height: Self.size)
+        .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .accessibilityElement()
         .accessibilityLabel(tool.title)

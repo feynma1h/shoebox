@@ -28,6 +28,12 @@ private struct PhotoEditorView: View {
     @State private var showsAspects = false
     @State private var isSavingCopy = false
     @State private var saveCopyError: String?
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 0
+    /// The picture over nearly the whole screen (the iPad side layout's expand button).
+    @State private var isExpanded = false
+    #endif
 
     init(item: MediaItem, onClose: @escaping () -> Void) {
         self.item = item
@@ -136,11 +142,51 @@ private struct PhotoEditorView: View {
     #if os(iOS)
     private var phoneLayout: some View {
         NavigationStack {
-            phoneContent
-                .toolbar { toolbar }
-                .navigationBarTitleDisplayMode(.inline)
+            Group {
+                if usesSideLayout {
+                    sideContent
+                } else {
+                    phoneContent
+                }
+            }
+            .toolbar { toolbar }
+            .navigationBarTitleDisplayMode(.inline)
         }
         .statusBarHidden(EditorLayout.hidesStatusBar)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    private var usesSideLayout: Bool {
+        EditorLayout.usesSideLayout(width: width, sizeClass: sizeClass)
+    }
+
+    /// Full-width iPad: the picture centred on the screen, the mode rail at the leading
+    /// edge, the tab's controls at the trailing edge (as Photos has it there).
+    private var sideContent: some View {
+        EditorSideLayout(cropping: model.mode == .crop && !model.isDraggingCrop) {
+            EditorCanvas(model: model, insets: EditorLayout.sideInsets(expanded: isExpanded),
+                         cropInsets: EditorLayout.sideCropInsets)
+        } rail: {
+            EditorModeRail(modes: EditorModel.Mode.allCases, selection: $model.mode,
+                           title: { $0.title }, symbol: { $0.symbol })
+        } controls: {
+            Group {
+                switch model.mode {
+                case .adjust: AdjustToolColumn(model: model)
+                case .filters: FilterColumn(model: model)
+                case .crop: CropSideControls(model: model)
+                }
+            }
+            .transition(.opacity)
+            .disabled(model.state != .ready)
+        } bottom: {
+            if model.mode == .crop, showsAspects {
+                CropAspectRow(model: model)
+                    .padding(.bottom, EditorLayout.sideAspectRowBottom)
+                    .transition(.opacity)
+                    .disabled(model.state != .ready)
+            }
+        }
     }
 
     private var phoneContent: some View {
@@ -170,14 +216,29 @@ private struct PhotoEditorView: View {
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(title: model.mode.title, hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      close: onClose, done: done) {
-            Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
-                .disabled(!model.canUndo || model.state != .ready)
-                .keyboardShortcut("z", modifiers: .command)
-            Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
-                .disabled(!model.canRedo || model.state != .ready)
-                .keyboardShortcut("z", modifiers: [.command, .shift])
+        // In the side layout Crop's flip and rotate take Undo / Redo's place (⌘Z still
+        // works), the aspect ratio takes expand's, and the title gives way to RESET.
+        let side = usesSideLayout
+        let cropping = side && model.mode == .crop
+        return EditorToolbar(title: model.mode.title, hasChanges: model.hasChanges, canFinish: model.state == .ready,
+                             isSaving: isSavingCopy, close: onClose, done: done, showsTrailing: side,
+                             showsTitle: !cropping,
+                             reset: cropping && model.hasGeometryChanges ? { withAnimation(.snappy) { model.resetGeometry() } } : nil) {
+            if cropping {
+                EditorCropTopBarTools(model: model)
+                    .background {
+                        EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                    }
+            } else {
+                Button("Undo", systemImage: "arrow.uturn.backward", action: model.undo)
+                    .disabled(!model.canUndo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: .command)
+                Button("Redo", systemImage: "arrow.uturn.forward", action: model.redo)
+                    .disabled(!model.canRedo || model.state != .ready)
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+            }
+        } trailing: {
+            EditorSideTrailingTool(isCropping: cropping, showsAspects: $showsAspects, isExpanded: $isExpanded)
         } more: {
             Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
                 .disabled(!canSaveCopy)
@@ -263,6 +324,29 @@ enum EditorLayout {
     static var showsTitle: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     /// Reset as Photos' yellow pill just inside the top of the crop box.
     static var showsResetInCrop: Bool { true }
+
+    /// Photos switches its editors to the side layout (mode rail at the leading edge,
+    /// controls at the trailing edge) between 758 and 834 pt of width: full-screen iPads,
+    /// not narrower windows or iPad mini in portrait.
+    static let sideLayoutMinWidth: CGFloat = 800
+
+    static func usesSideLayout(width: CGFloat, sizeClass: UserInterfaceSizeClass?) -> Bool {
+        sizeClass == .regular && width >= sideLayoutMinWidth
+    }
+
+    /// Side layout, measured from the screen's edges as in Photos: the picture centred on
+    /// the screen in Adjust, Filters and the Video tab, larger in Crop (where the aspect
+    /// row sits below it), and over nearly the whole screen when expanded.
+    static let sideInsets = EdgeInsets(top: 157, leading: 165, bottom: 157, trailing: 165)
+    static let sideCropInsets = EdgeInsets(top: 97, leading: 140, bottom: 128, trailing: 140)
+    static let sideExpandedInsets = EdgeInsets(top: 76, leading: 20, bottom: 20, trailing: 20)
+    static func sideInsets(expanded: Bool) -> EdgeInsets { expanded ? sideExpandedInsets : sideInsets }
+    /// The mode rail's distance from the leading edge.
+    static let sideRailInset: CGFloat = 27
+    /// The bottom of Crop's aspect row and of the video's trim bar, above the screen's edge.
+    static let sideAspectRowBottom: CGFloat = 35
+    static let sideTrimBarBottom: CGFloat = 72
+    static let sideTrimBarWidth: CGFloat = 456
 
     /// The crop toolbar in its row above the photo, fading in and out with Crop.
     static func cropToolbar(_ toolbar: CropToolbar) -> some View {

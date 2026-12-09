@@ -151,6 +151,7 @@ struct CropOverlay: View {
     /// Zooms the canvas to fit the new crop a moment after a drag ends.
     @State private var settle: Task<Void, Never>?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.editorResetInTopBar) private var resetInTopBar
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
     /// From the top of the crop box to the top of the Reset pill.
@@ -195,7 +196,7 @@ struct CropOverlay: View {
             }
 
             #if os(iOS)
-            if isActive, EditorLayout.showsResetInCrop, model.hasGeometryChanges, !model.isDraggingCrop {
+            if isActive, EditorLayout.showsResetInCrop, !resetInTopBar, model.hasGeometryChanges, !model.isDraggingCrop {
                 EditorResetPill { withAnimation(.snappy) { model.resetGeometry() } }
                     .fixedSize()
                     .position(x: rect.midX, y: rect.minY + Self.resetInset + 13.25)

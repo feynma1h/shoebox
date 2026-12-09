@@ -53,6 +53,12 @@ enum EditorStyle {
     }
 }
 
+extension EnvironmentValues {
+    /// The editor shows Reset in its top bar (the iPad side layout, as Photos does there), so
+    /// the crop box doesn't show its own.
+    @Entry var editorResetInTopBar = false
+}
+
 /// Photos' small yellow "RESET" pill, shown once the crop, straighten, rotation or
 /// aspect has changed: dark text on systemYellow in both appearances. The iPhone editor
 /// puts it just inside the top of the crop box.
@@ -79,7 +85,10 @@ struct EditorResetPill: View {
 /// tab (Undo / Redo, or mute in the Video tab) in one capsule; on the right •••, then ✓.
 /// They are real toolbar items, so they get the system's glass buttons (all the same
 /// size) and the discard pop-up grows out of the ✕ as it does in Photos.
-struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
+///
+/// In the iPad side layout the trailing capsule also holds `trailing` before ••• (expand,
+/// or the aspect ratio in Crop), and the title slot can hold Crop's RESET instead.
+struct EditorToolbar<Tools: View, Trailing: View, More: View>: ToolbarContent {
     /// The tab's name, shown in the middle of the bar on iPad (as Photos does there).
     let title: String
     let hasChanges: Bool
@@ -87,8 +96,32 @@ struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
     let isSaving: Bool
     let close: () -> Void
     let done: () -> Void
-    @ViewBuilder let tools: Tools
-    @ViewBuilder let more: More
+    let tools: Tools
+    let more: More
+    /// Whether `trailing` shows.
+    let showsTrailing: Bool
+    let trailing: Trailing
+    /// Hides the title (Photos shows none in Crop).
+    let showsTitle: Bool
+    /// Shows a yellow RESET in the title slot (Crop on iPad, once the crop changed).
+    let reset: (() -> Void)?
+
+    init(title: String, hasChanges: Bool, canFinish: Bool, isSaving: Bool, close: @escaping () -> Void,
+         done: @escaping () -> Void, showsTrailing: Bool, showsTitle: Bool = true, reset: (() -> Void)? = nil,
+         @ViewBuilder tools: () -> Tools, @ViewBuilder trailing: () -> Trailing, @ViewBuilder more: () -> More) {
+        self.title = title
+        self.hasChanges = hasChanges
+        self.canFinish = canFinish
+        self.isSaving = isSaving
+        self.close = close
+        self.done = done
+        self.showsTrailing = showsTrailing
+        self.showsTitle = showsTitle
+        self.reset = reset
+        self.tools = tools()
+        self.trailing = trailing()
+        self.more = more()
+    }
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
@@ -100,10 +133,20 @@ struct EditorToolbar<Tools: View, More: View>: ToolbarContent {
         }
         if EditorLayout.showsTitle {
             ToolbarItem(placement: .principal) {
-                Text(title.uppercased())
-                    .font(.subheadline.weight(.medium))
-                    .tracking(0.6)
-                    .foregroundStyle(.secondary)
+                if let reset {
+                    EditorResetPill(action: reset)
+                } else {
+                    Text(title.uppercased())
+                        .font(.subheadline.weight(.medium))
+                        .tracking(0.6)
+                        .foregroundStyle(.secondary)
+                        .opacity(showsTitle ? 1 : 0)
+                }
+            }
+        }
+        if showsTrailing {
+            ToolbarItem(placement: .topBarTrailing) {
+                trailing
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -203,6 +246,53 @@ struct EditorModeTabs<Mode: Hashable & Identifiable>: View {
         .glassEffect(.regular, in: Capsule())
     }
 }
+
+/// The mode tabs in the iPad side layout: a vertical glass capsule at the leading edge,
+/// the selected tab in the primary colour with a small yellow triangle before its icon
+/// (Photos' rail).
+struct EditorModeRail<Mode: Hashable & Identifiable>: View {
+    let modes: [Mode]
+    @Binding var selection: Mode
+    let title: (Mode) -> String
+    let symbol: (Mode) -> String
+
+    static var width: CGFloat { 76 }
+    static var rowHeight: CGFloat { 64 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(modes) { mode in
+                let selected = selection == mode
+                Button {
+                    withAnimation(.snappy) { selection = mode }
+                } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: symbol(mode))
+                            .font(.system(size: 20, weight: .medium))
+                            .frame(height: 26)
+                        Text(title(mode))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                    }
+                    .frame(width: Self.width, height: Self.rowHeight)
+                    .overlay(alignment: .leading) {
+                        Image(systemName: "arrowtriangle.right.fill")
+                            .font(.system(size: 7))
+                            .foregroundStyle(.yellow)
+                            .opacity(selected ? 1 : 0)
+                            .padding(.leading, 17)
+                            .padding(.bottom, 16)
+                    }
+                    .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.vertical, 18)
+        .glassEffect(.regular, in: Capsule())
+    }
+}
 #endif
 
 // MARK: - Shared pieces of the filter strip and the tool dials
@@ -285,8 +375,9 @@ extension View {
     /// Photos' filter strip narrows its tiles away from the middle: the two beside the middle
     /// keep their size, the next ones are squeezed along the strip and drawn closer in, with a
     /// sliver between them. Pair it with `editorStripFade` on the strip. `axis` is the strip's scroll axis and
-    /// `pitch` the tiles' laid-out spacing; the tiles themselves are laid out edge to edge.
-    func editorStripTaper(axis: Axis, pitch: CGFloat) -> some View {
+    /// `pitch` the tiles' laid-out spacing; the tiles themselves are laid out edge to edge. `spread` stretches
+    /// the narrowing over more tiles (Photos' iPad column narrows about half as fast as its iPhone strip).
+    func editorStripTaper(axis: Axis, pitch: CGFloat, spread: CGFloat = 1) -> some View {
         visualEffect { effect, proxy in
             guard let viewport = proxy.bounds(of: .scrollView) else {
                 return effect.scaleEffect(CGSize(width: 1, height: 1)).offset(.zero).opacity(1)
@@ -294,8 +385,9 @@ extension View {
             let horizontal = axis == .horizontal
             // How far this tile's centre is from the middle of the strip, in tiles.
             let centre = horizontal ? proxy.size.width / 2 - viewport.midX : proxy.size.height / 2 - viewport.midY
-            let place = EditorStripTaper.place(distance: centre / pitch)
-            let shift = (place.distance * pitch) - centre
+            let unit = pitch * spread
+            let place = EditorStripTaper.place(distance: centre / unit)
+            let shift = (place.distance * unit) - centre
             // Squeeze about the tile's own centre first, then move it, so the move isn't squeezed too.
             return effect
                 .scaleEffect(horizontal ? CGSize(width: place.scale, height: 1) : CGSize(width: 1, height: place.scale))

@@ -914,3 +914,72 @@ struct CropMarksTests {
         #expect(!path.contains(CGPoint(x: box.minX + 100, y: box.minY - 1)))
     }
 }
+
+#if os(iOS)
+/// The iPad side layout against Photos on iOS 27 (iPad Pro 11", 834 × 1210 pt portrait,
+/// 1210 × 834 landscape), measured from screenshots.
+@MainActor
+struct EditorSideLayoutTests {
+    private let portrait = CGRect(x: 0, y: 0, width: 834, height: 1210)
+    private let landscape = CGRect(x: 0, y: 0, width: 1210, height: 834)
+
+    @Test func sideLayoutOnlyAtFullWidthWithRegularSizeClass() {
+        // Photos keeps the bottom controls in windows 758 pt wide and narrower.
+        #expect(!EditorLayout.usesSideLayout(width: 512, sizeClass: .regular))
+        #expect(!EditorLayout.usesSideLayout(width: 758, sizeClass: .regular))
+        #expect(EditorLayout.usesSideLayout(width: 834, sizeClass: .regular))
+        #expect(EditorLayout.usesSideLayout(width: 1210, sizeClass: .regular))
+        #expect(!EditorLayout.usesSideLayout(width: 1210, sizeClass: .compact))
+        #expect(!EditorLayout.usesSideLayout(width: 1210, sizeClass: nil))
+    }
+
+    private func layout(_ size: CGSize, crop: EditCropRect = .full, cropping: Bool, in container: CGRect,
+                        expanded: Bool = false) -> EditorCanvasLayout {
+        EditorCanvasLayout(imageSize: size, crop: crop, revealsWhole: cropping, in: container,
+                           insets: cropping ? EditorLayout.sideCropInsets : EditorLayout.sideInsets(expanded: expanded))
+    }
+
+    @Test func aPortraitVideoSitsWherePhotosPutsIt() {
+        // Photos: x 165 … 667, y 157 … 1052 for a 9:16 video in Video, Adjust and Filters.
+        let rect = layout(CGSize(width: 1080, height: 1920), cropping: false, in: portrait).cropRect
+        #expect(abs(rect.minX - 165) <= 2 && abs(rect.maxX - 667) <= 2)
+        #expect(abs(rect.minY - 157) <= 2 && abs(rect.maxY - 1052) <= 2)
+    }
+
+    @Test func thePictureIsCentredOnTheScreenNotBesideTheRail() {
+        for container in [portrait, landscape] {
+            for size in [CGSize(width: 1080, height: 1920), CGSize(width: 3000, height: 2000), CGSize(width: 1000, height: 1000)] {
+                for cropping in [false, true] {
+                    let rect = layout(size, cropping: cropping, in: container).cropRect
+                    #expect(abs(rect.midX - container.midX) < 0.5)
+                }
+                // Outside Crop also vertically (Crop leaves more room below, for the aspect row).
+                #expect(abs(layout(size, cropping: false, in: container).cropRect.midY - container.midY) < 0.5)
+            }
+        }
+    }
+
+    @Test func cropShowsThePictureLargerAsPhotosDoes() {
+        // Photos, Crop, 3:2 photo: x 140 … 694 portrait; x 142 … 1067, y 95 … 708 landscape.
+        let size = CGSize(width: 3000, height: 2000)
+        let portraitCrop = layout(size, cropping: true, in: portrait).imageRect
+        #expect(abs(portraitCrop.minX - 140) <= 3 && abs(portraitCrop.maxX - 694) <= 3)
+        let landscapeCrop = layout(size, cropping: true, in: landscape).imageRect
+        #expect(abs(landscapeCrop.minX - 142) <= 10 && abs(landscapeCrop.maxX - 1067) <= 10)
+        #expect(abs(landscapeCrop.minY - 95) <= 3 && abs(landscapeCrop.maxY - 708) <= 3)
+        for container in [portrait, landscape] {
+            let normal = layout(size, cropping: false, in: container).cropRect
+            let crop = layout(size, cropping: true, in: container).imageRect
+            #expect(crop.width > normal.width && crop.height > normal.height)
+        }
+    }
+
+    @Test func expandingGrowsThePictureAndKeepsItClearOfTheTopBar() {
+        let size = CGSize(width: 1080, height: 1920)
+        let normal = layout(size, cropping: false, in: portrait).cropRect
+        let expanded = layout(size, cropping: false, in: portrait, expanded: true).cropRect
+        #expect(expanded.height > normal.height && expanded.width > normal.width)
+        #expect(expanded.minY >= 76)
+    }
+}
+#endif
