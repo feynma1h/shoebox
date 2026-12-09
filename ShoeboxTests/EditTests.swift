@@ -780,6 +780,22 @@ struct EditorCanvasLayoutTests {
         #expect(settled.cropRect == CGRect(x: 0, y: 150, width: 400, height: 300))
     }
 
+    /// Starting a drag anchors the canvas to the current crop: nothing moves, the rest
+    /// of the image only becomes visible.
+    @Test func startingADragDoesNotMoveTheCanvas() {
+        let crop = EditCropRect(x: 0.1, y: 0.2, width: 0.6, height: 0.5)
+        let insets = EdgeInsets(top: 72, leading: 28, bottom: 24, trailing: 28)
+        let rest = EditorCanvasLayout(imageSize: CGSize(width: 4000, height: 3000), crop: crop,
+                                      in: container, insets: insets)
+        let anchored = EditorCanvasLayout(imageSize: CGSize(width: 4000, height: 3000), crop: crop, fitting: crop,
+                                          revealsWhole: true, in: container, insets: insets)
+        #expect(anchored.imageRect == rest.imageRect)
+        #expect(abs(anchored.cropRect.minX - rest.cropRect.minX) < 1e-9)
+        #expect(abs(anchored.cropRect.width - rest.cropRect.width) < 1e-9)
+        #expect(anchored.visibleRect == rest.imageRect)
+        #expect(rest.visibleRect == rest.cropRect)
+    }
+
     @Test func aDragStaysInsideTheArea() {
         // The image is twice the area's width, so only its middle half is in the area.
         let bounds = EditorCanvasLayout.unitBounds(of: CGRect(x: -100, y: 0, width: 400, height: 300),
