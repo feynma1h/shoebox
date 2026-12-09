@@ -37,6 +37,45 @@ struct EditorSideLayout<Picture: View, Rail: View, Controls: View, Bottom: View>
     }
 }
 
+/// The bottom layout in an iPad window between Photos' iPhone and side layouts (about
+/// 560–800 pt wide): the iPhone arrangement (picture, the tab's controls, the mode tabs),
+/// but with the picture laid over the whole window so that expand can grow it to the
+/// window's edges, under the bars, as Photos does.
+struct EditorPadBottomLayout<Picture: View, Top: View, Controls: View>: View {
+    /// The Crop page (grey), as on iPhone: plain again while a crop handle is dragged.
+    var cropping: Bool
+    var isExpanded: Bool
+    /// The picture, given its insets outside Crop and in Crop (from the window's edges), and
+    /// how far up from the window's bottom the controls reach (for what floats over the picture).
+    @ViewBuilder var picture: (_ insets: EdgeInsets, _ cropInsets: EdgeInsets, _ controlsTop: CGFloat) -> Picture
+    /// Above the picture (Crop's toolbar).
+    @ViewBuilder var top: Top
+    /// The tab's controls and the mode tabs, at the bottom.
+    @ViewBuilder var controls: Controls
+
+    @State private var safeArea = EdgeInsets()
+    @State private var controlsHeight: CGFloat = 0
+
+    var body: some View {
+        let insets = EditorLayout.padBottomInsets(safeArea: safeArea, controlsHeight: controlsHeight, expanded: isExpanded)
+        ZStack {
+            picture(insets.normal, insets.crop, safeArea.bottom + controlsHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+            VStack(spacing: 0) {
+                // A spacer (not hit-testable), so the picture under it keeps its gestures.
+                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .top) { top }
+                controls
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { controlsHeight = $0 }
+            }
+        }
+        .background(EditorStyle.page(cropping: cropping).ignoresSafeArea())
+        .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { safeArea = $0 }
+    }
+}
+
 // MARK: - Top bar
 
 /// Crop's flip and rotate in the top bar's leading capsule (side layout).

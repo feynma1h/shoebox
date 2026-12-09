@@ -101,13 +101,16 @@ struct EditorToolbar<Tools: View, Trailing: View, More: View>: ToolbarContent {
     /// Whether `trailing` shows.
     let showsTrailing: Bool
     let trailing: Trailing
-    /// Hides the title (Photos shows none in Crop).
+    /// The middle of the bar holds the tab's name (iPad top bar).
+    let titleSlot: Bool
+    /// Hides the title (Photos shows none in Crop, or while the picture is expanded).
     let showsTitle: Bool
     /// Shows a yellow RESET in the title slot (Crop on iPad, once the crop changed).
     let reset: (() -> Void)?
 
     init(title: String, hasChanges: Bool, canFinish: Bool, isSaving: Bool, close: @escaping () -> Void,
-         done: @escaping () -> Void, showsTrailing: Bool, showsTitle: Bool = true, reset: (() -> Void)? = nil,
+         done: @escaping () -> Void, titleSlot: Bool, showsTrailing: Bool, showsTitle: Bool = true,
+         reset: (() -> Void)? = nil,
          @ViewBuilder tools: () -> Tools, @ViewBuilder trailing: () -> Trailing, @ViewBuilder more: () -> More) {
         self.title = title
         self.hasChanges = hasChanges
@@ -115,6 +118,7 @@ struct EditorToolbar<Tools: View, Trailing: View, More: View>: ToolbarContent {
         self.isSaving = isSaving
         self.close = close
         self.done = done
+        self.titleSlot = titleSlot
         self.showsTrailing = showsTrailing
         self.showsTitle = showsTitle
         self.reset = reset
@@ -131,7 +135,7 @@ struct EditorToolbar<Tools: View, Trailing: View, More: View>: ToolbarContent {
         ToolbarItemGroup(placement: .topBarLeading) {
             tools
         }
-        if EditorLayout.showsTitle {
+        if titleSlot {
             ToolbarItem(placement: .principal) {
                 if let reset {
                     EditorResetPill(action: reset)

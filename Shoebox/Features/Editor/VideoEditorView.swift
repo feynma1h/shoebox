@@ -97,8 +97,10 @@ struct VideoEditorView: View {
     }
 
     /// `scrubberOverFrame`: Adjust and Filters' scrubber sits at the bottom of the frame
-    /// (iPad side layout) rather than at the bottom of the stage.
-    private func stage(insets: (normal: EdgeInsets, crop: EdgeInsets), scrubberOverFrame: Bool) -> some View {
+    /// (iPad layouts) rather than at the bottom of the stage, but at least `clearOfBottom`
+    /// above the stage's bottom (clear of controls floating over an expanded frame).
+    private func stage(insets: (normal: EdgeInsets, crop: EdgeInsets), scrubberOverFrame: Bool,
+                       clearOfBottom: CGFloat = 0) -> some View {
         let cropping = model.tab == .crop
         let showsScrubber = model.tab == .adjust || model.tab == .filters
         return GeometryReader { geometry in
@@ -106,8 +108,8 @@ struct VideoEditorView: View {
             let videoRect = editor.displayed.map {
                 EditorCanvasLayout(imageSize: CGSize(width: $0.image.width, height: $0.image.height), crop: $0.crop,
                                    in: container, insets: cropping ? insets.crop : insets.normal).cropRect
-            } ?? EditorCanvasLayout(imageSize: geometry.size, crop: .full,
-                                    in: container, insets: insets.normal).cropRect
+            } ?? EditorCanvasLayout(imageSize: videoSize ?? geometry.size, crop: editor.recipe.crop ?? .full,
+                                    in: container, insets: cropping ? insets.crop : insets.normal).cropRect
             ZStack(alignment: .topLeading) {
                 EditorCanvas(model: editor, insets: insets.normal, cropInsets: insets.crop)
                     .opacity(model.showsFrame ? 1 : 0)
@@ -118,11 +120,13 @@ struct VideoEditorView: View {
                     .opacity(model.showsFrame ? 0 : 1)
                     .allowsHitTesting(!model.showsFrame)
                 if scrubberOverFrame, showsScrubber {
+                    let area = CGRect(x: videoRect.minX, y: videoRect.minY, width: videoRect.width,
+                                      height: max(min(videoRect.maxY, container.maxY - clearOfBottom) - videoRect.minY, 0))
                     VideoInlineScrubber(model: model)
                         .padding(.horizontal, 16)
                         .padding(.bottom, 26)
-                        .frame(width: videoRect.width, height: videoRect.height, alignment: .bottom)
-                        .position(x: videoRect.midX, y: videoRect.midY)
+                        .frame(width: area.width, height: area.height, alignment: .bottom)
+                        .position(x: area.midX, y: area.midY)
                         .disabled(model.state != .ready)
                         .transition(.opacity)
                 }
@@ -138,6 +142,13 @@ struct VideoEditorView: View {
                     .transition(.opacity)
             }
         }
+    }
+
+    /// The video's size from the library, for placing the player before the editor has
+    /// its first frame (so opening straight into Crop is already zoomed).
+    private var videoSize: CGSize? {
+        guard let width = item.pixelWidth, let height = item.pixelHeight, width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
     }
 
     /// Room around the frame outside Crop and in Crop.
@@ -168,7 +179,7 @@ struct VideoEditorView: View {
 
     private var captionHidden: Bool {
         #if os(iOS)
-        EditorLayout.showsTitle && !model.isTrimmed
+        usesPadTopBar && !model.isTrimmed
         #else
         false
         #endif
@@ -251,6 +262,8 @@ struct VideoEditorView: View {
             Group {
                 if usesSideLayout {
                     sideContent
+                } else if usesPadTopBar {
+                    padBottomContent
                 } else {
                     phoneContent
                 }
@@ -264,6 +277,30 @@ struct VideoEditorView: View {
 
     private var usesSideLayout: Bool {
         EditorLayout.usesSideLayout(width: width, sizeClass: sizeClass)
+    }
+
+    private var usesPadTopBar: Bool {
+        EditorLayout.usesPadTopBar(width: width, isPad: EditorLayout.isPad)
+    }
+
+    /// An iPad window between the iPhone layout and the side layout: the iPhone's
+    /// arrangement under the iPad top bar, with expand (as Photos has it there).
+    private var padBottomContent: some View {
+        EditorPadBottomLayout(cropping: model.tab == .crop && !editor.isDraggingCrop, isExpanded: isExpanded) { insets, cropInsets, controlsTop in
+            stage(insets: (insets, cropInsets), scrubberOverFrame: true, clearOfBottom: controlsTop)
+        } top: {
+            if model.tab == .crop {
+                EditorLayout.cropToolbar(CropToolbar(model: editor, showsAspects: $showsAspects))
+            }
+        } controls: {
+            VStack(spacing: 0) {
+                phoneTools
+                EditorModeTabs(modes: VideoEditorModel.Tab.allCases, selection: $model.tab,
+                               title: { $0.title }, symbol: { $0.symbol })
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+            }
+        }
     }
 
     /// Full-width iPad: the frame centred on the screen (the same in every tab but Crop),
@@ -312,16 +349,7 @@ struct VideoEditorView: View {
                         EditorLayout.cropToolbar(CropToolbar(model: editor, showsAspects: $showsAspects))
                     }
                 }
-            Group {
-                switch model.tab {
-                case .video: videoControls
-                case .adjust: AdjustToolDial(model: editor)
-                case .filters: FilterStrip(model: editor)
-                case .crop: CropBottomControls(model: editor, showsAspects: showsAspects)
-                }
-            }
-            .frame(height: 140)
-            .disabled(model.tab != .video && editor.state != .ready)
+            phoneTools
             EditorModeTabs(modes: VideoEditorModel.Tab.allCases, selection: $model.tab,
                            title: { $0.title }, symbol: { $0.symbol })
                 .padding(.top, 8)
@@ -331,14 +359,33 @@ struct VideoEditorView: View {
         .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
+    /// The tab's controls under the picture.
+    private var phoneTools: some View {
+        Group {
+            switch model.tab {
+            case .video: videoControls
+            case .adjust: AdjustToolDial(model: editor)
+            case .filters: FilterStrip(model: editor)
+            case .crop: CropBottomControls(model: editor, showsAspects: showsAspects)
+            }
+        }
+        .frame(height: 140)
+        .disabled(model.tab != .video && editor.state != .ready)
+    }
+
     private var toolbar: some ToolbarContent {
         // In the side layout Crop's flip and rotate take Undo / Redo's place, the aspect
         // ratio takes expand's, and the title gives way to RESET.
+        // In narrower iPad windows expand shows outside Crop; in the narrowest, the
+        // iPhone's bar (no title, no expand).
         let side = usesSideLayout
+        let padBar = usesPadTopBar
         let cropping = side && model.tab == .crop
+        let expanded = isExpanded && model.tab != .crop
         return EditorToolbar(title: model.tab.title, hasChanges: model.hasChanges,
                              canFinish: model.state == .ready && !isSavingCopy, isSaving: isSavingCopy,
-                             close: onClose, done: done, showsTrailing: side, showsTitle: !cropping,
+                             close: onClose, done: done, titleSlot: padBar,
+                             showsTrailing: side || (padBar && model.tab != .crop), showsTitle: !cropping && !expanded,
                              reset: cropping && editor.hasGeometryChanges ? { withAnimation(.snappy) { editor.resetGeometry() } } : nil) {
             // Mute in the Video tab, Undo / Redo in the others (⌘Z works in every tab).
             if model.tab == .video {

@@ -145,6 +145,8 @@ private struct PhotoEditorView: View {
             Group {
                 if usesSideLayout {
                     sideContent
+                } else if usesPadTopBar {
+                    padBottomContent
                 } else {
                     phoneContent
                 }
@@ -158,6 +160,29 @@ private struct PhotoEditorView: View {
 
     private var usesSideLayout: Bool {
         EditorLayout.usesSideLayout(width: width, sizeClass: sizeClass)
+    }
+
+    private var usesPadTopBar: Bool {
+        EditorLayout.usesPadTopBar(width: width, isPad: EditorLayout.isPad)
+    }
+
+    /// An iPad window between the iPhone layout and the side layout: the iPhone's
+    /// arrangement under the iPad top bar, with expand (as Photos has it there).
+    private var padBottomContent: some View {
+        EditorPadBottomLayout(cropping: model.mode == .crop && !model.isDraggingCrop, isExpanded: isExpanded) { insets, cropInsets, _ in
+            EditorCanvas(model: model, insets: insets, cropInsets: cropInsets)
+        } top: {
+            if model.mode == .crop {
+                EditorLayout.cropToolbar(CropToolbar(model: model, showsAspects: $showsAspects))
+            }
+        } controls: {
+            VStack(spacing: 0) {
+                phoneTools
+                modePicker
+                    .padding(.top, 8)
+                    .padding(.bottom, 6)
+            }
+        }
     }
 
     /// Full-width iPad: the picture centred on the screen, the mode rail at the leading
@@ -198,15 +223,7 @@ private struct PhotoEditorView: View {
                         EditorLayout.cropToolbar(CropToolbar(model: model, showsAspects: $showsAspects))
                     }
                 }
-            Group {
-                switch model.mode {
-                case .adjust: AdjustToolDial(model: model)
-                case .filters: FilterStrip(model: model)
-                case .crop: CropBottomControls(model: model, showsAspects: showsAspects)
-                }
-            }
-            .frame(height: 140)
-            .disabled(model.state != .ready)
+            phoneTools
             modePicker
                 .padding(.top, 8)
                 .padding(.bottom, 6)
@@ -215,14 +232,32 @@ private struct PhotoEditorView: View {
         .statusBarHidden(EditorLayout.hidesStatusBar)
     }
 
+    /// The tab's controls under the picture.
+    private var phoneTools: some View {
+        Group {
+            switch model.mode {
+            case .adjust: AdjustToolDial(model: model)
+            case .filters: FilterStrip(model: model)
+            case .crop: CropBottomControls(model: model, showsAspects: showsAspects)
+            }
+        }
+        .frame(height: 140)
+        .disabled(model.state != .ready)
+    }
+
     private var toolbar: some ToolbarContent {
         // In the side layout Crop's flip and rotate take Undo / Redo's place (⌘Z still
         // works), the aspect ratio takes expand's, and the title gives way to RESET.
+        // In narrower iPad windows expand shows outside Crop; in the narrowest, the
+        // iPhone's bar (no title, no expand).
         let side = usesSideLayout
+        let padBar = usesPadTopBar
         let cropping = side && model.mode == .crop
+        let expanded = isExpanded && model.mode != .crop
         return EditorToolbar(title: model.mode.title, hasChanges: model.hasChanges, canFinish: model.state == .ready,
-                             isSaving: isSavingCopy, close: onClose, done: done, showsTrailing: side,
-                             showsTitle: !cropping,
+                             isSaving: isSavingCopy, close: onClose, done: done, titleSlot: padBar,
+                             showsTrailing: side || (padBar && model.mode != .crop),
+                             showsTitle: !cropping && !expanded,
                              reset: cropping && model.hasGeometryChanges ? { withAnimation(.snappy) { model.resetGeometry() } } : nil) {
             if cropping {
                 EditorCropTopBarTools(model: model)
@@ -318,10 +353,32 @@ enum EditorLayout {
     static let macCropInsets = EdgeInsets(top: 36, leading: 36, bottom: 36, trailing: 36)
 
     #if os(iOS)
-    /// Photos hides the status bar while editing on iPhone and keeps it on iPad, where
-    /// it also names the tab in the middle of the top bar.
+    /// Photos hides the status bar while editing on iPhone and keeps it on iPad.
     static var hidesStatusBar: Bool { UIDevice.current.userInterfaceIdiom != .pad }
-    static var showsTitle: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    static var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+
+    /// Photos' iPad top bar (the tab's name in the middle, expand before •••) from between
+    /// 512 and 614 pt of width; narrower iPad windows get the iPhone's bar.
+    static let padTopBarMinWidth: CGFloat = 560
+
+    static func usesPadTopBar(width: CGFloat, isPad: Bool) -> Bool {
+        isPad && width >= padTopBarMinWidth
+    }
+
+    /// Bottom layout in an iPad window with the iPad top bar: the picture is placed over the
+    /// whole window, so expanding it (Photos: edge to edge, under the bars) is one
+    /// continuous move. Not expanded, it sits where the iPhone layout puts it, between
+    /// the top bar and the controls (`controlsHeight` tall, above the bottom safe area).
+    static func padBottomInsets(safeArea: EdgeInsets, controlsHeight: CGFloat,
+                                expanded: Bool) -> (normal: EdgeInsets, crop: EdgeInsets) {
+        let bottom = safeArea.bottom + controlsHeight
+        let normal = expanded ? EdgeInsets()
+            : EdgeInsets(top: safeArea.top + phoneInsets.top, leading: safeArea.leading + phoneInsets.leading,
+                         bottom: bottom + phoneInsets.bottom, trailing: safeArea.trailing + phoneInsets.trailing)
+        let crop = EdgeInsets(top: safeArea.top + phoneCropInsets.top, leading: safeArea.leading + phoneCropInsets.leading,
+                              bottom: bottom + phoneCropInsets.bottom, trailing: safeArea.trailing + phoneCropInsets.trailing)
+        return (normal, crop)
+    }
     /// Reset as Photos' yellow pill just inside the top of the crop box.
     static var showsResetInCrop: Bool { true }
 

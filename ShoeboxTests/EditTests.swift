@@ -981,5 +981,33 @@ struct EditorSideLayoutTests {
         #expect(expanded.height > normal.height && expanded.width > normal.width)
         #expect(expanded.minY >= 76)
     }
+
+    @Test func narrowIPadWindowsGetThePhoneTopBar() {
+        // Photos: iPhone bar at 371 and 512 pt, iPad bar (title, expand) from 614 pt.
+        #expect(!EditorLayout.usesPadTopBar(width: 512, isPad: true))
+        #expect(EditorLayout.usesPadTopBar(width: 614, isPad: true))
+        #expect(!EditorLayout.usesPadTopBar(width: 834, isPad: false))
+    }
+
+    @Test func padBottomLayoutPlacesThePictureLikeThePhoneLayoutAndExpandsToTheEdges() {
+        let safe = EdgeInsets(top: 74, leading: 0, bottom: 20, trailing: 0)
+        let insets = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: false)
+        #expect(insets.normal == EdgeInsets(top: 86, leading: 0, bottom: 272, trailing: 0))
+        #expect(insets.crop == EdgeInsets(top: 146, leading: 28, bottom: 284, trailing: 28))
+        let expanded = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: true)
+        #expect(expanded.normal == EdgeInsets())
+        #expect(expanded.crop == insets.crop)
+    }
 }
 #endif
+
+/// Crop's aspect ratios in Photos' order and names.
+struct CropAspectOrderTests {
+    @Test func aspectsFollowPhotos() throws {
+        #expect(CropAspect.allCases.map(\.title)
+                == ["Original", "Freeform", "Square", "16:9", "5:4", "7:5", "4:3", "5:3", "3:2"])
+        // Recipes saved with the earlier 10:8 name still load as 5:4.
+        let decoded = try JSONDecoder().decode(CropAspect.self, from: Data(#""ratio10x8""#.utf8))
+        #expect(decoded == .ratio5x4)
+    }
+}
