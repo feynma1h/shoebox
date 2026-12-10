@@ -18,6 +18,12 @@ import AppKit
 /// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds); `SHOEBOX_DEBUG_EDIT_MUTE=1`
 ///   removes its sound; `SHOEBOX_DEBUG_EDIT_MODE=video` is its Video tab.
 /// - `SHOEBOX_DEBUG_APPEARANCE=dark|light` (macOS) shows the app in that appearance.
+/// - `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>` with `SHOEBOX_DEBUG_OPEN=<fragment>`: that long after
+///   the viewer shows, it opens its editor on that item as its Edit button does (on the Mac, in
+///   the viewer's window), instead of `SHOEBOX_DEBUG_EDIT`'s separate presentation.
+/// - `SHOEBOX_DEBUG_EDIT_CLOSE_AFTER=<seconds>` closes the photo editor that long after it opens.
+/// - `SHOEBOX_DEBUG_EDIT_GROUPS=all|<group>,<group>` (macOS, e.g. `blackAndWhite,vignette`) opens
+///   those Adjust groups and their Options (the others closed).
 ///
 /// It is started from the grid's thumbnails, the first view that has the library.
 enum EditorDebugLaunch {
@@ -27,6 +33,24 @@ enum EditorDebugLaunch {
     #if os(macOS)
     private static var window: NSWindow?
     #endif
+
+    /// The viewer opens its editor as soon as it shows (see `SHOEBOX_DEBUG_EDIT_IN_VIEWER`).
+    static var editsInViewer: Bool { environment["SHOEBOX_DEBUG_EDIT_IN_VIEWER"] != nil }
+
+    /// How long the viewer shows before its editor opens: `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>`
+    /// (1 when not a number).
+    static var editInViewerDelay: Double { environment["SHOEBOX_DEBUG_EDIT_IN_VIEWER"].flatMap(Double.init) ?? 1 }
+
+    /// `SHOEBOX_DEBUG_EDIT_CLOSE_AFTER=<seconds>`: the photo editor closes (as Cancel does) that
+    /// long after it opens, so the closing can be watched.
+    static var closeAfter: Double? { environment["SHOEBOX_DEBUG_EDIT_CLOSE_AFTER"].flatMap(Double.init) }
+
+    /// The Adjust groups the Mac sidebar opens (see `SHOEBOX_DEBUG_EDIT_GROUPS`); nil for its own choice.
+    static var openGroups: Set<EditAdjustment.Group>? {
+        guard let value = environment["SHOEBOX_DEBUG_EDIT_GROUPS"] else { return nil }
+        if value == "all" { return Set(EditAdjustment.Group.allCases) }
+        return Set(value.split(separator: ",").compactMap { EditAdjustment.Group(rawValue: String($0)) })
+    }
 
     static func startIfRequested(library: Library) {
         guard !started, let fragment = environment["SHOEBOX_DEBUG_EDIT"] else { return }
@@ -45,7 +69,7 @@ enum EditorDebugLaunch {
 
     /// Applies the mode / demo / tool options to a freshly loaded editor.
     static func configure(_ model: EditorModel) {
-        guard environment["SHOEBOX_DEBUG_EDIT"] != nil else { return }
+        guard environment["SHOEBOX_DEBUG_EDIT"] != nil || editsInViewer else { return }
         if environment["SHOEBOX_DEBUG_EDIT_DEMO"] != nil, model.recipe.isIdentity {
             model.applyAuto()
             model.recipe[.exposure] = 0.2
@@ -73,7 +97,7 @@ enum EditorDebugLaunch {
     /// `SHOEBOX_DEBUG_EDIT_MUTE=1` removes its sound, `SHOEBOX_DEBUG_EDIT_MODE` also takes
     /// `video`, and the photo options (demo edit, tool, off) apply to its frame.
     static func configure(_ model: VideoEditorModel) {
-        guard environment["SHOEBOX_DEBUG_EDIT"] != nil else { return }
+        guard environment["SHOEBOX_DEBUG_EDIT"] != nil || editsInViewer else { return }
         if let value = environment["SHOEBOX_DEBUG_EDIT_TRIM"] {
             let parts = value.split(separator: ",").compactMap { Double($0) }
             if parts.count == 2 {

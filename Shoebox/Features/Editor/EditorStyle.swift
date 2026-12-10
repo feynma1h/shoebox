@@ -7,7 +7,8 @@ enum EditorStyle {
     /// Around the photo or video.
     static var background: Color {
         #if os(macOS)
-        Color(nsColor: .underPageBackgroundColor)
+        // As in Photos for Mac, which edits on black in its dark appearance.
+        Color.black
         #else
         Color(uiColor: .systemBackground)
         #endif
@@ -93,8 +94,9 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let isSaving: Bool
     /// Whether the controls column shows beside the picture (wide windows only).
     @Binding var showsControls: Bool
-    /// The tab has a controls column to show or hide.
-    let hasControls: Bool
+    /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
+    /// button) until there is an edit to revert.
+    var revertToOriginal: (() -> Void)? = nil
     let close: () -> Void
     let done: () -> Void
     @ViewBuilder let tools: Tools
@@ -105,6 +107,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItem(placement: Self.cancel) {
             EditorCancelButton(hasChanges: hasChanges, close: close)
         }
+        .editorOwnGlassOnMac()
         #if os(iOS)
         // Cancel in a capsule of its own, the tools in the next.
         ToolbarSpacer(.fixed, placement: Self.leading)
@@ -113,20 +116,30 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             tools
         }
         ToolbarItem(placement: Self.modePlacement(isRegular: isRegular)) {
-            Picker("Mode", selection: $mode.animation(.snappy)) {
-                ForEach(modes) { Text(title($0)).tag($0) }
+            // One item: the bar keeps a single item in the middle. Revert to Original and the
+            // switch each draw their own capsule, side by side.
+            HStack {
+                if let revertToOriginal {
+                    EditorRevertButton(action: revertToOriginal)
+                }
+                Picker("Mode", selection: $mode.animation(.snappy)) {
+                    ForEach(modes) { Text(title($0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
         }
+        // The segmented control and Revert draw their own capsules; the bar's glass behind them
+        // would add a second outline.
+        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
             Menu {
                 more
             } label: {
-                Label("More", systemImage: isSaving ? "hourglass" : "ellipsis")
+                Label("More", systemImage: isSaving ? "hourglass" : Self.moreSymbol)
             }
-            if isRegular, hasControls {
+            if isRegular {
                 Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
                     withAnimation(.snappy) { showsControls.toggle() }
                 }
@@ -136,6 +149,16 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
+        .editorOwnGlassOnMac()
+    }
+
+    /// ••• as each platform's Photos draws it.
+    private static var moreSymbol: String {
+        #if os(macOS)
+        "ellipsis.circle"
+        #else
+        "ellipsis"
+        #endif
     }
 
     /// Cancel at the leading end on iPhone and iPad (before the tools); where the system puts it on the Mac.
@@ -198,6 +221,67 @@ struct EditorUndoShortcuts: View {
     }
 }
 
+/// The Mac's tools in the toolbar, in every tab, as in Photos for Mac: Rotate and Auto
+/// Enhance (and Flip in Crop). Undo and Redo are ⌘Z and ⇧⌘Z.
+struct EditorMacTools: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        Button("Rotate", systemImage: "rotate.left") { withAnimation(.snappy) { model.rotateLeft() } }
+            .keyboardShortcut("r", modifiers: .command)
+            .help("Rotate (⌘R)")
+            .disabled(model.state != .ready)
+        Toggle("Auto Enhance", systemImage: "wand.and.stars",
+               isOn: Binding(get: { model.recipe.isAutoActive }, set: { _ in model.toggle(.auto) }))
+            .toggleStyle(.button)
+            .help("Auto Enhance")
+            .disabled(model.state != .ready || model.isComputingAuto)
+        if model.mode == .crop {
+            Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.flip() }
+                .help("Flip")
+                .disabled(model.state != .ready)
+        }
+    }
+}
+
+/// The Mac's Revert to Original, shown once there is an edit: removes every edit in the
+/// editor (Undo brings them back); Done then forgets the saved edit, as in Photos for Mac.
+struct EditorRevertButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button("Revert to Original", action: action)
+            .buttonStyle(.glass)
+            .controlSize(.large)
+    }
+}
+
+extension View {
+    /// Holding M shows the original, as in Photos (a hardware keyboard on iPad, the Mac).
+    func editorHoldToShowOriginal(_ showsOriginal: Binding<Bool>) -> some View {
+        modifier(EditorOriginalKey(showsOriginal: showsOriginal))
+    }
+}
+
+/// Takes keyboard focus when the editor opens so M reaches it, whatever control is in use
+/// (keys a focused slider or field doesn't use come up to here).
+private struct EditorOriginalKey: ViewModifier {
+    @Binding var showsOriginal: Bool
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($isFocused)
+            .onAppear { isFocused = true }
+            .onKeyPress(keys: ["m"], phases: [.down, .repeat, .up]) { press in
+                showsOriginal = press.phase != .up
+                return .handled
+            }
+    }
+}
+
 /// Crop's tools in the top bar: rotate, flip and the aspect ratio menu.
 struct EditorCropTools: View {
     @Bindable var model: EditorModel
@@ -255,6 +339,13 @@ struct EditorCancelButton: View {
         Button("Cancel", systemImage: "xmark", role: .cancel) {
             if hasChanges { confirmingDiscard = true } else { close() }
         }
+        #if os(macOS)
+        // A word, as large as Done beside it, in the regular style. (On iPhone and iPad the bar
+        // gives it a glass circle the size of Done's.)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .labelStyle(.titleOnly)
+        #endif
         .keyboardShortcut(.cancelAction)
         .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .hidden) {
             Button("Discard Changes", role: .destructive, action: close)
@@ -265,7 +356,9 @@ struct EditorCancelButton: View {
     }
 }
 
-/// Done: yellow while there are changes (as in Photos), plain otherwise.
+/// Done. On iPhone and iPad the bar's confirmation placement draws it as Photos' circle,
+/// yellow while there are changes. On the Mac, as Photos for Mac's: the word in a plain capsule
+/// at the large size, not a prominent or tinted one.
 struct EditorDoneButton: View {
     let hasChanges: Bool
     let action: () -> Void
@@ -273,7 +366,13 @@ struct EditorDoneButton: View {
     var body: some View {
         Button("Done", systemImage: "checkmark", role: .confirm, action: action)
             .keyboardShortcut(.defaultAction)
+            #if os(macOS)
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .labelStyle(.titleOnly)
+            #else
             .tint(hasChanges ? .yellow : nil)
+            #endif
     }
 }
 
@@ -423,5 +522,18 @@ nonisolated enum EditorStripTaper {
         let f = a - Double(i)
         func mix(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * f }
         return Place(distance: sign * mix(distances), scale: mix(scales), opacity: mix(opacities))
+    }
+}
+
+extension ToolbarContent {
+    /// On the Mac, for an item whose button draws its own glass (an explicit button style): the
+    /// bar's glass behind it would add a second outline. On iPhone and iPad the bar styles these
+    /// buttons itself.
+    func editorOwnGlassOnMac() -> some ToolbarContent {
+        #if os(macOS)
+        sharedBackgroundVisibility(.hidden)
+        #else
+        self
+        #endif
     }
 }

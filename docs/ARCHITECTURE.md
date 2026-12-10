@@ -172,15 +172,54 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   so changing mode only changes the insets and Crop is one continuous zoom. In Crop the page turns
   `EditorStyle.cropBackground`, `CropMarks` are drawn in the text colour outside the box, and after a
   drag the crop refits the area.
-- `EditorLayout.usesSideLayout(width:sizeClass:)` switches a full-width iPad to Photos' side layout
-  (`EditorModeRail` on the left, `EditorSideControls.swift` on the right); otherwise the iPhone
-  layout with the controls below the picture. The Mac keeps its own layout.
+- Presentation: a full-screen cover on iPhone and iPad (`ViewerWithActions`); on the Mac the editor
+  takes the viewer's place in the window (no sheet), in the dark appearance on black, as Photos for
+  Mac's does. Nothing fades: each viewer page records its frame in the window (`editorHandoff(id:)`,
+  the only editor code in the viewer, on `ViewerPage`), the editor first draws the viewer's cached
+  picture (`EditorModel.placeholder`) fitted in that frame (`isAtHandoff`), exactly where the viewer
+  had it, and once its canvas is laid out moves it to its place as the sidebar slides in and the
+  library's sidebar goes (`EditorLibrarySidebar` sets `RootView`'s `librarySidebar` column
+  visibility to `.detailOnly`, in the same animation). `EditorHandoffBlend` works out both ends of
+  the move in every frame, so the photo stays put in the window while the canvas itself moves.
+  Closing runs the same move backwards and gives the sidebar back as it was before the viewer
+  returns. The dark appearance is set on the window (`EditorDarkWindow`) and given back after.
+- `EditorScaffold` lays both editors out by size class. Compact: the picture over `EditorPanel`
+  (name, row, ruler) with the mode picker in the bottom bar. Regular on iPad: the picture and a slim
+  column beside it, `EditorPanel(axis: .vertical)`, whose `EditorColumnLayout` is exactly as wide as
+  the row and ruler side by side (scaled control size and default spacing, no width typed in). Every
+  tab, the video editor's Video tab included, keeps the row's and ruler's room, so the column is one
+  width in all of them and the picture never moves when the tab changes; a long name shrinks to fit.
+  Regular on the Mac: the system inspector holding `MacEditorSidebar`, a plain `List` with the list's
+  own separators between groups and no boxes (Adjust's groups as `DisclosureGroup` rows: symbol and
+  name, then Revert once the group changed, AUTO in an outlined capsule where it has one and the
+  on/off checkmark; inside, the summary slider and, under Options, Photos for Mac's bars
+  (`EditorBarSlider`: name and value inside one rounded bar, a marker at neutral and a lighter fill
+  to the value, dragged anywhere, double-click resets, VoiceOver adjusts; no checkmarks of their
+  own); the filter grid; Crop's aspect pickers and Straighten) or, in the Video tab,
+  `MacVideoSidebar`. Mac values show as −1.00…1.00 with two decimals (`EditorMacValue`); iPhone
+  and iPad keep −100…100. Standard sliders fill from their neutral value
+  (`Slider(value:in:neutralValue:)`). The Mac toolbar has `EditorMacTools` (Rotate `rotate.left` ⌘R,
+  Auto Enhance `wand.and.stars`, Flip in Crop), then in the middle Revert to Original (only once
+  there is an edit; clears every edit in the editor, one Undo step; Done then removes the stored
+  recipe) beside the segmented mode switch, ••• as `ellipsis.circle`, and Cancel and Done as words
+  in the regular glass style at the large size. Toolbar items holding a segmented picker hide the
+  bar's shared glass (`.sharedBackgroundVisibility(.hidden)`), or two outlines show.
+- Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
+  editor opens), as the press-and-hold on the picture does.
+- Adjust's sliders: `EditAdjustment.dial` are Photos' iPhone/iPad sliders (the dial). The Mac adds
+  `light` and `color` (summary sliders that move Exposure/Brightness/Shadows/Highlights and
+  Saturation/Vibrance, through `EditRecipe.resolved(_:)`), Black & White (`blackAndWhite` intensity,
+  `…Neutrals`, `…Tone`, `…Grain`) and Vignette's `vignetteRadius` / `vignetteSoftness`, grouped by
+  `EditAdjustment.Group` (summary, options, whether it has Auto). They are ordinary adjustments: absent
+  at 0, so older recipes decode and fingerprint as before, and unknown names from a later version are
+  skipped. A group's Auto sets its sliders from `EditRenderer.statistics(of:)` (mean luminance,
+  saturation and colour of a small copy; grey-world white balance).
 - Edits are non-destructive `EditRecipe`s in `EditStore` (app storage, one JSON file per source).
   Fields added later decode with defaults and are only written when set, so older recipes keep
   their fingerprint (thumbnail cache keys).
 - Tapping the selected adjustment (or Auto) switches it off with its value kept
   (`EditRecipe.disabledAdjustments`, `autoDisabled`); the renderer reads `effective(_:)`. On the Mac
-  each set slider has a checkmark for the same. Filters have no such toggle (neither does Photos).
+  each group's checkmark switches all of its set sliders the same way. Filters have no such toggle (neither does Photos).
 - Undo / Redo: `EditHistory` per editing session. Each discrete action is a step; gestures (a dial,
   slider, crop or trim-handle drag, a scroll through the filters) are grouped with
   `beginChange()` / `endChange()`. ⌘Z / ⇧⌘Z on a Mac or iPad keyboard.
@@ -257,7 +296,9 @@ Environment variables, compiled out of release builds:
   `SHOEBOX_DEBUG_EDIT_TOOL=<adjustment, e.g. warmth>` and `SHOEBOX_DEBUG_EDIT_DEMO=1` (starts with a
   sample edit). It opens a video's trim editor for a video; `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` presets
   a trim, `SHOEBOX_DEBUG_EDIT_MUTE=1` mutes it, `SHOEBOX_DEBUG_EDIT_MODE` also takes `video`, `SHOEBOX_DEBUG_EDIT_OFF=1` switches the selected slider off, and on macOS
-  `SHOEBOX_DEBUG_APPEARANCE=dark|light` shows the app in that appearance. See
+  `SHOEBOX_DEBUG_APPEARANCE=dark|light` shows the app in that appearance. With `SHOEBOX_DEBUG_OPEN=<fragment>`,
+  `SHOEBOX_DEBUG_EDIT_IN_VIEWER=1` opens the viewer's own editor (on the Mac, in the viewer's window) and
+  `SHOEBOX_DEBUG_EDIT_GROUPS=all|<group>,…` opens those Mac Adjust groups. See
   `Shoebox/Features/Editor/EditorDebugLaunch.swift`.
 - macOS: `SHOEBOX_DEBUG_ACTIONS=right,info,dblclick@0.3:0.5,drag,click,esc,space` replays input
   events inside the app for scripted screenshots (see `Shoebox/Features/Viewer/ViewerDebugHooks.swift`).

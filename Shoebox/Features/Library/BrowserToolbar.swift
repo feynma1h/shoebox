@@ -35,7 +35,14 @@ struct BrowserToolbar: ToolbarContent {
     private var selectModeItems: some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Button("Cancel") { selection.endSelecting() }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+                // Its whole word; the bar would otherwise squeeze it.
+                .fixedSize()
         }
+        // The button draws its own glass, in a capsule of its own (apart from search).
+        .sharedBackgroundVisibility(.hidden)
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
         ToolbarItem(placement: .bottomBar) {
             BulkShareButton(items: selectedItems)
         }
@@ -133,6 +140,9 @@ struct BrowserToolbar: ToolbarContent {
             ToolbarSpacer(.fixed, placement: .topBarTrailing)
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Select") { selection.beginSelecting() }
+                    .buttonStyle(.glassProminent)
+                    .controlSize(.large)
+                    .fixedSize()
                     .disabled(allItems.isEmpty)
             }
         }

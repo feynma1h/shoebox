@@ -19,30 +19,48 @@ struct EditorCanvas: View {
                 // In Crop the box follows the recipe as it is dragged; the image stays put,
                 // fitted to the crop the drag began with, until the canvas settles.
                 let anchor = isCropping ? model.cropAnchor : nil
+                let imageSize = CGSize(width: displayed.image.width, height: displayed.image.height)
+                let canvas = CGRect(origin: .zero, size: geometry.size)
                 let layout = EditorCanvasLayout(
-                    imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
+                    imageSize: imageSize,
                     crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, fitting: anchor,
                     revealsWhole: anchor != nil,
-                    in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
-                ZStack(alignment: .topLeading) {
-                    Image(decorative: displayed.image, scale: 1)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: layout.imageRect.width, height: layout.imageRect.height)
-                        .position(x: layout.imageRect.midX, y: layout.imageRect.midY)
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-                        .mask(alignment: .topLeading) {
-                            Rectangle()
-                                .frame(width: layout.visibleRect.width, height: layout.visibleRect.height)
-                                .offset(x: layout.visibleRect.minX, y: layout.visibleRect.minY)
-                        }
-                        .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
-                    // Always there, so it moves with the image and only fades in and out.
-                    CropOverlay(model: model, imageRect: layout.imageRect, cropRect: layout.cropRect,
-                                area: layout.area, isActive: isCropping)
+                    in: canvas, insets: isCropping ? cropInsets : insets)
+                // Opened from the Mac viewer: the photo fitted in the viewer's page, exactly where
+                // the viewer draws it, worked out afresh in every frame so it stays put in the
+                // window while the canvas itself moves (the library's sidebar going).
+                let handoff = model.handoffFrame.map { page in
+                    let global = geometry.frame(in: .global)
+                    return EditorCanvasLayout(imageSize: imageSize, crop: displayed.crop,
+                                              in: page.offsetBy(dx: -global.minX, dy: -global.minY), insets: EdgeInsets())
                 }
-                // While a handle is dragged the zoomed image reaches past the canvas.
-                .clipped()
+                EditorHandoffBlend(progress: model.isAtHandoff ? 1 : 0, layout: layout, handoff: handoff,
+                                   canvas: canvas) { layout, clip in
+                    ZStack(alignment: .topLeading) {
+                        Image(decorative: displayed.image, scale: 1)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: layout.imageRect.width, height: layout.imageRect.height)
+                            .position(x: layout.imageRect.midX, y: layout.imageRect.midY)
+                            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+                            .mask(alignment: .topLeading) {
+                                Rectangle()
+                                    .frame(width: layout.visibleRect.width, height: layout.visibleRect.height)
+                                    .offset(x: layout.visibleRect.minX, y: layout.visibleRect.minY)
+                            }
+                            .accessibilityLabel(model.showsOriginal ? "Original photo" : "Edited photo")
+                        // Always there, so it moves with the image and only fades in and out.
+                        CropOverlay(model: model, imageRect: layout.imageRect, cropRect: layout.cropRect,
+                                    area: layout.area, isActive: isCropping)
+                    }
+                    // While a handle is dragged the zoomed image reaches past the canvas, and at
+                    // the viewer's place the photo may too.
+                    .mask(alignment: .topLeading) {
+                        Rectangle()
+                            .frame(width: clip.width, height: clip.height)
+                            .offset(x: clip.minX, y: clip.minY)
+                    }
+                }
             } else if model.state == .loading {
                 ProgressView()
                     .controlSize(.large)
@@ -66,6 +84,31 @@ struct EditorCanvas: View {
         let size = CGSize(width: content.width * scale, height: content.height * scale)
         return CGRect(x: container.midX - size.width / 2, y: container.midY - size.height / 2,
                       width: size.width, height: size.height)
+    }
+}
+
+/// The canvas between the viewer's place for the photo (`progress` 1) and its own (0). It
+/// is animatable, so in every frame of the move both ends are worked out from where the canvas
+/// is then, and the photo leaves the viewer's place without a jump even as the canvas moves.
+private struct EditorHandoffBlend<Content: View>: View, Animatable {
+    var progress: Double
+    let layout: EditorCanvasLayout
+    let handoff: EditorCanvasLayout?
+    let canvas: CGRect
+    @ViewBuilder let content: (EditorCanvasLayout, CGRect) -> Content
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        if let handoff, progress > 0 {
+            content(layout.blended(toward: handoff, by: progress),
+                    EditorCanvasLayout.mix(canvas, canvas.union(handoff.imageRect), progress))
+        } else {
+            content(layout, canvas)
+        }
     }
 }
 
@@ -99,6 +142,22 @@ struct EditorCanvasLayout: Equatable {
             : CGRect(x: imageRect.minX + crop.x * imageRect.width, y: imageRect.minY + crop.y * imageRect.height,
                      width: crop.width * imageRect.width, height: crop.height * imageRect.height)
         visibleRect = revealsWhole ? imageRect : cropRect
+    }
+
+    /// `self` moved `t` of the way (0…1) to `other`.
+    func blended(toward other: Self, by t: Double) -> Self {
+        var result = self
+        result.imageRect = Self.mix(imageRect, other.imageRect, t)
+        result.cropRect = Self.mix(cropRect, other.cropRect, t)
+        result.visibleRect = Self.mix(visibleRect, other.visibleRect, t)
+        result.area = Self.mix(area, other.area, t)
+        return result
+    }
+
+    /// `a` moved `t` of the way to `b`.
+    static func mix(_ a: CGRect, _ b: CGRect, _ t: Double) -> CGRect {
+        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
+               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
     }
 
     /// The part of the image (in unit coordinates) that is inside `area`: how far a crop

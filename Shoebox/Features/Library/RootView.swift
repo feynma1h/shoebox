@@ -8,13 +8,17 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var appState = AppState()
     @State private var compactColumn = NavigationSplitViewColumn.detail
+    /// Whether the sidebar shows. The Mac editor hides it while editing, as Photos for Mac does,
+    /// and gives back whatever it was (see `librarySidebar`).
+    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
     @Namespace private var thumbnailNamespace
 
     var body: some View {
-        NavigationSplitView(preferredCompactColumn: $compactColumn) {
+        NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
             SidebarView()
         } detail: {
             DetailView()
+                .environment(\.librarySidebar, $columnVisibility)
         }
         .mediaActionsHost()
         .environment(\.requestWriteGrant, WriteGrantRequest(owner: appState) { [appState, library] id in
@@ -225,4 +229,10 @@ private extension View {
         self
         #endif
     }
+}
+
+extension EnvironmentValues {
+    /// The window's sidebar visibility, for views in the detail column that hide the sidebar
+    /// for a while (the Mac editor). nil outside a `RootView`.
+    @Entry var librarySidebar: Binding<NavigationSplitViewVisibility>? = nil
 }

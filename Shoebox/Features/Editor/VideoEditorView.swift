@@ -30,6 +30,27 @@ struct VideoEditorView: View {
     }
 
     private var editor: EditorModel { model.editor }
+    /// Hidden while editing on the Mac (see `EditorLibrarySidebar`).
+    private var librarySidebar = EditorLibrarySidebar()
+
+    /// The Mac's Revert to Original, once there is an edit to revert.
+    private var revertToOriginal: (() -> Void)? {
+        #if os(macOS)
+        guard editor.state == .ready, editor.hasEdits else { return nil }
+        return { withAnimation(.snappy) { editor.clearEdits() } }
+        #else
+        nil
+        #endif
+    }
+
+    /// Closes the editor, giving the library's sidebar back as it was.
+    private func close() {
+        #if os(macOS)
+        withAnimation(.smooth) { librarySidebar.restore() } completion: { onClose() }
+        #else
+        onClose()
+        #endif
+    }
 
     var body: some View {
         content
@@ -39,11 +60,15 @@ struct VideoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
-            .onDisappear { model.teardown() }
+            .onAppear { withAnimation(.smooth) { librarySidebar.hide() } }
+            .onDisappear {
+                model.teardown()
+                librarySidebar.restore()
+            }
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
-                    onClose()
+                    close()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -59,7 +84,7 @@ struct VideoEditorView: View {
     @ViewBuilder
     private var content: some View {
         if case .notEditable(let reason) = model.state {
-            EditorNotEditable(reason: reason, systemImage: "video.badge.exclamationmark", close: onClose)
+            EditorNotEditable(reason: reason, systemImage: "video.badge.exclamationmark", close: close)
         } else {
             layout
         }
@@ -69,7 +94,7 @@ struct VideoEditorView: View {
 
     private var layout: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular, showsColumn: columnShows,
+            EditorScaffold(isRegular: isRegular, showsColumn: $showsControls,
                            cropping: model.tab == .crop && !editor.isDraggingCrop) {
                 stage
             } panel: {
@@ -80,11 +105,18 @@ struct VideoEditorView: View {
                 }
             } column: {
                 #if os(macOS)
-                MacEditorSidebar(model: editor)
-                    .disabled(editor.state != .ready)
+                if model.tab == .video {
+                    MacVideoSidebar(model: model)
+                } else {
+                    MacEditorSidebar(model: editor)
+                        .disabled(editor.state != .ready)
+                }
                 #else
-                tools(axis: .vertical)
-                    .padding()
+                if model.tab == .video {
+                    videoColumn
+                } else {
+                    tools(axis: .vertical)
+                }
                 #endif
             } bottom: {
                 if model.tab == .video {
@@ -93,6 +125,7 @@ struct VideoEditorView: View {
                         .transition(.opacity)
                 }
             }
+            .editorHoldToShowOriginal(Binding(get: { editor.showsOriginal }, set: { editor.showsOriginal = $0 }))
             .background {
                 EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
             }
@@ -107,9 +140,24 @@ struct VideoEditorView: View {
         }
     }
 
-    /// The column shows in every tab but Video, unless the top bar hid it.
-    private var columnShows: Binding<Bool> {
-        Binding(get: { showsControls && model.tab != .video }, set: { showsControls = $0 })
+    /// The Video tab's column on iPad: only the tab's name and the trimmed length (the trim
+    /// bar is under the video), laid out as the other tabs' columns so it is as wide as they are
+    /// and the picture doesn't move.
+    private var videoColumn: some View {
+        EditorPanel(axis: .vertical) {
+            videoName
+        } row: {
+            Color.clear
+        } ruler: {
+            Color.clear
+        }
+    }
+
+    private var videoName: some View {
+        EditorNamePill(title: model.isTrimmed
+                       ? String(localized: "Trimmed \(ViewerFormat.duration(model.trim.length.rounded()))")
+                       : String(localized: "Video"))
+            .monospacedDigit()
     }
 
     /// Adjust, Filters and Crop's controls, along the bottom (`.horizontal`) or in the column (`.vertical`).
@@ -131,10 +179,7 @@ struct VideoEditorView: View {
     /// along the bottom doesn't change height).
     private func videoControls(keepsRulerRoom: Bool) -> some View {
         EditorPanel(axis: .horizontal) {
-            EditorNamePill(title: model.isTrimmed
-                           ? String(localized: "Trimmed \(ViewerFormat.duration(model.trim.length.rounded()))")
-                           : String(localized: "Video"))
-                .monospacedDigit()
+            videoName
         } row: {
             VideoTrimBar(model: model)
                 .disabled(model.state != .ready)
@@ -221,7 +266,7 @@ struct VideoEditorView: View {
 
     private func done() {
         model.commit()
-        onClose()
+        close()
     }
 
     /// Save as Copy is possible once there is an edit and the drive can be written to.
@@ -240,7 +285,7 @@ struct VideoEditorView: View {
             defer { isSavingCopy = false }
             do {
                 try await library.saveEditedVideoCopy(of: item, recipe: recipe)
-                onClose()
+                close()
             } catch {
                 saveCopyError = error.localizedDescription
             }
@@ -250,28 +295,37 @@ struct VideoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
-                      isSaving: isSavingCopy, showsControls: $showsControls, hasControls: model.tab != .video,
-                      close: onClose, done: done) {
+                      isSaving: isSavingCopy, showsControls: $showsControls,
+                      revertToOriginal: revertToOriginal, close: close, done: done) {
             // Mute in the Video tab, rotate and flip in Crop, Undo / Redo in the others (⌘Z works in every tab).
+            // On the Mac, Rotate and Auto Enhance in every picture tab.
             switch model.tab {
             case .video: muteButton
+            #if os(macOS)
+            case .adjust, .filters, .crop: EditorMacTools(model: editor)
+            #else
             case .crop: EditorCropTools(model: editor)
             case .adjust, .filters:
                 EditorUndoButtons(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
                     .disabled(model.state != .ready)
+            #endif
             }
         } trailing: {
+            #if os(iOS)
             if model.tab == .crop {
                 EditorAspectMenu(model: editor)
             }
+            #endif
         } more: {
             Button(isSavingCopy ? "Saving…" : "Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
                 .disabled(!canSaveCopy)
+            #if os(iOS)
             if model.canRevert {
                 Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
                     confirmingRevert = true
                 }
             }
+            #endif
         }
     }
 }

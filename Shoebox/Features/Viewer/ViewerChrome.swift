@@ -31,7 +31,8 @@ struct ViewerAction: Identifiable {
     /// The action deletes the item: the button asks first, in a confirmation that the
     /// system grows out of the toolbar button, and `perform` is not used.
     var confirmsDeletion = false
-    /// Mac: the button shows its title as text rather than its symbol (Edit, as in Photos).
+    /// Mac: the button shows its title as text rather than its symbol, as the main action in the
+    /// system's prominent style (Edit, as in Photos).
     var showsTitleOnly = false
 
     init(id: String, title: String, systemImage: String, role: ButtonRole? = nil,
@@ -151,6 +152,8 @@ struct ViewerToolbar: ToolbarContent {
             ToolbarItem(placement: .primaryAction) {
                 ViewerActionButtons(actions: actions.center, model: model)
             }
+            // Edit draws its own prominent glass.
+            .sharedBackgroundVisibility(.hidden)
         }
         #endif
     }
@@ -212,6 +215,7 @@ private struct ViewerActionButton: View {
             .disabled(!action.isEnabled(item))
             #if os(macOS)
             .help(action.title)
+            .viewerMainAction(action.showsTitleOnly)
             #endif
             .deleteConfirmation(item: $pendingDeletion) { mediaActions?.delete($0) }
         }
@@ -441,3 +445,17 @@ struct ViewerKeyCommands: View {
         .accessibilityHidden(true)
     }
 }
+
+#if os(macOS)
+private extension View {
+    /// The Mac's main action in the bar (Edit): the system's prominent style, large.
+    @ViewBuilder
+    func viewerMainAction(_ isMain: Bool) -> some View {
+        if isMain {
+            buttonStyle(.glassProminent).controlSize(.large)
+        } else {
+            self
+        }
+    }
+}
+#endif

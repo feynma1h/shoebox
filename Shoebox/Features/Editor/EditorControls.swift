@@ -10,43 +10,67 @@ func editorDisplayed(_ value: Double, scale: Double = Metrics.Editor.Math.displa
 
 /// The controls of one tab, in one arrangement for every tab: the tool's name, a row (the
 /// Adjust dial, the filter strip, the trim bar) and the ruler. Along the bottom of a narrow
-/// screen they are stacked under one another (`axis` horizontal), so the panel is the same
-/// height in every tab and the picture doesn't move; in a wide window's column the row and
-/// the ruler stand side by side (`axis` vertical).
+/// screen they are stacked under one another (`axis` horizontal); in a wide window's column
+/// the row and the ruler stand side by side (`axis` vertical). A tab without a row or ruler
+/// keeps their room, so the panel is the same height (and the column the same width) in every
+/// tab and the picture doesn't move.
 struct EditorPanel<Name: View, Row: View, Ruler: View>: View {
     let axis: Axis
-    /// Keeps the row's room when the tab has no row (narrow screens), so the panel doesn't change height.
-    var keepsRow = true
     @ViewBuilder var name: Name
     @ViewBuilder var row: Row
     @ViewBuilder var ruler: Ruler
 
     private var metrics = EditorMetrics()
 
-    init(axis: Axis, keepsRow: Bool = true, @ViewBuilder name: () -> Name, @ViewBuilder row: () -> Row,
+    init(axis: Axis, @ViewBuilder name: () -> Name, @ViewBuilder row: () -> Row,
          @ViewBuilder ruler: () -> Ruler) {
         self.axis = axis
-        self.keepsRow = keepsRow
         self.name = name()
         self.row = row()
         self.ruler = ruler()
     }
 
     var body: some View {
-        VStack {
-            name
-            switch axis {
-            case .horizontal:
-                if keepsRow { row.frame(height: metrics.row) }
+        switch axis {
+        case .horizontal:
+            VStack {
+                name
+                row.frame(height: metrics.row)
                 ruler.frame(height: metrics.ruler)
-            case .vertical:
+            }
+        case .vertical:
+            EditorColumnLayout {
+                name
+                // Every tab keeps the row's room here, so the column is one width in all of them.
                 HStack {
-                    if keepsRow { row.frame(width: metrics.row) }
+                    row.frame(width: metrics.row)
                     ruler.frame(width: metrics.ruler)
                 }
-                .frame(maxHeight: .infinity)
             }
         }
+    }
+}
+
+/// The column's arrangement: the name over the row and ruler, as wide as the row and ruler
+/// side by side and no wider. A long name is fitted to that width (the name pill shrinks its
+/// text), so it never widens the column.
+struct EditorColumnLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let controls = subviews.last else { return .zero }
+        let width = controls.sizeThatFits(.unspecified).width
+        return CGSize(width: width, height: proposal.height ?? controls.sizeThatFits(.unspecified).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let name = subviews[0], controls = subviews[1]
+        let nameSize = name.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        name.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                   proposal: ProposedViewSize(width: bounds.width, height: nameSize.height))
+        let gap = name.spacing.distance(to: controls.spacing, along: .vertical)
+        let top = bounds.minY + nameSize.height + gap
+        controls.place(at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+                       proposal: ProposedViewSize(width: bounds.width, height: max(0, bounds.maxY - top)))
     }
 }
 
@@ -492,7 +516,7 @@ struct CropStraightenControls: View {
     var axis = Axis.horizontal
 
     var body: some View {
-        EditorPanel(axis: axis, keepsRow: axis == .horizontal) {
+        EditorPanel(axis: axis) {
             EditorNamePill(title: String(localized: "Straighten \(editorDisplayed(model.recipe.straighten, scale: 1))°"))
                 .monospacedDigit()
         } row: {
@@ -508,58 +532,83 @@ struct CropStraightenControls: View {
 // MARK: - Mac sidebar
 
 #if os(macOS)
-/// Photos for Mac style: the tools of the current mode as a form of controls.
+/// Photos for Mac style: the tools of the current mode in a plain list beside the picture.
+/// Adjust is a list of collapsible groups (Light, Color, Black & White, White Balance, …), one
+/// row each, separated by the list's own separators: the group's line (name, then Revert once
+/// something in it changed, Auto where it makes sense, and a checkmark that switches the
+/// whole group off), its summary slider, and its own sliders under Options.
 struct MacEditorSidebar: View {
     @Bindable var model: EditorModel
+    @State private var expanded: Set<EditAdjustment.Group> = [.light, .color]
+    @State private var showsOptions: Set<EditAdjustment.Group> = []
+
+    init(model: EditorModel) {
+        self.model = model
+        #if DEBUG
+        if let groups = EditorDebugLaunch.openGroups {
+            _expanded = State(initialValue: groups)
+            _showsOptions = State(initialValue: groups)
+        }
+        #endif
+    }
 
     var body: some View {
-        Form {
+        List {
             switch model.mode {
             case .adjust: adjust
             case .filters: filters
             case .crop: crop
             }
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
     }
 
     @ViewBuilder
     private var adjust: some View {
-        Section {
-            Group {
-                if model.recipe.isAutoActive {
-                    Button { model.toggle(.auto) } label: {
-                        Label("Auto Enhance On", systemImage: "wand.and.sparkles").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.yellow)
-                    .foregroundStyle(.black)
-                } else {
-                    Button { model.toggle(.auto) } label: {
-                        Label("Auto Enhance", systemImage: "wand.and.sparkles").frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                }
-            }
-            .controlSize(.large)
-            .disabled(model.isComputingAuto)
-            if model.recipe.auto != nil {
-                SliderRow(title: "Auto Strength", value: Binding(get: { model.recipe.autoIntensity },
-                                                                  set: { model.recipe.autoIntensity = $0 }),
-                          range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, alwaysSwitchable: true,
-                          onToggle: { model.toggle(.auto) }, onEditingChanged: editing)
-            }
+        // Auto Enhance itself is in the toolbar; its strength shows here once applied.
+        if model.recipe.auto != nil {
+            SliderRow(title: "Auto Enhance", value: Binding(get: { model.recipe.autoIntensity },
+                                                            set: { model.recipe.autoIntensity = $0 }),
+                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, onEditingChanged: editing)
+                .listRowSeparator(.visible)
         }
         ForEach(EditAdjustment.Group.allCases) { group in
-            Section(group.rawValue) {
-                ForEach(group.adjustments) { adjustment in
-                    SliderRow(title: adjustment.title,
-                              value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
-                              range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment),
-                              onToggle: { model.toggle(.adjustment(adjustment)) }, onEditingChanged: editing)
+            DisclosureGroup(isExpanded: member(group, of: $expanded)) {
+                // Separators only between the groups.
+                Group {
+                    if let summary = group.summary {
+                        // Named by the group's line.
+                        slider(summary, style: .summary)
+                        if !group.options.isEmpty {
+                            DisclosureGroup("Options", isExpanded: member(group, of: $showsOptions)) {
+                                ForEach(group.options) { slider($0, style: .option) }
+                                    .listRowSeparator(.hidden)
+                            }
+                        }
+                    } else {
+                        ForEach(group.options) { slider($0, style: .option) }
+                    }
                 }
+                .listRowSeparator(.hidden)
+            } label: {
+                MacAdjustGroupHeader(model: model, group: group)
             }
+            .listRowSeparator(.visible)
         }
+    }
+
+    private func slider(_ adjustment: EditAdjustment, style: SliderRow.Style) -> some View {
+        SliderRow(title: adjustment.title, style: style,
+                  value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
+                  range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment), onEditingChanged: editing)
+    }
+
+    /// Whether `group` is in `set`, as a binding for a disclosure group.
+    private func member(_ group: EditAdjustment.Group, of set: Binding<Set<EditAdjustment.Group>>) -> Binding<Bool> {
+        Binding(get: { set.wrappedValue.contains(group) },
+                set: { isIn in
+                    if isIn { set.wrappedValue.insert(group) } else { set.wrappedValue.remove(group) }
+                })
     }
 
     /// A slider drag is one Undo step.
@@ -569,33 +618,94 @@ struct MacEditorSidebar: View {
 
     @ViewBuilder
     private var filters: some View {
-        Section {
-            FilterGrid(model: model)
-        }
+        FilterGrid(model: model)
+            .listRowSeparator(.visible)
         if model.recipe.filter != .original {
-            Section {
-                SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
-                          onEditingChanged: editing)
-            }
+            SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
+                      onEditingChanged: editing)
+                .listRowSeparator(.visible)
         }
     }
 
     @ViewBuilder
     private var crop: some View {
-        Section {
-            EditorAspectPickers(model: model)
-        }
-        Section {
-            SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
-                      scale: 1, unit: "°", onEditingChanged: editing)
-            HStack {
-                Button("Rotate", systemImage: "rotate.left") { model.rotateLeft() }
-                Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.flip() }
-                Spacer()
-                Button("Reset") { model.resetGeometry() }
-                    .disabled(!model.hasGeometryChanges)
+        EditorAspectPickers(model: model)
+            .listRowSeparator(.visible)
+        SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
+                  format: { String(localized: "\(editorDisplayed($0, scale: 1))°") }, onEditingChanged: editing)
+            .listRowSeparator(.visible)
+        // Rotate and Flip are in the toolbar.
+        Button("Reset Crop and Straighten") { model.resetGeometry() }
+            .disabled(!model.hasGeometryChanges)
+            .listRowSeparator(.visible)
+    }
+}
+
+/// An Adjust group's line, as in Photos for Mac: its symbol and name, then Revert (once
+/// something in the group changed), Auto (where the group has one) and the checkmark that
+/// switches all of the group's sliders off or back on.
+private struct MacAdjustGroupHeader: View {
+    @Bindable var model: EditorModel
+    let group: EditAdjustment.Group
+    @ScaledMetric(relativeTo: .caption) private var mark = Metrics.Editor.Scaled.mark
+
+    var body: some View {
+        let isChanged = model.canToggle(group)
+        let isOn = isChanged && !model.isOff(group)
+        HStack {
+            Label(group.title, systemImage: group.symbol)
+                .font(.headline)
+                .foregroundStyle(isChanged && !isOn ? .secondary : .primary)
+            Spacer()
+            if isChanged {
+                Button("Revert \(group.title)", systemImage: "arrow.uturn.backward") {
+                    withAnimation(.snappy) { model.revert(group) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Revert \(group.title)")
             }
+            if group.hasAuto {
+                // As Photos for Mac draws it: AUTO in a small outlined capsule.
+                Button { model.applyAuto(group) } label: {
+                    Text("Auto")
+                        .textCase(.uppercase)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, mark)
+                        .padding(.vertical, mark / 2)
+                        .overlay(Capsule().strokeBorder(.secondary))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.autoGroupsInProgress.contains(group) || model.state != .ready)
+                .help("Set \(group.title) from this photo")
+            }
+            Button { model.toggle(group) } label: {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isOn ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!isChanged)
+            .accessibilityLabel(!isChanged ? "\(group.title) Not Set" : isOn ? "Switch \(group.title) Off" : "Switch \(group.title) On")
+            .help(isOn ? "Switch the group off (its values are kept)" : "Switch the group on")
         }
+    }
+}
+
+/// The video editor's Video tab in the Mac sidebar: the sound and the kept length (the trim
+/// bar is under the video).
+struct MacVideoSidebar: View {
+    @Bindable var model: VideoEditorModel
+
+    var body: some View {
+        List {
+            Toggle("Sound", isOn: Binding(get: { !model.isMuted }, set: { if $0 == model.isMuted { model.toggleMute() } }))
+                .listRowSeparator(.visible)
+            LabeledContent("Length", value: ViewerFormat.duration(model.trim.length.rounded()))
+                .monospacedDigit()
+                .listRowSeparator(.visible)
+        }
+        .listStyle(.plain)
+        .disabled(model.state != .ready)
     }
 }
 
@@ -620,54 +730,185 @@ private struct FilterGrid: View {
     }
 }
 
+/// One slider of the Mac sidebar: its name and value over a standard slider (Auto Enhance,
+/// a filter's intensity, Straighten), a group's summary (the slider and its value on one
+/// line), or, under a group's Options, Photos for Mac's bar (`EditorBarSlider`). Values show
+/// as Photos for Mac shows them: −1.00…1.00 with two decimals.
 private struct SliderRow: View {
+    enum Style {
+        /// Name and value over a standard slider.
+        case standard
+        /// A group's summary, named by the group's line: the slider and its value.
+        case summary
+        /// A slider under a group's Options: Photos for Mac's bar.
+        case option
+    }
+
     let title: String
+    var style = Style.standard
     @Binding var value: Double
     let range: ClosedRange<Double>
     let neutral: Double
-    var scale = Metrics.Editor.Math.displayScale
-    var unit = ""
-    /// Switched on (Photos for Mac's checkmark); only adjustments set away from
-    /// neutral can be switched off.
+    var format: (Double) -> String = EditorMacValue.text
+    /// Switched off (with its group, or Auto Enhance in the toolbar): dimmed, value kept.
     var isOn = true
-    /// Switchable at any value (Auto's strength), not only away from neutral.
-    var alwaysSwitchable = false
-    var onToggle: (() -> Void)?
     var onEditingChanged: (Bool) -> Void = { _ in }
 
-    private var canToggle: Bool {
-        onToggle != nil && (alwaysSwitchable || editorDisplayed(value - neutral, scale: scale) != 0 || !isOn)
+    var body: some View {
+        switch style {
+        case .standard:
+            VStack(alignment: .leading) {
+                HStack {
+                    Text(title)
+                        .foregroundStyle(isOn ? .primary : .secondary)
+                    Spacer()
+                    number
+                }
+                .font(.callout)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { value = neutral }
+                slider
+            }
+            .help("Double-click the name to reset")
+        case .summary:
+            HStack {
+                slider
+                number
+                    .font(.callout)
+                    .onTapGesture(count: 2) { value = neutral }
+            }
+            .help("Double-click the value to reset")
+        case .option:
+            EditorBarSlider(title: title, value: $value, range: range, neutral: neutral, format: format, isOn: isOn,
+                            onEditingChanged: onEditingChanged)
+        }
+    }
+
+    private var number: some View {
+        Text(format(value))
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+    }
+
+    /// The fill starts from the neutral value when it lies inside the range (−1…1 from 0);
+    /// otherwise from the low end, as a plain slider's does.
+    private var fillOrigin: Double? {
+        range.lowerBound < neutral && neutral < range.upperBound ? neutral : nil
+    }
+
+    private var slider: some View {
+        Slider(value: $value, in: range, neutralValue: fillOrigin) {
+            Text(title)
+        } onEditingChanged: { editing in
+            onEditingChanged(editing)
+        }
+        .labelsHidden()
+        .disabled(!isOn)
+    }
+}
+
+/// Values in the Mac sidebar, as Photos for Mac shows them.
+nonisolated enum EditorMacValue {
+    /// The stored value with two decimals: "-0.69", "0.00".
+    static func text(_ value: Double) -> String {
+        // No "-0.00" for a value that rounds to zero.
+        let shown = (value * Metrics.Editor.Math.displayScale).rounded() == 0 ? 0 : value
+        return shown.formatted(.number.precision(.fractionLength(2)))
+    }
+}
+
+/// Photos for Mac's adjustment slider under a group's Options: one rounded bar on a subtle
+/// fill, the name inside it on the left and the value on the right, a thin marker at the
+/// neutral point and a lighter fill from there to the value. No knob: a drag anywhere on the
+/// bar moves the value by how far it goes, a double-click resets it, and VoiceOver adjusts it.
+/// Its height comes from the text it holds; nothing in it is a typed size.
+struct EditorBarSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var neutral: Double = 0
+    var format: (Double) -> String = EditorMacValue.text
+    var isOn = true
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    @State private var width: CGFloat = 0
+    /// The value when the current drag began.
+    @State private var dragStart: Double?
+    @ScaledMetric(relativeTo: .callout) private var mark = Metrics.Editor.Scaled.mark
+    @Environment(\.displayScale) private var displayScale
+
+    private var span: Double { range.upperBound - range.lowerBound }
+
+    /// Where `value` lies along the bar, 0…1.
+    private func position(_ value: Double) -> Double {
+        span > 0 ? (value - range.lowerBound) / span : 0
+    }
+
+    private func clamped(_ value: Double) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
     }
 
     var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                if let onToggle {
-                    Button(action: onToggle) {
-                        Image(systemName: isOn && canToggle ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(isOn && canToggle ? Color.accentColor : .secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!canToggle)
-                    .accessibilityLabel(!canToggle ? "\(title) Not Set" : isOn ? "Switch \(title) Off" : "Switch \(title) On")
-                    .help(isOn ? "Switch off (the value is kept)" : "Switch on")
-                }
-                Text(title)
-                    .foregroundStyle(isOn ? .primary : .secondary)
-                Spacer()
-                Text("\(editorDisplayed(value, scale: scale))\(unit)")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            .font(.callout)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { value = neutral }
-            Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
-                .controlSize(.small)
-                .accessibilityLabel(title)
-                .disabled(!isOn)
+        let shape = RoundedRectangle(cornerRadius: mark, style: .continuous)
+        HStack {
+            Text(title)
+            Spacer()
+            Text(format(value))
+                .monospacedDigit()
         }
-        .help("Double-click the name to reset")
+        .font(.callout)
+        .foregroundStyle(isOn ? .primary : .secondary)
+        .padding(.horizontal, 2 * mark)
+        .padding(.vertical, mark)
+        .background {
+            GeometryReader { geometry in
+                let neutralX = position(neutral) * geometry.size.width
+                let valueX = position(value) * geometry.size.width
+                let hairline = 1 / displayScale
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.quaternary)
+                    Rectangle().fill(.tertiary)
+                        .frame(width: abs(valueX - neutralX))
+                        .offset(x: min(valueX, neutralX))
+                    Rectangle().fill(.secondary)
+                        .frame(width: hairline)
+                        .offset(x: neutralX - hairline / 2)
+                }
+            }
+            .clipShape(shape)
+        }
+        .contentShape(shape)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .gesture(
+            DragGesture()
+                .onChanged { drag in
+                    if dragStart == nil {
+                        dragStart = value
+                        onEditingChanged(true)
+                    }
+                    guard let start = dragStart, width > 0 else { return }
+                    value = clamped(start + drag.translation.width / width * span)
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    onEditingChanged(false)
+                }
+        )
+        .onTapGesture(count: 2) { value = neutral }
+        .disabled(!isOn)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue(format(value))
+        .accessibilityAdjustableAction { direction in
+            // A tick of the iPhone ruler per step.
+            let step = 1 / Metrics.Editor.Math.ticksPerUnit
+            switch direction {
+            case .increment: value = clamped(value + step)
+            case .decrement: value = clamped(value - step)
+            @unknown default: break
+            }
+        }
+        .help("Drag to change; double-click to reset")
     }
 }
 #endif

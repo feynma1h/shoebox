@@ -37,8 +37,17 @@ Shoebox remembers it and reconnects when the drive comes back.
   pinch on the trackpad to zoom.
 - Edit a photo or video (Adjust, Filters, Crop, and for videos trim and mute), non-destructively,
   with ✕ and ✓ as in Photos. Entering and leaving Crop is one continuous zoom; the crop box refits
-  after a drag. On a full-width iPad the editor is laid out down the sides as in Photos (mode rail
-  on the left, tools on the right); narrower windows use the iPhone layout.
+  after a drag. On a full-width iPad the tools stand in a slim column beside the picture, as wide
+  as the tools and the same width in every tab; narrower windows use the iPhone layout. On the Mac
+  the editor opens in the viewer's window, as in Photos for Mac: the picture on the left, a sidebar
+  on the right with Adjust's groups (Light, Color, Black & White, White Balance, Definition, Noise
+  Reduction, Sharpen, Vignette), each a row with Revert (once it changed), Auto where it makes
+  sense and an on/off checkmark, a summary slider and its own sliders under Options, drawn as
+  Photos for Mac's bars with values from −1.00 to 1.00; Rotate and Auto Enhance in the toolbar,
+  Revert to Original (once there is an edit) beside the Adjust / Filters / Crop switch, and Done.
+  The editor is dark on black, the library's sidebar goes while editing, and the photo moves from
+  where the viewer showed it to its place beside the sidebar without a jump. Hold M to see the
+  original.
 - Swipe down on a photo or video to close the viewer, as in Photos: the media stays under your
   finger and shrinks a little while the viewer fades to reveal the grid behind, then flies back
   into its own (empty) cell when you let go, cropping to the square on the way. Moving back up
@@ -111,7 +120,13 @@ cannot be closed with a swipe from the screen edge or a pinch, and a swipe down 
 after opening is ignored (the viewer is full size after a quarter of a second, but the system's
 opening transition keeps its rounded corners and dimming for most of a second more, and a drag
 begun before it has finished would drag those along). Opening the viewer zooms the whole viewer
-out of the cell, where Photos zooms only the photo. The iPad editor has no side-by-side compare
+out of the cell, where Photos zooms only the photo. The Mac editor has no Curves, Levels, Selective
+Color, Retouch or Red-eye yet, and its Auto buttons and Black & White are approximations of
+Photos' own. Its Light, Color and Black & White summary sliders are plain sliders, where Photos
+shows a strip of previews of the photo; its group symbols are SF Symbols where Photos has its own
+artwork; and a video opens in the editor without the photo editor's move from the viewer. In the
+video editor's Video tab the trim bar under the video makes the picture a
+little shorter than in the other tabs. The iPad editor has no side-by-side compare
 (the compare button shows the original), perspective correction or Markup, and Crop's page is a
 fixed grey where Photos tints it from the picture. Years and Months sit on the plain background
 rather than Photos' blurred wash, the Years · Months · All control is always shown, and the grid

@@ -5,8 +5,10 @@ import SwiftUI
 /// - compact (iPhone, narrow iPad windows): the picture over the tab's controls, which run
 ///   along the bottom (`panel`), with the mode picker in the bottom bar;
 /// - regular (full-width iPad, the Mac): the picture, with anything that belongs under it
-///   (`bottom`, the Video tab's trim bar), and the tab's controls in the inspector column
-///   beside it (`column`), which the top bar can hide.
+///   (`bottom`, the Video tab's trim bar), and the tab's controls in a column beside it
+///   (`column`), which the top bar can hide. On iPad the column is a slim strip as wide as
+///   its controls (`EditorPanel` lays every tab out to the same width, so changing tabs never
+///   moves the picture); on the Mac it is the inspector, a sidebar of grouped controls.
 struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: View {
     let isRegular: Bool
     /// Whether the column shows (regular only).
@@ -23,17 +25,7 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
     var body: some View {
         Group {
             if isRegular {
-                VStack(spacing: 0) {
-                    picture
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    bottom
-                }
-                .padding()
-                // Inside the inspector, which gives the main column a background of its own.
-                .background(page.ignoresSafeArea())
-                .inspector(isPresented: $showsColumn) {
-                    column
-                }
+                regular
             } else {
                 VStack(spacing: 0) {
                     picture
@@ -49,6 +41,38 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
         // the screen.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
+
+    private var pictureAndBottom: some View {
+        VStack(spacing: 0) {
+            picture
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            bottom
+        }
+        .padding()
+    }
+
+    #if os(macOS)
+    private var regular: some View {
+        pictureAndBottom
+            // Inside the inspector, which gives the main column a background of its own.
+            .background(page.ignoresSafeArea())
+            .inspector(isPresented: $showsColumn) {
+                column
+            }
+    }
+    #else
+    private var regular: some View {
+        HStack(spacing: 0) {
+            pictureAndBottom
+            if showsColumn {
+                column
+                    .padding([.vertical, .trailing])
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .background(page.ignoresSafeArea())
+    }
+    #endif
 }
 
 /// Room around the picture, shared by the photo and video editors. The canvas keeps its
