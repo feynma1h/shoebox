@@ -192,13 +192,18 @@ struct MediaViewerView: View {
                 .ignoresSafeArea(edges: model.showInfo ? .vertical : .all)
             }
 
-            // Over the media at the bottom of the safe area, just above the bottom bar.
-            ViewerFloatingControls(model: model)
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { floatingControlsFrame = $0 }
-                .frame(maxHeight: .infinity, alignment: .bottom)
-                .opacity(chromeShown ? 1 : 0)
-                .allowsHitTesting(chromeShown && !model.dismissal.isActive)
-                .accessibilityHidden(!chromeShown || model.dismissal.isActive)
+            // Over the media at the bottom of the safe area, just above the bottom bar. They
+            // come and go with the bars, in the same animation; a transition (rather than a
+            // fade in place) keeps them where they were while they go, instead of sliding
+            // down as the bars leave the safe area.
+            if chromeShown {
+                ViewerFloatingControls(model: model)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { floatingControlsFrame = $0 }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .allowsHitTesting(!model.dismissal.isActive)
+                    .accessibilityHidden(model.dismissal.isActive)
+                    .transition(.opacity)
+            }
             #endif
 
             ViewerKeyCommands(model: model, onClose: close)
@@ -211,7 +216,6 @@ struct MediaViewerView: View {
                 } action: { safeGeometry = $0 }
         }
         #endif
-        .animation(.default, value: chromeShown)
     }
 
     private func applyItems() {

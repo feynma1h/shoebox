@@ -112,14 +112,16 @@ final class ViewerModel {
     func toggleChrome() {
         // With the info open the bars stay up: they hold the Info button that puts it away.
         guard !showInfo else { return }
-        chromeVisible.toggle()
+        // One animation for everything that goes with the chrome: the system bars, the
+        // status bar, the floating controls and the background.
+        withAnimation { chromeVisible.toggle() }
     }
 
     func setZoomed(_ zoomed: Bool) {
         guard zoomed != isZoomed else { return }
         isZoomed = zoomed
         #if os(iOS)
-        if zoomed { chromeVisible = false }
+        if zoomed, chromeVisible { withAnimation { chromeVisible = false } }
         #endif
         // On the Mac the filmstrip sits beside the media rather than over it, and hiding it
         // mid-pinch would resize the zooming view under the user's fingers.
