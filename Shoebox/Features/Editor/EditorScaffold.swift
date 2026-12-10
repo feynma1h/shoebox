@@ -18,6 +18,8 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
     @ViewBuilder var column: Column
     @ViewBuilder var bottom: Bottom
 
+    private var page: some View { EditorStyle.page(cropping: cropping) }
+
     var body: some View {
         Group {
             if isRegular {
@@ -27,6 +29,8 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
                     bottom
                 }
                 .padding()
+                // Inside the inspector, which gives the main column a background of its own.
+                .background(page.ignoresSafeArea())
                 .inspector(isPresented: $showsColumn) {
                     column
                 }
@@ -37,9 +41,9 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
                     panel
                         .padding(.vertical)
                 }
+                .background(page.ignoresSafeArea())
             }
         }
-        .background(EditorStyle.page(cropping: cropping).ignoresSafeArea())
         // The controls and the marks on the picture grow with the reader's text size, but stop at
         // the first accessibility size (as the bars around them do), so the picture keeps most of
         // the screen.
