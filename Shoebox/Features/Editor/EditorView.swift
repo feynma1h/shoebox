@@ -21,8 +21,9 @@ struct EditorView: View {
             }
         }
         #if os(macOS)
-        // Photos for Mac edits in its dark appearance, whatever the system's.
-        .preferredColorScheme(.dark)
+        // Photos for Mac edits in its dark appearance, whatever the system's. Set on the window
+        // and given back when the editor goes (`preferredColorScheme` leaves the window dark).
+        .background(EditorDarkWindow())
         #endif
     }
 }
@@ -35,6 +36,30 @@ final class EditorHandoff {
     private(set) var frames: [MediaItem.ID: CGRect] = [:]
 
     fileprivate func record(_ frame: CGRect, for id: MediaItem.ID) { frames[id] = frame }
+}
+
+/// The library's sidebar while the Mac editor is open: hidden, as Photos for Mac hides it,
+/// then given back as it was (one the reader had hidden stays hidden). Call `hide` and
+/// `restore` inside the editor's opening and closing animations.
+struct EditorLibrarySidebar: DynamicProperty {
+    @Environment(\.librarySidebar) private var sidebar
+    @State private var before: NavigationSplitViewVisibility?
+
+    func hide() {
+        #if os(macOS)
+        guard let sidebar, before == nil else { return }
+        before = sidebar.wrappedValue
+        sidebar.wrappedValue = .detailOnly
+        #endif
+    }
+
+    func restore() {
+        #if os(macOS)
+        guard let sidebar, let before else { return }
+        sidebar.wrappedValue = before
+        self.before = nil
+        #endif
+    }
 }
 
 extension EnvironmentValues {
@@ -76,6 +101,7 @@ private struct PhotoEditorView: View {
     /// from the Mac viewer it slides in as the photo moves to its place.
     @State private var showsControls: Bool
     @State private var isSettlingHandoff = false
+    private var librarySidebar = EditorLibrarySidebar()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var isRegular: Bool { sizeClass == .regular }
@@ -92,10 +118,19 @@ private struct PhotoEditorView: View {
 
     var body: some View {
         content
+            .onAppear {
+                // Without the move from the viewer, the sidebar goes on its own.
+                if model.handoffFrame == nil { withAnimation(.smooth) { librarySidebar.hide() } }
+            }
+            .onDisappear { librarySidebar.restore() }
             .task {
                 await model.load(library: library, maxPixelSize: Metrics.Editor.Pixels.preview)
                 #if DEBUG
                 EditorDebugLaunch.configure(model)
+                if let delay = EditorDebugLaunch.closeAfter {
+                    try? await Task.sleep(for: .seconds(delay))
+                    close()
+                }
                 #endif
             }
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
@@ -126,7 +161,7 @@ private struct PhotoEditorView: View {
 
     /// Opened from the Mac viewer: once the canvas is laid out in the window (its first layouts
     /// are at a provisional size, elsewhere), the photo has been drawn where the viewer had it;
-    /// it then moves to its own place as the sidebar slides in.
+    /// it then moves to its own place as the editor's sidebar slides in and the library's goes.
     private func settleHandoff(canvas: CGRect) {
         guard model.isAtHandoff, !isSettlingHandoff, let page = model.handoffFrame, canvas.intersects(page) else { return }
         isSettlingHandoff = true
@@ -134,18 +169,27 @@ private struct PhotoEditorView: View {
             withAnimation(.smooth) {
                 model.isAtHandoff = false
                 showsControls = true
+                librarySidebar.hide()
             }
         }
     }
 
     /// Closes the editor. Opened from the Mac viewer, the photo first goes back to where the
-    /// viewer shows it, so the viewer takes over without a jump.
+    /// viewer shows it, and the library's sidebar comes back as it was, so the viewer takes over
+    /// without a jump.
     private func close() {
-        guard model.handoffFrame != nil, !model.isAtHandoff else { return onClose() }
+        #if os(macOS)
+        let movesBack = model.handoffFrame != nil && !model.isAtHandoff
         withAnimation(.smooth) {
-            model.isAtHandoff = true
-            showsControls = false
+            if movesBack {
+                model.isAtHandoff = true
+                showsControls = false
+            }
+            librarySidebar.restore()
         } completion: { onClose() }
+        #else
+        onClose()
+        #endif
     }
 
     private func done() {
@@ -278,3 +322,47 @@ struct EditorNotEditable: View {
         .background(EditorStyle.background.ignoresSafeArea())
     }
 }
+
+#if os(macOS)
+import AppKit
+
+/// Makes its window dark while it is in it, and gives the window back its own appearance
+/// when it goes.
+private struct EditorDarkWindow: NSViewRepresentable {
+    final class Coordinator {
+        weak var window: NSWindow?
+        var previous: NSAppearance?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let coordinator = context.coordinator
+        guard coordinator.window == nil else { return }
+        // The view joins its window after this first update.
+        Task { @MainActor in
+            guard coordinator.window == nil, let window = view.window else { return }
+            coordinator.window = window
+            coordinator.previous = window.appearance
+            window.appearance = NSAppearance(named: .darkAqua)
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        guard let window = coordinator.window else { return }
+        // After the update that removes the editor. SwiftUI's views don't follow the window back
+        // to inheriting its appearance by themselves (they stay dark), so tell them it changed.
+        let previous = coordinator.previous
+        Task { @MainActor in
+            window.appearance = previous
+            func notify(_ view: NSView) {
+                view.viewDidChangeEffectiveAppearance()
+                view.subviews.forEach(notify)
+            }
+            window.contentView.map(notify)
+        }
+    }
+}
+#endif

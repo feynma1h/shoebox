@@ -21,6 +21,7 @@ import AppKit
 /// - `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>` with `SHOEBOX_DEBUG_OPEN=<fragment>`: that long after
 ///   the viewer shows, it opens its editor on that item as its Edit button does (on the Mac, in
 ///   the viewer's window), instead of `SHOEBOX_DEBUG_EDIT`'s separate presentation.
+/// - `SHOEBOX_DEBUG_EDIT_CLOSE_AFTER=<seconds>` closes the photo editor that long after it opens.
 /// - `SHOEBOX_DEBUG_EDIT_GROUPS=all|<group>,<group>` (macOS, e.g. `blackAndWhite,vignette`) opens
 ///   those Adjust groups and their Options (the others closed).
 ///
@@ -39,6 +40,10 @@ enum EditorDebugLaunch {
     /// How long the viewer shows before its editor opens: `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>`
     /// (1 when not a number).
     static var editInViewerDelay: Double { environment["SHOEBOX_DEBUG_EDIT_IN_VIEWER"].flatMap(Double.init) ?? 1 }
+
+    /// `SHOEBOX_DEBUG_EDIT_CLOSE_AFTER=<seconds>`: the photo editor closes (as Cancel does) that
+    /// long after it opens, so the closing can be watched.
+    static var closeAfter: Double? { environment["SHOEBOX_DEBUG_EDIT_CLOSE_AFTER"].flatMap(Double.init) }
 
     /// The Adjust groups the Mac sidebar opens (see `SHOEBOX_DEBUG_EDIT_GROUPS`); nil for its own choice.
     static var openGroups: Set<EditAdjustment.Group>? {

@@ -30,6 +30,17 @@ struct VideoEditorView: View {
     }
 
     private var editor: EditorModel { model.editor }
+    /// Hidden while editing on the Mac (see `EditorLibrarySidebar`).
+    private var librarySidebar = EditorLibrarySidebar()
+
+    /// Closes the editor, giving the library's sidebar back as it was.
+    private func close() {
+        #if os(macOS)
+        withAnimation(.smooth) { librarySidebar.restore() } completion: { onClose() }
+        #else
+        onClose()
+        #endif
+    }
 
     var body: some View {
         content
@@ -39,11 +50,15 @@ struct VideoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
-            .onDisappear { model.teardown() }
+            .onAppear { withAnimation(.smooth) { librarySidebar.hide() } }
+            .onDisappear {
+                model.teardown()
+                librarySidebar.restore()
+            }
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
-                    onClose()
+                    close()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -59,7 +74,7 @@ struct VideoEditorView: View {
     @ViewBuilder
     private var content: some View {
         if case .notEditable(let reason) = model.state {
-            EditorNotEditable(reason: reason, systemImage: "video.badge.exclamationmark", close: onClose)
+            EditorNotEditable(reason: reason, systemImage: "video.badge.exclamationmark", close: close)
         } else {
             layout
         }
@@ -241,7 +256,7 @@ struct VideoEditorView: View {
 
     private func done() {
         model.commit()
-        onClose()
+        close()
     }
 
     /// Save as Copy is possible once there is an edit and the drive can be written to.
@@ -260,7 +275,7 @@ struct VideoEditorView: View {
             defer { isSavingCopy = false }
             do {
                 try await library.saveEditedVideoCopy(of: item, recipe: recipe)
-                onClose()
+                close()
             } catch {
                 saveCopyError = error.localizedDescription
             }
