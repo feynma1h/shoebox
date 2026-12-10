@@ -6,13 +6,14 @@ import SwiftUI
 ///   along the bottom (`panel`), with the mode picker in the bottom bar;
 /// - regular (full-width iPad, the Mac): the picture, with anything that belongs under it
 ///   (`bottom`, the Video tab's trim bar), and the tab's controls in a column beside it
-///   (`column`), which the top bar can hide. On iPad the column is a slim strip as wide as
+///   (`column`), always shown, as in Photos. On iPad the column is a slim strip as wide as
 ///   its controls (`EditorPanel` lays every tab out to the same width, so changing tabs never
 ///   moves the picture); on the Mac it is the inspector, a sidebar of grouped controls.
 struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: View {
     let isRegular: Bool
-    /// Whether the column shows (regular only).
-    @Binding var showsColumn: Bool
+    /// Whether the Mac's inspector shows: it slides in as the photo moves from the viewer to its
+    /// place (see `PhotoEditorView`). On iPad the column always shows.
+    var showsColumn: Binding<Bool> = .constant(true)
     /// The Crop page (grey); plain again while a crop handle is dragged.
     let cropping: Bool
     @ViewBuilder var picture: Picture
@@ -56,7 +57,7 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
         pictureAndBottom
             // Inside the inspector, which gives the main column a background of its own.
             .background(page.ignoresSafeArea())
-            .inspector(isPresented: $showsColumn) {
+            .inspector(isPresented: showsColumn) {
                 column
             }
     }
@@ -64,11 +65,8 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
     private var regular: some View {
         HStack(spacing: 0) {
             pictureAndBottom
-            if showsColumn {
-                column
-                    .padding([.vertical, .trailing])
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
+            column
+                .padding([.vertical, .trailing])
         }
         .background(page.ignoresSafeArea())
     }

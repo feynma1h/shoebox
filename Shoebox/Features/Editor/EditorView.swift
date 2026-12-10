@@ -117,8 +117,8 @@ private struct PhotoEditorView: View {
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
     @State private var saveCopyError: String?
-    /// The controls' column beside the picture (wide windows; the top bar hides it). Opened
-    /// from the Mac viewer it slides in as the photo moves to its place.
+    /// The Mac's inspector beside the picture. Opened from the Mac viewer it slides in as the
+    /// photo moves to its place; otherwise it always shows (on iPad the column always does).
     @State private var showsControls: Bool
     @State private var isSettlingHandoff = false
     /// Opened from the Mac viewer, the full-size picture is decoded once the photo has moved to its
@@ -312,7 +312,7 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
+                      showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else

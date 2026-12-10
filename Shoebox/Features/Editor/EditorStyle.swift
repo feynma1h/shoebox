@@ -84,7 +84,8 @@ struct EditorResetPill: View {
 ///
 /// iPhone and iPad: Cancel, then the tab's tools (Undo / Redo, mute in the Video tab, rotate and
 /// flip in Crop); the mode switch in the middle (in the bottom bar on narrow screens); then the
-/// tab's trailing tool, •••, the controls' toggle in wide windows, and Done.
+/// tab's trailing tool, ••• and Done. The controls always show beside the picture in wide
+/// windows, as in Photos (no toggle).
 ///
 /// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
 /// the leading end; at the trailing end one capsule holding •••, Info and the tab's tools (Rotate
@@ -100,8 +101,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let hasChanges: Bool
     let canFinish: Bool
     let isSaving: Bool
-    /// Whether the controls column shows beside the picture (iPad's wide windows).
-    @Binding var showsControls: Bool
     /// Whether the Mac's Info card shows over the picture.
     @Binding var showsInfo: Bool
     /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
@@ -163,11 +162,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
             moreMenu
-            if isRegular {
-                Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
-                    withAnimation(.snappy) { showsControls.toggle() }
-                }
-            }
         }
         ToolbarItem(placement: .confirmationAction) {
             EditorDoneButton(hasChanges: hasChanges, action: done)
