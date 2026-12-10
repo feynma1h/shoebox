@@ -31,6 +31,8 @@ struct ViewerAction: Identifiable {
     /// The action deletes the item: the button asks first, in a confirmation that the
     /// system grows out of the toolbar button, and `perform` is not used.
     var confirmsDeletion = false
+    /// Mac: the button shows its title as text rather than its symbol (Edit, as in Photos).
+    var showsTitleOnly = false
 
     init(id: String, title: String, systemImage: String, role: ButtonRole? = nil,
          isEnabled: @escaping (MediaItem) -> Bool = { _ in true }, perform: @escaping (MediaItem) -> Void) {
@@ -190,12 +192,22 @@ private struct ViewerActionButton: View {
 
     var body: some View {
         if let item = model.currentItem {
-            Button(action.title, systemImage: action.systemImage, role: action.role) {
+            Button(role: action.role) {
                 if action.confirmsDeletion {
                     pendingDeletion = item
                 } else {
                     action.perform(item)
                 }
+            } label: {
+                #if os(macOS)
+                if action.showsTitleOnly {
+                    Text(action.title)
+                } else {
+                    Label(action.title, systemImage: action.systemImage)
+                }
+                #else
+                Label(action.title, systemImage: action.systemImage)
+                #endif
             }
             .disabled(!action.isEnabled(item))
             #if os(macOS)
