@@ -129,7 +129,7 @@ struct VideoEditorView: View {
                         .transition(.opacity)
                 }
             } modes: {
-                EditorModePill(modes: VideoEditorModel.Tab.allCases, mode: $model.tab, symbol: \.symbol, title: \.title)
+                EditorModePill(axis: .vertical, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, symbol: \.symbol, title: \.title)
             }
             .editorHoldToShowOriginal(Binding(get: { editor.showsOriginal }, set: { editor.showsOriginal = $0 }))
             .background {
@@ -303,7 +303,7 @@ struct VideoEditorView: View {
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title },
+        EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
                       isSaving: isSavingCopy, showsInfo: $info.showInfo,
                       revertToOriginal: revertToOriginal, close: close, done: done) {

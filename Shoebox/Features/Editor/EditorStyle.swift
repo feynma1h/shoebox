@@ -83,8 +83,8 @@ struct EditorResetPill: View {
 /// The editors' top bar, shared by the photo and video editors.
 ///
 /// iPhone and iPad: Cancel, then the tab's tools (Undo / Redo, mute in the Video tab, rotate and
-/// flip in Crop); the tab's name in the middle, with the mode switch in the bottom bar on narrow
-/// screens (wide windows have `EditorModePill` beside the picture instead); then the
+/// flip in Crop); the tab's name in the middle (wide windows), with `EditorModePill` in the
+/// bottom bar on narrow screens (wide windows have it beside the picture instead); then the
 /// tab's trailing tool, ••• and Done. The controls always show beside the picture in wide
 /// windows, as in Photos (no toggle).
 ///
@@ -99,6 +99,8 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let modes: [Mode]
     @Binding var mode: Mode
     let title: (Mode) -> String
+    /// Each mode's icon, for iPhone's `EditorModePill`.
+    let symbol: (Mode) -> String
     let hasChanges: Bool
     let canFinish: Bool
     let isSaving: Bool
@@ -155,12 +157,13 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItemGroup(placement: .topBarLeading) {
             tools
         }
-        // In wide windows the mode switch is `EditorModePill`, beside the picture.
+        // On narrow screens the mode switch is `EditorModePill` in the bottom bar, as Photos for
+        // iPhone's; in wide windows it stands beside the picture (see `EditorScaffold`).
         if !isRegular {
             ToolbarItem(placement: .bottomBar) {
-                modeSwitch
+                EditorModePill(axis: .horizontal, modes: modes, mode: $mode, symbol: symbol, title: title)
             }
-            // The segmented control draws its own capsule.
+            // The pill draws its own glass.
             .sharedBackgroundVisibility(.hidden)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -174,14 +177,12 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         #endif
     }
 
+    /// The Mac's mode switch, as Photos for Mac's (iPhone and iPad have `EditorModePill`).
     private var modeSwitch: some View {
         Picker("Mode", selection: $mode.animation(.snappy)) {
             ForEach(modes) { Text(title($0)).tag($0) }
         }
         .pickerStyle(.segmented)
-        #if os(iOS)
-        .fixedSize()
-        #endif
     }
 
     private var moreMenu: some View {

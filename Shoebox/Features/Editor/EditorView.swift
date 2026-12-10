@@ -278,7 +278,7 @@ private struct PhotoEditorView: View {
             } bottom: {
                 EmptyView()
             } modes: {
-                EditorModePill(modes: EditorModel.Mode.allCases, mode: $model.mode, symbol: \.symbol, title: \.title)
+                EditorModePill(axis: .vertical, modes: EditorModel.Mode.allCases, mode: $model.mode, symbol: \.symbol, title: \.title)
                     .disabled(model.state != .ready)
             }
             .editorHoldToShowOriginal($model.showsOriginal)
@@ -313,7 +313,7 @@ private struct PhotoEditorView: View {
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
+        EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
                       showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
             #if os(macOS)
