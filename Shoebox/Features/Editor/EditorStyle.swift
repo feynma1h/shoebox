@@ -316,22 +316,42 @@ extension EditorStyle {
 /// The picked filter's or tool's name in a small tinted rounded box, uppercase and grey,
 /// as Photos shows it over its filter strip and beside its tool dials.
 struct EditorNamePill: View {
+    /// What the pill's box is filled with.
+    enum Fill {
+        /// A flat grey (Photos' filter name over the plain panel).
+        case solid
+        /// A frosted box that takes on the colours behind it, for a pill that may lie over the
+        /// picture's edge (Photos' Adjust tool name): #EDEDED / #8F8F8F over the light panel,
+        /// picture-tinted greys over the picture, darker in dark mode.
+        case frosted
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     let title: String
+    var fill: Fill = .solid
 
     static let cornerRadius: CGFloat = 4
 
     var body: some View {
-        Text(title.uppercased())
+        let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+        let text = Text(title.uppercased())
             .font(.callout)
             .tracking(-0.2)
             .lineLimit(1)
-            .foregroundStyle(EditorStyle.pillText(colorScheme))
             .padding(.horizontal, 8)
             .padding(.top, 3.2)
             .padding(.bottom, 2.5)
-            .background(EditorStyle.pillFill(colorScheme),
-                        in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        switch fill {
+        case .solid:
+            text
+                .foregroundStyle(EditorStyle.pillText(colorScheme))
+                .background(EditorStyle.pillFill(colorScheme), in: shape)
+        case .frosted:
+            text
+                .foregroundStyle(.secondary)
+                .background(Color(white: colorScheme == .dark ? 0.16 : 0.9).opacity(0.55), in: shape)
+                .background(.ultraThinMaterial, in: shape)
+        }
     }
 }
 
