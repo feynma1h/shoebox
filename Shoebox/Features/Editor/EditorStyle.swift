@@ -94,6 +94,9 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let isSaving: Bool
     /// Whether the controls column shows beside the picture (wide windows only).
     @Binding var showsControls: Bool
+    /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
+    /// button) until there is an edit to revert.
+    var revertToOriginal: (() -> Void)? = nil
     let close: () -> Void
     let done: () -> Void
     @ViewBuilder let tools: Tools
@@ -112,14 +115,21 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             tools
         }
         ToolbarItem(placement: Self.modePlacement(isRegular: isRegular)) {
-            Picker("Mode", selection: $mode.animation(.snappy)) {
-                ForEach(modes) { Text(title($0)).tag($0) }
+            // One item: the bar keeps a single item in the middle. Revert to Original and the
+            // switch each draw their own capsule, side by side.
+            HStack {
+                if let revertToOriginal {
+                    EditorRevertButton(action: revertToOriginal)
+                }
+                Picker("Mode", selection: $mode.animation(.snappy)) {
+                    ForEach(modes) { Text(title($0)).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .fixedSize()
             }
-            .pickerStyle(.segmented)
-            .fixedSize()
         }
-        // The segmented control draws its own capsule; the bar's glass behind it would add a
-        // second outline around it.
+        // The segmented control and Revert draw their own capsules; the bar's glass behind them
+        // would add a second outline.
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
@@ -232,14 +242,15 @@ struct EditorMacTools: View {
     }
 }
 
-/// The Mac's Revert to Original: removes every edit in the editor (Undo brings them back);
-/// Done then forgets the saved edit, as in Photos for Mac.
+/// The Mac's Revert to Original, shown once there is an edit: removes every edit in the
+/// editor (Undo brings them back); Done then forgets the saved edit, as in Photos for Mac.
 struct EditorRevertButton: View {
-    @Bindable var model: EditorModel
+    let action: () -> Void
 
     var body: some View {
-        Button("Revert to Original") { withAnimation(.snappy) { model.clearEdits() } }
-            .disabled(model.state != .ready || !model.hasEdits)
+        Button("Revert to Original", action: action)
+            .buttonStyle(.glass)
+            .controlSize(.large)
     }
 }
 

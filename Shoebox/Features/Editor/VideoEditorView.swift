@@ -33,6 +33,16 @@ struct VideoEditorView: View {
     /// Hidden while editing on the Mac (see `EditorLibrarySidebar`).
     private var librarySidebar = EditorLibrarySidebar()
 
+    /// The Mac's Revert to Original, once there is an edit to revert.
+    private var revertToOriginal: (() -> Void)? {
+        #if os(macOS)
+        guard editor.state == .ready, editor.hasEdits else { return nil }
+        return { withAnimation(.snappy) { editor.clearEdits() } }
+        #else
+        nil
+        #endif
+    }
+
     /// Closes the editor, giving the library's sidebar back as it was.
     private func close() {
         #if os(macOS)
@@ -286,7 +296,7 @@ struct VideoEditorView: View {
         EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
                       isSaving: isSavingCopy, showsControls: $showsControls,
-                      close: onClose, done: done) {
+                      revertToOriginal: revertToOriginal, close: close, done: done) {
             // Mute in the Video tab, rotate and flip in Crop, Undo / Redo in the others (⌘Z works in every tab).
             // On the Mac, Rotate and Auto Enhance in every picture tab.
             switch model.tab {
@@ -301,9 +311,7 @@ struct VideoEditorView: View {
             #endif
             }
         } trailing: {
-            #if os(macOS)
-            EditorRevertButton(model: editor)
-            #else
+            #if os(iOS)
             if model.tab == .crop {
                 EditorAspectMenu(model: editor)
             }

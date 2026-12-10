@@ -174,6 +174,16 @@ private struct PhotoEditorView: View {
         }
     }
 
+    /// The Mac's Revert to Original, once there is an edit to revert.
+    private var revertToOriginal: (() -> Void)? {
+        #if os(macOS)
+        guard model.state == .ready, model.hasEdits else { return nil }
+        return { withAnimation(.snappy) { model.clearEdits() } }
+        #else
+        nil
+        #endif
+    }
+
     /// Closes the editor. Opened from the Mac viewer, the photo first goes back to where the
     /// viewer shows it, and the library's sidebar comes back as it was, so the viewer takes over
     /// without a jump.
@@ -267,7 +277,7 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, close: close, done: done) {
+                      showsControls: $showsControls, revertToOriginal: revertToOriginal, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else
@@ -280,10 +290,8 @@ private struct PhotoEditorView: View {
             }
             #endif
         } trailing: {
-            #if os(macOS)
-            // The aspect ratios are in the sidebar.
-            EditorRevertButton(model: model)
-            #else
+            // On the Mac the aspect ratios are in the sidebar.
+            #if os(iOS)
             if model.mode == .crop {
                 EditorAspectMenu(model: model)
             }
