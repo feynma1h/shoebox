@@ -112,12 +112,28 @@ struct VideoEditorView: View {
             if model.tab == .adjust || model.tab == .filters {
                 VideoInlineScrubber(model: model)
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, Self.scrubberBottom)
                     .disabled(model.state != .ready)
                     .transition(.opacity)
             }
         }
     }
+
+    /// The scrubber over the bottom of the frame, clear of the panel that lies over the
+    /// stage's bottom on iPhone.
+    private static var scrubberBottom: CGFloat {
+        #if os(iOS)
+        10 + EditorLayout.phonePanelOverlap
+        #else
+        10
+        #endif
+    }
+
+    #if os(iOS)
+    /// Photos (iPhone): the trim bar in the band the other tabs' tool buttons and filter tiles
+    /// use, centred 79.5 pt above the panel's bottom.
+    private static let phoneTrimBarBottom: CGFloat = 79.5 - VideoTrimBar.height / 2
+    #endif
 
     /// Room around the frame outside Crop and in Crop.
     private static func stageInsets(_ tab: VideoEditorModel.Tab) -> (normal: EdgeInsets, crop: EdgeInsets) {
@@ -251,12 +267,14 @@ struct VideoEditorView: View {
                 case .crop: CropBottomControls(model: editor, showsAspects: showsAspects)
                 }
             }
-            .frame(height: 140)
+            .padding(.bottom, model.tab == .video ? Self.phoneTrimBarBottom : EditorLayout.phoneRulerBottom)
+            .frame(height: EditorLayout.phonePanelHeight, alignment: .bottom)
+            .padding(.top, -EditorLayout.phonePanelOverlap)
             .disabled(model.tab != .video && editor.state != .ready)
             EditorModeTabs(modes: VideoEditorModel.Tab.allCases, selection: $model.tab,
                            title: { $0.title }, symbol: { $0.symbol })
                 .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.bottom, EditorLayout.phoneTabsBottom)
         }
         .background(EditorStyle.background.ignoresSafeArea())
         .statusBarHidden(EditorLayout.hidesStatusBar)
@@ -426,7 +444,7 @@ struct VideoTrimBar: View {
     @State private var isDragging = false
 
     private static let handleWidth: CGFloat = 18
-    private static let height: CGFloat = 56
+    static let height: CGFloat = 56
     private static let inset: CGFloat = 5
     private static let space = "trimStrip"
 

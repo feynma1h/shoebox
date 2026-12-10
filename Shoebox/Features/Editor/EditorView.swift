@@ -159,11 +159,13 @@ private struct PhotoEditorView: View {
                 case .crop: CropBottomControls(model: model, showsAspects: showsAspects)
                 }
             }
-            .frame(height: 140)
+            .padding(.bottom, EditorLayout.phoneRulerBottom)
+            .frame(height: EditorLayout.phonePanelHeight, alignment: .bottom)
+            .padding(.top, -EditorLayout.phonePanelOverlap)
             .disabled(model.state != .ready)
             modePicker
                 .padding(.top, 8)
-                .padding(.bottom, 6)
+                .padding(.bottom, EditorLayout.phoneTabsBottom)
         }
         .background(EditorStyle.background.ignoresSafeArea())
         .statusBarHidden(EditorLayout.hidesStatusBar)
@@ -250,9 +252,20 @@ private struct PhotoEditorView: View {
 /// size in every mode (the crop toolbar sits in the room Crop leaves above the photo),
 /// so only the photo moves when the mode changes.
 enum EditorLayout {
-    static let phoneInsets = EdgeInsets(top: 12, leading: 0, bottom: 12, trailing: 0)
-    /// The crop toolbar's row, then space for the crop handles.
-    static let phoneCropInsets = EdgeInsets(top: 72, leading: 28, bottom: 24, trailing: 28)
+    /// Photos (iPhone) gives the picture the whole height from the top bar to 27 pt below
+    /// the top of the panel, so the name pill lies over the bottom of a tall picture.
+    static let phoneInsets = EdgeInsets()
+    /// The crop toolbar's row, then space for the crop handles at the sides.
+    static let phoneCropInsets = EdgeInsets(top: 72, leading: 28, bottom: 0, trailing: 28)
+    /// Photos (iPhone): the tab capsule's bottom 30 pt above the screen's edge, reaching into
+    /// the home indicator's room, and the ruler's ticks ending 24 pt above the capsule (the
+    /// ruler's own 4 pt below them, plus 12). The panel holds the tab's controls, bottom
+    /// first; Filters' name pill tops it, 172 pt above the capsule as in Photos.
+    static let phoneTabsBottom: CGFloat = -4
+    static let phoneRulerBottom: CGFloat = 12
+    static let phonePanelHeight: CGFloat = 164
+    /// How far the picture's area reaches under the top of the panel.
+    static let phonePanelOverlap: CGFloat = 27
     static let macInsets = EdgeInsets(top: 20, leading: 20, bottom: 20, trailing: 20)
     static let macCropInsets = EdgeInsets(top: 36, leading: 36, bottom: 36, trailing: 36)
 
