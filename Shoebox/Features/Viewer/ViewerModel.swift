@@ -13,28 +13,14 @@ final class ViewerModel {
     private(set) var itemsVersion = 0
 
     var chromeVisible = true
-    /// Whether the info is shown (or, mid-drag, where it was when the drag began).
-    /// Setting it also moves `infoProgress` to the matching end, inside the caller's
-    /// animation, so the button, the keyboard shortcut and a released drag all animate
-    /// the same value.
-    var showInfo = false {
-        didSet { infoProgress = showInfo ? 1 : 0 }
-    }
-    /// How far the stacked info panel is in (iPhone portrait): 0 put away, 1 shown.
-    /// Follows the finger during a drag; otherwise mirrors `showInfo`.
-    private(set) var infoProgress: CGFloat = 0
-    /// Finger travel between info hidden and shown in the stacked layout; set by the layout.
-    @ObservationIgnored var infoTravel: CGFloat = 400
-    /// Progress when the drag in progress began; nil with no drag.
-    @ObservationIgnored private var infoDragStart: CGFloat?
-    /// The info panel is stacked under the media (iPhone portrait) rather than beside it.
-    /// Set by the viewer's layout; the media then shares the screen with the panel.
-    var infoIsInline = false
-    /// The info is a card floating over the media (iPad): the media stays where it is
-    /// while the card comes and goes.
-    var infoFloats = false
-    /// How far the media is pulled by a swipe that reveals or hides the info panel (iOS).
+    /// Whether the info is shown: a sheet on iPhone, an inspector beside the media on iPad
+    /// and Mac.
+    var showInfo = false
+    /// How far the media is pulled by a swipe that reveals or hides the info (iOS).
     var infoDragOffset: CGFloat = 0
+    /// Where the chrome sits on screen, measured by the viewer (iOS); the Live Text button
+    /// keeps clear of it. Nil until measured.
+    var chromeLayout: ViewerChromeLayout?
     private(set) var isZoomed = false
 
     /// Swipe-down dismissal (iOS); see `ViewerDismissal.swift`.
@@ -53,7 +39,7 @@ final class ViewerModel {
     /// Evicts by itself under memory pressure; nothing here pins decoded bitmaps.
     @ObservationIgnored private let filmstripCache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.countLimit = 200
+        cache.countLimit = Metrics.Viewer.Pixels.filmstripCacheCount
         return cache
     }()
 
@@ -123,14 +109,9 @@ final class ViewerModel {
 
     // MARK: Chrome / zoom
 
-    /// Info stacked under the media needs the chrome (it holds the way back out),
-    /// so a tap on the media does nothing there, as in Photos.
-    var infoCoversChrome: Bool { showInfo && infoIsInline }
-
     func toggleChrome() {
-        // The floating card keeps the bars up too: in Photos a tap on the media with the
-        // card open changes nothing.
-        guard !infoCoversChrome, !(showInfo && infoFloats) else { return }
+        // With the info open the bars stay up: they hold the Info button that puts it away.
+        guard !showInfo else { return }
         chromeVisible.toggle()
     }
 
@@ -144,39 +125,10 @@ final class ViewerModel {
         // mid-pinch would resize the zooming view under the user's fingers.
     }
 
-    // MARK: Info drag (stacked layout)
+    // MARK: Info swipe
 
-    var isDraggingInfo: Bool { infoDragStart != nil }
-
-    /// A drag on the media or on the info panel has taken over the info's position.
-    func beginInfoDrag() {
-        guard infoDragStart == nil else { return }
-        infoDragStart = infoProgress
-    }
-
-    /// Moves the info with the finger: `translationY` points since the drag began.
-    func updateInfoDrag(translationY: CGFloat) {
-        guard let start = infoDragStart else { return }
-        infoProgress = ViewerMath.infoProgress(start: start, translationY: translationY, travel: infoTravel)
-    }
-
-    /// Settles on the side the drag was heading for, carrying the finger's velocity.
-    /// A cancelled drag (the system took the touch) goes back to where it started.
-    func endInfoDrag(velocityY: CGFloat, cancelled: Bool = false) {
-        guard let start = infoDragStart else { return }
-        infoDragStart = nil
-        let shown = cancelled
-            ? start >= 0.5
-            : ViewerMath.infoSettlesShown(progress: infoProgress, velocityY: velocityY, travel: infoTravel)
-        let velocity = cancelled ? 0 : ViewerMath.infoSpringVelocity(
-            progress: infoProgress, target: shown ? 1 : 0, velocityY: velocityY, travel: infoTravel)
-        withAnimation(.interpolatingSpring(Self.infoSpring, initialVelocity: velocity)) {
-            showInfo = shown
-        }
-    }
-
-    /// Critically damped, so a flick lands without bouncing past the end.
-    static let infoSpring = Spring(duration: 0.38, bounce: 0)
+    /// A swipe on the media is pulling the info in or out.
+    var isDraggingInfo: Bool { infoDragOffset != 0 }
 
     // MARK: Video
 

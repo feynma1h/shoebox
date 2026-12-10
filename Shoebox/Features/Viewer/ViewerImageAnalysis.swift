@@ -12,9 +12,8 @@ import VisionKit
 /// Pure rules for when the viewer analyses what it shows and how the analysis
 /// overlay lines up with it. Kept free of UIKit / AppKit so it can be unit-tested.
 nonisolated enum ViewerImageAnalysisRules {
-    /// How long a photo or a paused frame must stay on screen before it is analysed,
-    /// so flicking through a run of pages does not start (and cancel) an analysis on each.
-    static let settleDelay: Duration = .milliseconds(350)
+    /// How long a photo or a paused frame must stay on screen before it is analysed.
+    static let settleDelay = Metrics.Viewer.Timing.analysisSettle
 
     // MARK: When to analyse
 
@@ -73,17 +72,13 @@ nonisolated enum ViewerImageAnalysisRules {
         chromeVisible && !infoShown && !isDismissing
     }
 
-    /// Clear space kept between the Live Text button and the viewer's controls.
-    static let liveTextAir: CGFloat = 6
-
     /// How far from each edge of the (full-screen) media view the Live Text button must
-    /// stay to keep clear of the viewer's bands, filmstrip and video controls.
-    static func liveTextClearance(layout: ViewerChromeLayout, hasVideoTransport: Bool) -> Insets {
-        let lowestFreeY = hasVideoTransport ? layout.videoControlsMinY : layout.filmstripMinY
-        return Insets(top: layout.topBandHeight,
-                      leading: layout.safeArea.leading + 12,
-                      bottom: layout.size.height - lowestFreeY + liveTextAir,
-                      trailing: layout.safeArea.trailing + 12)
+    /// stay to keep clear of the viewer's bars, filmstrip and video controls: whatever the
+    /// chrome covers, as measured. The floating controls' frame already includes the space
+    /// kept around them.
+    static func liveTextClearance(layout: ViewerChromeLayout) -> Insets {
+        let covered = layout.covered
+        return Insets(top: covered.top, leading: covered.leading, bottom: covered.bottom, trailing: covered.trailing)
     }
 
     /// VisionKit measures `supplementaryInterfaceContentInsets` from the edges of the
