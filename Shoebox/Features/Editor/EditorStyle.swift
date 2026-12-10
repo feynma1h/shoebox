@@ -88,9 +88,11 @@ struct EditorResetPill: View {
 /// tab's trailing tool, ••• and Done. The controls always show beside the picture in wide
 /// windows, as in Photos (no toggle).
 ///
-/// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
-/// the leading end; at the trailing end one capsule holding •••, Info and the tab's tools (Rotate
-/// and Auto Enhance, mute in the Video tab), then Done on its own. There is no Cancel: Esc
+/// The Mac, as Photos for Mac: the window's toolbar has two parts. Over the photo (`.photo`),
+/// Revert to Original at the leading edge (once there is an edit) and the mode switch, centred.
+/// Over the panel beside it, which runs the window's full height (`EditorPanelSlot`), one capsule
+/// holding •••, Info and the tab's tools (Rotate and Auto Enhance, mute in the Video tab), and
+/// Done on its own at the trailing edge (`.panel`). There is no Cancel: Esc
 /// discards the edits (`EditorCancelShortcut`), and the controls always show (no toggle, as in
 /// Photos for Mac). Save as Copy is in ••• and the File menu (`EditorCommands`). Every item fits
 /// the window at its smallest, so none falls into the bar's overflow menu.
@@ -106,9 +108,13 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let isSaving: Bool
     /// Whether the Mac's Info card shows over the picture.
     @Binding var showsInfo: Bool
-    /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
+    /// The Mac's Revert to Original, in its own capsule left of the mode switch; nil (no
     /// button) until there is an edit to revert.
     var revertToOriginal: (() -> Void)? = nil
+    /// Which part of the Mac's window toolbar this is (iPhone and iPad have one bar).
+    var part: EditorToolbarPart = .photo
+    /// Where the Mac's photo bar has its items, so the photo's side keeps room for them.
+    var photoBar: Binding<EditorPhotoBar>? = nil
     let close: () -> Void
     let done: () -> Void
     @ViewBuilder let tools: Tools
@@ -117,37 +123,54 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
 
     var body: some ToolbarContent {
         #if os(macOS)
-        if let revertToOriginal {
+        switch part {
+        case .photo:
+            // Revert at the photo's leading edge, left of the mode switch; an item of its own, so
+            // the switch stays centred. Until there is an edit it is there but unseen, so its room
+            // is measured (`EditorPhotoBar`) and the bar doesn't change as it comes and goes.
             ToolbarItem(placement: .navigation) {
-                EditorRevertButton(action: revertToOriginal)
+                EditorRevertButton(action: revertToOriginal ?? {})
+                    .opacity(revertToOriginal == nil ? 0 : 1)
+                    .disabled(revertToOriginal == nil)
+                    .accessibilityHidden(revertToOriginal == nil)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                        // From its place in the bar (in the overflow menu it has none).
+                        guard frame.minX > 0 else { return }
+                        Task { @MainActor in photoBar?.update { $0.see(revert: frame) } }
+                    }
             }
             // The button draws its own glass; the bar's behind it would add a second outline.
             .sharedBackgroundVisibility(.hidden)
-        }
-        // The switch is the item itself, on the bar's glass (no hand-made capsule around it): the
-        // bar then sizes its segments as it does its own, and the selected one's pill fills its
-        // segment instead of hugging the title. Revert is an item of its own, so the bar moves
-        // the switch along as it comes and goes, and the two never overlap.
-        ToolbarItem(placement: .navigation) {
-            modeSwitch
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            moreMenu
-            Button("Info", systemImage: showsInfo ? "info.circle.fill" : "info.circle") {
-                withAnimation { showsInfo.toggle() }
+            // The switch is the item itself, on the bar's glass (no hand-made capsule around it): the
+            // bar then sizes its segments as it does its own, and the selected one's pill fills its
+            // segment instead of hugging the title. The principal placement centres it over the
+            // photo, in the photo's part of the bar.
+            ToolbarItem(placement: .principal) {
+                modeSwitch
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                        Task { @MainActor in photoBar?.update { $0.see(modes: width) } }
+                    }
             }
-            .keyboardShortcut("i", modifiers: .command)
-            .help("Info (⌘I)")
-            .accessibilityValue(showsInfo ? "Shown" : "Hidden")
-            tools
+        case .panel:
+            ToolbarItemGroup {
+                moreMenu
+                Button("Info", systemImage: showsInfo ? "info.circle.fill" : "info.circle") {
+                    withAnimation { showsInfo.toggle() }
+                }
+                .keyboardShortcut("i", modifiers: .command)
+                .help("Info (⌘I)")
+                .accessibilityValue(showsInfo ? "Shown" : "Hidden")
+                tools
+            }
+            // Done on its own at the panel's trailing edge.
+            ToolbarSpacer(.flexible)
+            ToolbarItem {
+                EditorDoneButton(hasChanges: hasChanges, action: done)
+                    .disabled(!canFinish)
+            }
+            // Done draws its own glass, in a capsule of its own.
+            .sharedBackgroundVisibility(.hidden)
         }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            EditorDoneButton(hasChanges: hasChanges, action: done)
-                .disabled(!canFinish)
-        }
-        // Done draws its own glass, in a capsule of its own.
-        .sharedBackgroundVisibility(.hidden)
         #else
         ToolbarItem(placement: .topBarLeading) {
             EditorCancelButton(hasChanges: hasChanges, close: close)
@@ -206,6 +229,47 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         "ellipsis"
         #endif
     }
+}
+
+/// Where the Mac photo bar's items are, measured on screen: Revert at the leading edge (in the
+/// window) and the centred mode switch's width. Each keeps the most it has been seen to need (in
+/// the overflow menu the switch shrinks to a button), so the room it asks for only grows and the
+/// window's minimum that follows from it can't feed back into it.
+struct EditorPhotoBar: Equatable {
+    private(set) var revert: CGRect = .zero
+    private(set) var modes: CGFloat = 0
+
+    mutating func see(revert frame: CGRect) {
+        if frame.maxX > revert.maxX { revert = frame }
+    }
+
+    mutating func see(modes width: CGFloat) {
+        modes = max(modes, width)
+    }
+
+    /// The narrowest the photo's side can be with both in the bar: the switch centred, clear of
+    /// Revert by the system's spacing on each side. nil until both have been measured.
+    var minWidth: CGFloat? {
+        guard revert.width > 0, modes > 0 else { return nil }
+        let spacing = ViewSpacing().distance(to: ViewSpacing(), along: .horizontal)
+        return 2 * (revert.maxX + spacing) + modes
+    }
+}
+
+private extension Binding where Value == EditorPhotoBar {
+    /// Writes only a real change: a write redraws the toolbar, which measures its items again.
+    func update(_ change: (inout EditorPhotoBar) -> Void) {
+        var next = wrappedValue
+        change(&next)
+        if next != wrappedValue { wrappedValue = next }
+    }
+}
+
+/// The two parts of the Mac editor's window toolbar: the one over the photo, and the one over the
+/// panel beside it (see `EditorToolbar`).
+enum EditorToolbarPart {
+    case photo
+    case panel
 }
 
 /// The Mac's Esc: closes the editor, first asking when there are changes to lose. (Photos for
@@ -286,14 +350,15 @@ struct EditorMacTools: View {
 }
 
 /// The Mac's Revert to Original, shown once there is an edit: removes every edit in the
-/// editor (Undo brings them back); Done then forgets the saved edit, as in Photos for Mac.
+/// editor (Undo brings them back); Done then forgets the saved edit, as in Photos for Mac. At the
+/// extra-large size, the bar's own height for its items, as the mode switch beside it.
 struct EditorRevertButton: View {
     let action: () -> Void
 
     var body: some View {
         Button("Revert to Original", action: action)
             .buttonStyle(.glass)
-            .controlSize(.large)
+            .controlSize(.extraLarge)
     }
 }
 
@@ -391,8 +456,8 @@ struct EditorCancelButton: View {
 }
 
 /// Done. On iPhone and iPad the bar's confirmation placement draws it as Photos' circle,
-/// yellow while there are changes. On the Mac, as Photos for Mac's: the word in a plain capsule
-/// at the large size, not a prominent or tinted one.
+/// yellow while there are changes. On the Mac, as Photos for Mac's: the word in a plain capsule,
+/// not a prominent or tinted one, at the extra-large size, as tall as the capsule beside it.
 struct EditorDoneButton: View {
     let hasChanges: Bool
     let action: () -> Void
@@ -402,7 +467,7 @@ struct EditorDoneButton: View {
             .keyboardShortcut(.defaultAction)
             #if os(macOS)
             .buttonStyle(.glass)
-            .controlSize(.large)
+            .controlSize(.extraLarge)
             .labelStyle(.titleOnly)
             #else
             .tint(hasChanges ? .yellow : nil)

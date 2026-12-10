@@ -38,6 +38,8 @@ struct RootView: View {
                 .onPreferenceChange(MacEditorIsOpen.self) { isEditing = $0 }
         }
         #if os(macOS)
+        // The Mac editor's panel, full height beside the window's columns.
+        .editorPanelHost()
         // The window's one appearance setting. Dark while editing (the editor draws its own black
         // behind the picture); otherwise the system's, named outright rather than nil: SwiftUI's
         // views stay dark when the window goes back to following the system by itself.

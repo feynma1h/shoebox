@@ -138,6 +138,7 @@ enum EditorDebugLaunch {
         let controller = NSHostingController(rootView: AnyView(
             EditorView(item: item) { EditorDebugLaunch.window?.close() }
                 .environment(library)
+                .editorPanelHost()
         ))
         let window = NSWindow(contentViewController: controller)
         window.title = "Edit – \(item.filename)"

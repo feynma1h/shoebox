@@ -116,10 +116,13 @@ private struct PhotoEditorView: View {
     @State private var model: EditorModel
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
+    /// Where the Mac's photo bar has its items (`EditorPhotoBar`).
+    @State private var photoBar = EditorPhotoBar()
     @State private var saveCopyError: String?
-    /// The Mac's inspector beside the picture. Opened from the Mac viewer it slides in as the
-    /// photo moves to its place; otherwise it always shows (on iPad the column always does).
-    @State private var showsControls: Bool
+    /// The Mac's panel beside the picture (`EditorPanelSlot`). Opened from the Mac viewer it
+    /// slides in as the photo moves to its place; otherwise it shows from the start (on iPad the
+    /// column always shows).
+    @Environment(\.editorPanelSlot) private var panelSlot
     @State private var isSettlingHandoff = false
     /// Opened from the Mac viewer, the full-size picture is decoded once the photo has moved to its
     /// place, so the move has the main thread to itself.
@@ -138,13 +141,18 @@ private struct PhotoEditorView: View {
         self.item = item
         self.onClose = onClose
         _model = State(initialValue: EditorModel(item: item, placeholder: placeholder, handoffFrame: handoffFrame))
-        _showsControls = State(initialValue: handoffFrame == nil)
         _isMoving = State(initialValue: handoffFrame != nil)
     }
 
     var body: some View {
         content
-            .onAppear { librarySidebar.hide() }
+            .onAppear {
+                librarySidebar.hide()
+                #if os(macOS)
+                // Opened from the viewer, the panel slides in with the photo's move instead.
+                if model.handoffFrame == nil { panelSlot?.isPresented = true }
+                #endif
+            }
             .onDisappear { librarySidebar.restore() }
             .task(id: isMoving) {
                 guard !isMoving else { return }
@@ -193,7 +201,7 @@ private struct PhotoEditorView: View {
         Task { @MainActor in
             withAnimation(.smooth) {
                 model.isAtHandoff = false
-                showsControls = true
+                panelSlot?.isPresented = true
             } completion: {
                 isMoving = false
             }
@@ -219,7 +227,7 @@ private struct PhotoEditorView: View {
         withAnimation(.smooth) {
             if movesBack {
                 model.isAtHandoff = true
-                showsControls = false
+                panelSlot?.isPresented = false
             }
         } completion: {
             librarySidebar.restore()
@@ -259,7 +267,7 @@ private struct PhotoEditorView: View {
 
     private var editor: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular, showsColumn: $showsControls,
+            EditorScaffold(isRegular: isRegular, minPictureWidth: photoBar.minWidth,
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
@@ -269,12 +277,7 @@ private struct PhotoEditorView: View {
             } panel: {
                 tools(axis: .horizontal)
             } column: {
-                #if os(macOS)
-                MacEditorSidebar(model: model)
-                    .disabled(model.state != .ready)
-                #else
                 tools(axis: .vertical)
-                #endif
             } bottom: {
                 EmptyView()
             } modes: {
@@ -288,7 +291,7 @@ private struct PhotoEditorView: View {
                 EditorCancelShortcut(hasChanges: model.hasChanges, close: close)
                 #endif
             }
-            .toolbar { toolbar }
+            .toolbar { toolbar(.photo) }
             .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.mode.title)
             #if os(iOS)
@@ -298,6 +301,13 @@ private struct PhotoEditorView: View {
             .statusBarHidden(!isRegular)
             #endif
         }
+        #if os(macOS)
+        .editorPanel(refresh: isSavingCopy) {
+            MacEditorSidebar(model: model)
+                .disabled(model.state != .ready)
+                .toolbar { toolbar(.panel) }
+        }
+        #endif
     }
 
     /// The tab's controls, along the bottom (`.horizontal`) or in the column (`.vertical`).
@@ -312,10 +322,10 @@ private struct PhotoEditorView: View {
         .disabled(model.state != .ready)
     }
 
-    private var toolbar: some ToolbarContent {
+    private func toolbar(_ part: EditorToolbarPart) -> some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
+                      showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, part: part, photoBar: $photoBar, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else
