@@ -125,7 +125,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             Menu {
                 more
             } label: {
-                Label("More", systemImage: isSaving ? "hourglass" : "ellipsis")
+                Label("More", systemImage: isSaving ? "hourglass" : Self.moreSymbol)
             }
             if isRegular {
                 Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
@@ -137,6 +137,15 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
+    }
+
+    /// ••• as each platform's Photos draws it.
+    private static var moreSymbol: String {
+        #if os(macOS)
+        "ellipsis.circle"
+        #else
+        "ellipsis"
+        #endif
     }
 
     /// Cancel at the leading end on iPhone and iPad (before the tools); where the system puts it on the Mac.
@@ -209,7 +218,7 @@ struct EditorMacTools: View {
             .keyboardShortcut("r", modifiers: .command)
             .help("Rotate (⌘R)")
             .disabled(model.state != .ready)
-        Toggle("Auto Enhance", systemImage: "wand.and.sparkles",
+        Toggle("Auto Enhance", systemImage: "wand.and.stars",
                isOn: Binding(get: { model.recipe.isAutoActive }, set: { _ in model.toggle(.auto) }))
             .toggleStyle(.button)
             .help("Auto Enhance")
