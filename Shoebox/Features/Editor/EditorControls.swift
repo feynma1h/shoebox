@@ -10,43 +10,67 @@ func editorDisplayed(_ value: Double, scale: Double = Metrics.Editor.Math.displa
 
 /// The controls of one tab, in one arrangement for every tab: the tool's name, a row (the
 /// Adjust dial, the filter strip, the trim bar) and the ruler. Along the bottom of a narrow
-/// screen they are stacked under one another (`axis` horizontal), so the panel is the same
-/// height in every tab and the picture doesn't move; in a wide window's column the row and
-/// the ruler stand side by side (`axis` vertical).
+/// screen they are stacked under one another (`axis` horizontal); in a wide window's column
+/// the row and the ruler stand side by side (`axis` vertical). A tab without a row or ruler
+/// keeps their room, so the panel is the same height (and the column the same width) in every
+/// tab and the picture doesn't move.
 struct EditorPanel<Name: View, Row: View, Ruler: View>: View {
     let axis: Axis
-    /// Keeps the row's room when the tab has no row (narrow screens), so the panel doesn't change height.
-    var keepsRow = true
     @ViewBuilder var name: Name
     @ViewBuilder var row: Row
     @ViewBuilder var ruler: Ruler
 
     private var metrics = EditorMetrics()
 
-    init(axis: Axis, keepsRow: Bool = true, @ViewBuilder name: () -> Name, @ViewBuilder row: () -> Row,
+    init(axis: Axis, @ViewBuilder name: () -> Name, @ViewBuilder row: () -> Row,
          @ViewBuilder ruler: () -> Ruler) {
         self.axis = axis
-        self.keepsRow = keepsRow
         self.name = name()
         self.row = row()
         self.ruler = ruler()
     }
 
     var body: some View {
-        VStack {
-            name
-            switch axis {
-            case .horizontal:
-                if keepsRow { row.frame(height: metrics.row) }
+        switch axis {
+        case .horizontal:
+            VStack {
+                name
+                row.frame(height: metrics.row)
                 ruler.frame(height: metrics.ruler)
-            case .vertical:
+            }
+        case .vertical:
+            EditorColumnLayout {
+                name
+                // Every tab keeps the row's room here, so the column is one width in all of them.
                 HStack {
-                    if keepsRow { row.frame(width: metrics.row) }
+                    row.frame(width: metrics.row)
                     ruler.frame(width: metrics.ruler)
                 }
-                .frame(maxHeight: .infinity)
             }
         }
+    }
+}
+
+/// The column's arrangement: the name over the row and ruler, as wide as the row and ruler
+/// side by side and no wider. A long name is fitted to that width (the name pill shrinks its
+/// text), so it never widens the column.
+struct EditorColumnLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let controls = subviews.last else { return .zero }
+        let width = controls.sizeThatFits(.unspecified).width
+        return CGSize(width: width, height: proposal.height ?? controls.sizeThatFits(.unspecified).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let name = subviews[0], controls = subviews[1]
+        let nameSize = name.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        name.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                   proposal: ProposedViewSize(width: bounds.width, height: nameSize.height))
+        let gap = name.spacing.distance(to: controls.spacing, along: .vertical)
+        let top = bounds.minY + nameSize.height + gap
+        controls.place(at: CGPoint(x: bounds.midX, y: top), anchor: .top,
+                       proposal: ProposedViewSize(width: bounds.width, height: max(0, bounds.maxY - top)))
     }
 }
 
@@ -492,7 +516,7 @@ struct CropStraightenControls: View {
     var axis = Axis.horizontal
 
     var body: some View {
-        EditorPanel(axis: axis, keepsRow: axis == .horizontal) {
+        EditorPanel(axis: axis) {
             EditorNamePill(title: String(localized: "Straighten \(editorDisplayed(model.recipe.straighten, scale: 1))°"))
                 .monospacedDigit()
         } row: {

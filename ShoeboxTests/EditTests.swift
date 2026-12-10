@@ -1097,3 +1097,25 @@ struct AdjustGroupModelTests {
         #expect(model.recipe[.light] == 0.5)
     }
 }
+
+/// The iPad column is as wide as its controls whatever the tab's name.
+@MainActor
+struct EditorColumnWidthTests {
+    private func width(name: String) -> Int? {
+        let panel = EditorPanel(axis: .vertical) {
+            EditorNamePill(title: name)
+        } row: {
+            Color.clear
+        } ruler: {
+            Color.clear
+        }
+        return ImageRenderer(content: panel.frame(height: 300)).cgImage?.width
+    }
+
+    @Test func aLongNameDoesNotWidenTheColumn() throws {
+        let short = try #require(width(name: "Auto"))
+        let long = try #require(width(name: "A name far longer than any control in the column"))
+        #expect(short == long)
+        #expect(short > 0)
+    }
+}
