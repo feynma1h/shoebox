@@ -89,7 +89,8 @@ struct EditorResetPill: View {
 /// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
 /// the leading end; at the trailing end one capsule holding Info and the tab's tools (Rotate and
 /// Auto Enhance, mute in the Video tab), •••, and Done on its own. There is no Cancel: Esc
-/// discards the edits (`EditorCancelShortcut`), and the controls always show.
+/// discards the edits (`EditorCancelShortcut`), and the controls always show. Every item fits
+/// the window at its smallest, so none falls into the bar's overflow menu.
 struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View, More: View>: ToolbarContent {
     let isRegular: Bool
     let modes: [Mode]
@@ -117,13 +118,15 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             ToolbarItem(placement: .navigation) {
                 EditorRevertButton(action: revertToOriginal)
             }
+            // The button draws its own glass; the bar's behind it would add a second outline.
             .sharedBackgroundVisibility(.hidden)
         }
+        // The switch is the item itself, on the bar's glass (no hand-made capsule around it): the
+        // bar then sizes its segments as it does its own, and the selected one's pill fills its
+        // segment instead of hugging the title. Revert is an item of its own, so the bar moves
+        // the switch along as it comes and goes, and the two never overlap.
         ToolbarItem(placement: .navigation) {
-            Picker("Mode", selection: $mode.animation(.snappy)) {
-                ForEach(modes) { Text(title($0)).tag($0) }
-            }
-            .pickerStyle(.segmented)
+            modeSwitch
         }
         ToolbarItemGroup(placement: .primaryAction) {
             Button("Info", systemImage: showsInfo ? "info.circle.fill" : "info.circle") {
@@ -143,6 +146,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
+        // Done draws its own glass, in a capsule of its own.
         .sharedBackgroundVisibility(.hidden)
         #else
         ToolbarItem(placement: .topBarLeading) {
@@ -154,7 +158,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             tools
         }
         ToolbarItem(placement: isRegular ? .principal : .bottomBar) {
-            EditorModeSwitch(modes: modes, mode: $mode, title: title, revertToOriginal: nil)
+            modeSwitch
         }
         // The segmented control draws its own capsule.
         .sharedBackgroundVisibility(.hidden)
@@ -174,6 +178,16 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         #endif
     }
 
+    private var modeSwitch: some View {
+        Picker("Mode", selection: $mode.animation(.snappy)) {
+            ForEach(modes) { Text(title($0)).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        #if os(iOS)
+        .fixedSize()
+        #endif
+    }
+
     private var moreMenu: some View {
         Menu {
             more
@@ -189,51 +203,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         #else
         "ellipsis"
         #endif
-    }
-}
-
-/// The mode switch (Adjust / Filters / Crop, and Video for videos) and, on the Mac, Revert to
-/// Original just before it. Both are glass capsules in one container, so when Revert comes or
-/// goes the system morphs the capsules and the switch slides along in the same animation (the
-/// system's default; Revert can come and go outside any animation of ours, as a slider moves).
-struct EditorModeSwitch<Mode: Hashable & Identifiable>: View {
-    let modes: [Mode]
-    @Binding var mode: Mode
-    let title: (Mode) -> String
-    let revertToOriginal: (() -> Void)?
-
-    @Namespace private var glass
-
-    var body: some View {
-        GlassEffectContainer {
-            HStack {
-                if let revertToOriginal {
-                    EditorRevertButton(action: revertToOriginal)
-                        .glassEffectID(GlassID.revert, in: glass)
-                        .glassEffectTransition(.matchedGeometry)
-                }
-                Picker("Mode", selection: $mode.animation(.snappy)) {
-                    ForEach(modes) { Text(title($0)).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .editorStandardSegments()
-                .glassEffectID(GlassID.modes, in: glass)
-            }
-        }
-        .animation(.default, value: revertToOriginal != nil)
-    }
-
-    private nonisolated enum GlassID: Hashable { case revert, modes }
-}
-
-extension View {
-    /// A segmented control's segments at their standard size rather than hugging their titles:
-    /// the large control size, as the system's bars draw their own controls, and never squeezed
-    /// below what they need.
-    func editorStandardSegments() -> some View {
-        controlSize(.large)
-            .fixedSize()
     }
 }
 
@@ -585,18 +554,5 @@ nonisolated enum EditorStripTaper {
         let f = a - Double(i)
         func mix(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * f }
         return Place(distance: sign * mix(distances), scale: mix(scales), opacity: mix(opacities))
-    }
-}
-
-extension ToolbarContent {
-    /// On the Mac, for an item whose button draws its own glass (an explicit button style): the
-    /// bar's glass behind it would add a second outline. On iPhone and iPad the bar styles these
-    /// buttons itself.
-    func editorOwnGlassOnMac() -> some ToolbarContent {
-        #if os(macOS)
-        sharedBackgroundVisibility(.hidden)
-        #else
-        self
-        #endif
     }
 }
