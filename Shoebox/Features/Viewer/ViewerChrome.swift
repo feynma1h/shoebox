@@ -342,10 +342,16 @@ struct VideoTransportControls: View {
     var body: some View {
         GlassEffectContainer {
             HStack {
-                Button(playback.isPlaying ? "Pause" : "Play", systemImage: playback.isPlaying ? "pause.fill" : "play.fill") {
+                Button {
                     playback.toggle()
+                } label: {
+                    Label {
+                        Text(playback.isPlaying ? "Pause" : "Play")
+                    } icon: {
+                        StableSymbol(shown: playback.isPlaying ? "pause.fill" : "play.fill",
+                                     options: ["play.fill", "pause.fill"])
+                    }
                 }
-                .contentTransition(.symbolEffect(.replace))
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
 
@@ -365,11 +371,17 @@ struct VideoTransportControls: View {
                 .frame(maxHeight: .infinity)
                 .glassEffect(.regular, in: .capsule)
 
-                Button(muteTitle, systemImage: playback.isMuted || playback.hasNoSound ? "speaker.slash.fill" : "speaker.wave.2.fill") {
+                Button {
                     onToggleMute()
+                } label: {
+                    Label {
+                        Text(muteTitle)
+                    } icon: {
+                        StableSymbol(shown: playback.isMuted || playback.hasNoSound ? "speaker.slash.fill" : "speaker.wave.2.fill",
+                                     options: ["speaker.wave.2.fill", "speaker.slash.fill"])
+                    }
                 }
-                // Swaps at once, as in Photos: no symbol effect, whatever the transaction.
-                .contentTransition(.identity)
+                // Swaps at once, as in Photos, whatever the transaction.
                 .transaction { $0.animation = nil }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -394,6 +406,24 @@ struct VideoTransportControls: View {
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .fixedSize()
+    }
+}
+
+/// One of a few symbols, in a slot as wide and tall as the largest of them: every option
+/// is laid out and only `shown` is visible, so swapping symbols never resizes the button
+/// (or the slider beside it).
+private struct StableSymbol: View {
+    let shown: String
+    let options: [String]
+
+    var body: some View {
+        ZStack {
+            ForEach(options, id: \.self) { name in
+                Image(systemName: name)
+                    .opacity(name == shown ? 1 : 0)
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
