@@ -135,7 +135,9 @@ final class EditorModel {
     @ObservationIgnored private var renderTask: Task<Void, Never>?
     @ObservationIgnored private var needsRender = false
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
-    @ObservationIgnored private var thumbnailSource: CGImage?
+    /// The photo at filter-tile size, the source of the filter tiles and the Mac's preview
+    /// strips (observed, so the strips render once it is ready).
+    private(set) var thumbnailSource: CGImage?
 
     /// The picture already on screen when the editor opened (the viewer's, edits applied),
     /// shown until the editor's own render is ready so the photo doesn't blink or jump.
@@ -484,6 +486,30 @@ final class EditorModel {
             let thumbnails = await Self.filterThumbnails(thumbnailSource, recipe: recipe)
             if !Task.isCancelled { filterThumbnails = thumbnails }
         }
+    }
+
+    /// The Mac's preview strips: the photo at filter-tile size with `adjustment` set to each of
+    /// `values` (and switched on), everything else as it is now. Rendered off the main actor;
+    /// empty until the photo has loaded or if cancelled.
+    func previews(of adjustment: EditAdjustment, at values: [Double]) async -> [CGImage] {
+        guard let thumbnailSource else { return [] }
+        return await Self.previews(thumbnailSource, recipe: recipe, adjustment: adjustment, values: values)
+    }
+
+    @concurrent
+    private static func previews(_ image: CGImage, recipe: EditRecipe, adjustment: EditAdjustment,
+                                 values: [Double]) async -> [CGImage] {
+        var result: [CGImage] = []
+        for value in values {
+            if Task.isCancelled { return [] }
+            var variant = recipe
+            variant[adjustment] = value
+            variant.disabledAdjustments.remove(adjustment)
+            guard let preview = EditRenderer.makeCGImage(EditRenderer.apply(variant, to: CIImage(cgImage: image)),
+                                                         colorSpace: image.colorSpace) else { return [] }
+            result.append(preview)
+        }
+        return result
     }
 
     @concurrent

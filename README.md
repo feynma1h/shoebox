@@ -42,8 +42,10 @@ Shoebox remembers it and reconnects when the drive comes back.
   the editor opens in the viewer's window, as in Photos for Mac: the picture on the left, a sidebar
   on the right with Adjust's groups (Light, Color, Black & White, White Balance, Definition, Noise
   Reduction, Sharpen, Vignette), each a row with Revert (once it changed), Auto where it makes
-  sense and an on/off checkmark, a summary slider and its own sliders under Options, drawn as
-  Photos for Mac's bars with values from −1.00 to 1.00; Rotate and Auto Enhance in the toolbar,
+  sense and an on/off checkmark; Light, Color and Black & White show a strip of previews across
+  their range to drag along, and every slider is drawn as Photos for Mac's bar under a scale, with
+  a blue line at the value and values from −1.00 to 1.00. Filters are a list of the photo with
+  each filter; Crop has Straighten, Flip and the aspect ratios as a list with their shapes; Rotate and Auto Enhance in the toolbar,
   Revert to Original (once there is an edit) beside the Adjust / Filters / Crop switch, and Done.
   The editor is dark on black, the library's sidebar goes while editing, and the photo moves from
   where the viewer showed it to its place beside the sidebar without a jump. Hold M to see the

@@ -141,13 +141,6 @@ struct EditorRuler: View {
             }
     }
 
-    /// The ticks' indices within the range.
-    private var tickIndices: ClosedRange<Int>? {
-        let first = (range.lowerBound / tickStep).rounded(.up)
-        let last = (range.upperBound / tickStep).rounded(.down)
-        return first <= last ? Int(first)...Int(last) : nil
-    }
-
     /// Draws along the ruler's axis; the ticks stand on its far edge (the bottom, or the trailing edge).
     private func draw(in context: inout GraphicsContext, size: CGSize) {
         let horizontal = axis == .horizontal
@@ -159,18 +152,18 @@ struct EditorRuler: View {
             horizontal ? CGRect(x: along, y: across, width: alongLength, height: acrossLength)
                 : CGRect(x: across, y: along, width: acrossLength, height: alongLength)
         }
-        if let indices = tickIndices {
+        let ticks = EditorTicks(range: range, step: tickStep)
+        if let indices = ticks.indices {
             for index in indices {
-                let tickValue = Double(index) * tickStep
+                let tickValue = ticks.value(at: index)
                 let position = center + direction * CGFloat(tickValue - value) * pointsPerUnit
                 guard position > -1, position < length + 1 else { continue }
-                let major = index % Metrics.Editor.Math.ticksPerMajor == 0
-                let height = major ? tick : tick / 2
+                let major = ticks.isMajor(index)
                 var tickContext = context
                 let edge = Metrics.Editor.Math.rulerEndOpacity
                 tickContext.opacity = 1 - min(abs(position - center) / center, 1) * (1 - edge)
-                tickContext.fill(Path(rect(along: position - 0.5, alongLength: 1, across: depth - height, acrossLength: height)),
-                                 with: .style(major ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary)))
+                tickContext.fill(Path(EditorTicks.rect(at: position, length: major ? tick : tick / 2, depth: depth, axis: axis)),
+                                 with: .style(EditorTicks.style(major: major)))
                 if abs(tickValue - neutral) < tickStep / 2 {
                     let dot = rect(along: position - mark / 2, alongLength: mark, across: depth - tick - 2 * mark, acrossLength: mark)
                     tickContext.fill(Path(ellipseIn: dot), with: .style(.primary))
@@ -180,6 +173,43 @@ struct EditorRuler: View {
         let indicator = rect(along: center - 1, alongLength: 2, across: 0, acrossLength: depth)
         context.fill(Path(roundedRect: indicator, cornerRadius: 1),
                      with: isActive ? .color(.yellow) : .style(.tertiary))
+    }
+}
+
+/// The tick marks of a scale: one every `step` of `range`, every `ticksPerMajor`th one long.
+/// The ruler slides them under its centre line; the Mac's bar sliders draw them still, above the bar.
+struct EditorTicks {
+    let range: ClosedRange<Double>
+    let step: Double
+
+    /// The ticks' indices within the range (tick `i` stands at `i × step`).
+    var indices: ClosedRange<Int>? {
+        guard step > 0 else { return nil }
+        let first = (range.lowerBound / step).rounded(.up)
+        let last = (range.upperBound / step).rounded(.down)
+        return first <= last ? Int(first)...Int(last) : nil
+    }
+
+    func value(at index: Int) -> Double { Double(index) * step }
+
+    func isMajor(_ index: Int) -> Bool { index % Metrics.Editor.Math.ticksPerMajor == 0 }
+
+    /// A tick one point wide at `position` along `axis`, `length` long, standing on the far edge
+    /// (the bottom, or the trailing edge) of a strip `depth` deep.
+    static func rect(at position: CGFloat, length: CGFloat, depth: CGFloat, axis: Axis) -> CGRect {
+        axis == .horizontal ? CGRect(x: position - 0.5, y: depth - length, width: 1, height: length)
+            : CGRect(x: depth - length, y: position - 0.5, width: length, height: 1)
+    }
+
+    /// Long ticks in the primary style, short ones in the secondary; one level fainter each
+    /// when the scale isn't lit (a Mac bar slider not under the pointer).
+    static func style(major: Bool, isLit: Bool = true) -> AnyShapeStyle {
+        switch (major, isLit) {
+        case (true, true): AnyShapeStyle(.primary)
+        case (false, true): AnyShapeStyle(.secondary)
+        case (true, false): AnyShapeStyle(.tertiary)
+        case (false, false): AnyShapeStyle(.quaternary)
+        }
     }
 }
 
@@ -420,14 +450,14 @@ struct FilterStrip: View {
     }
 }
 
-/// One filter's preview, `side` × `side` (or filling a square when `side` is nil, as in the
-/// Mac's grid); the picked tile's rim and shadow are drawn outside that square.
+/// One filter's preview, `side` × `side` (or filling a square when `side` is nil); the picked
+/// tile's rim and shadow are drawn outside that square.
 struct FilterTile: View {
     /// How the picked tile stands out.
     enum Selection {
         /// Raised on a white rim with a soft shadow, over its neighbours (Photos' filter strip).
         case raised
-        /// A yellow outline (the Mac's filter grid).
+        /// A white outline (the Mac's filter list, as Photos for Mac marks the picked style).
         case outlined
     }
 
@@ -435,7 +465,7 @@ struct FilterTile: View {
     let image: CGImage?
     let isSelected: Bool
     var side: CGFloat?
-    /// Rounds the tile's corners (the Mac's grid); strip tiles are square so neighbours meet edge to edge.
+    /// Rounds the tile's corners (the Mac's list); strip tiles are square so neighbours meet edge to edge.
     var isRounded = false
     /// The end of a strip this tile closes, if any: its two outer corners are rounded, as the
     /// ends of Photos' strip are.
@@ -497,7 +527,7 @@ struct FilterTile: View {
             .overlay {
                 if isSelected && selection == .outlined {
                     RoundedRectangle(cornerRadius: radius, style: .continuous)
-                        .strokeBorder(.yellow, lineWidth: metrics.mark / 2)
+                        .strokeBorder(.white, lineWidth: metrics.mark / 2)
                 }
             }
             .contentShape(Rectangle())
@@ -532,11 +562,16 @@ struct CropStraightenControls: View {
 // MARK: - Mac sidebar
 
 #if os(macOS)
-/// Photos for Mac style: the tools of the current mode in a plain list beside the picture.
-/// Adjust is a list of collapsible groups (Light, Color, Black & White, White Balance, …), one
-/// row each, separated by the list's own separators: the group's line (name, then Revert once
-/// something in it changed, Auto where it makes sense, and a checkmark that switches the
-/// whole group off), its summary slider, and its own sliders under Options.
+/// Photos for Mac's sidebar: the panel's name in capitals over a divider, then the tools of the
+/// current mode. Adjust is a column of collapsible groups (Light, Color, Black & White, White
+/// Balance, …): the group's line (name, then Revert once something in it changed, Auto where it
+/// makes sense, and a checkmark that switches the whole group off), its preview strip (Light,
+/// Color, Black & White) or summary bar, and its own bars under Options. Groups are divided only
+/// while the groups on both sides of the line are closed, as in Photos.
+///
+/// A scroll view rather than a `List`: a list row tracks a mouse-down itself before SwiftUI sees
+/// it, so a bar lost the start of a quick drag, and a drag starting off a bar's text went to the
+/// row instead.
 struct MacEditorSidebar: View {
     @Bindable var model: EditorModel
     @State private var expanded: Set<EditAdjustment.Group> = [.light, .color]
@@ -553,91 +588,103 @@ struct MacEditorSidebar: View {
     }
 
     var body: some View {
-        List {
+        MacSidebarPanel(title: model.mode.title) {
             switch model.mode {
             case .adjust: adjust
-            case .filters: filters
-            case .crop: crop
+            case .filters: MacFilterList(model: model, onEditingChanged: editing)
+            case .crop: MacCropTools(model: model, onEditingChanged: editing)
             }
         }
-        .listStyle(.plain)
     }
+
+    private let groups = EditAdjustment.Group.allCases
 
     @ViewBuilder
     private var adjust: some View {
         // Auto Enhance itself is in the toolbar; its strength shows here once applied.
         if model.recipe.auto != nil {
-            SliderRow(title: "Auto Enhance", value: Binding(get: { model.recipe.autoIntensity },
-                                                            set: { model.recipe.autoIntensity = $0 }),
-                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, onEditingChanged: editing)
-                .listRowSeparator(.visible)
+            EditorBarSlider(title: "Auto Enhance", value: $model.recipe.autoIntensity, range: 0...1, neutral: 1,
+                            isOn: !model.recipe.autoDisabled, onEditingChanged: editing)
+            if let first = groups.first, !expanded.contains(first) { Divider() }
         }
-        ForEach(EditAdjustment.Group.allCases) { group in
+        ForEach(groups.indices, id: \.self) { index in
+            let group = groups[index]
+            if index > 0, !expanded.contains(group), !expanded.contains(groups[index - 1]) { Divider() }
             DisclosureGroup(isExpanded: member(group, of: $expanded)) {
-                // Separators only between the groups.
-                Group {
-                    if let summary = group.summary {
-                        // Named by the group's line.
-                        slider(summary, style: .summary)
-                        if !group.options.isEmpty {
-                            DisclosureGroup("Options", isExpanded: member(group, of: $showsOptions)) {
-                                ForEach(group.options) { slider($0, style: .option) }
-                                    .listRowSeparator(.hidden)
-                            }
-                        }
-                    } else {
-                        ForEach(group.options) { slider($0, style: .option) }
-                    }
-                }
-                .listRowSeparator(.hidden)
+                VStack(alignment: .leading) { content(of: group) }
             } label: {
                 MacAdjustGroupHeader(model: model, group: group)
             }
-            .listRowSeparator(.visible)
         }
     }
 
-    private func slider(_ adjustment: EditAdjustment, style: SliderRow.Style) -> some View {
-        SliderRow(title: adjustment.title, style: style,
-                  value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
-                  range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment), onEditingChanged: editing)
+    @ViewBuilder
+    private func content(of group: EditAdjustment.Group) -> some View {
+        if let summary = group.summary {
+            if group.hasPreviewStrip {
+                MacPreviewStrip(model: model, adjustment: summary, onEditingChanged: editing)
+            } else {
+                bar(summary)
+            }
+            if !group.options.isEmpty {
+                DisclosureGroup("Options", isExpanded: member(group, of: $showsOptions)) {
+                    VStack { ForEach(group.options) { bar($0) } }
+                }
+            }
+        } else {
+            ForEach(group.options) { bar($0) }
+        }
+    }
+
+    private func bar(_ adjustment: EditAdjustment) -> some View {
+        EditorBarSlider(title: adjustment.title,
+                        value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
+                        range: adjustment.range, isOn: model.recipe.isEnabled(adjustment), onEditingChanged: editing)
     }
 
     /// Whether `group` is in `set`, as a binding for a disclosure group.
     private func member(_ group: EditAdjustment.Group, of set: Binding<Set<EditAdjustment.Group>>) -> Binding<Bool> {
         Binding(get: { set.wrappedValue.contains(group) },
                 set: { isIn in
-                    if isIn { set.wrappedValue.insert(group) } else { set.wrappedValue.remove(group) }
+                    withAnimation(.snappy) {
+                        if isIn { set.wrappedValue.insert(group) } else { set.wrappedValue.remove(group) }
+                    }
                 })
     }
 
-    /// A slider drag is one Undo step.
+    /// A drag is one Undo step.
     private func editing(_ started: Bool) {
         if started { model.beginChange() } else { model.endChange() }
     }
+}
 
-    @ViewBuilder
-    private var filters: some View {
-        FilterGrid(model: model)
-            .listRowSeparator(.visible)
-        if model.recipe.filter != .original {
-            SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
-                      onEditingChanged: editing)
-                .listRowSeparator(.visible)
+private extension EditAdjustment.Group {
+    /// Photos for Mac shows these groups' summary as a strip of previews.
+    var hasPreviewStrip: Bool { self == .light || self == .color || self == .blackAndWhite }
+}
+
+/// One panel of the Mac sidebar, as Photos for Mac draws it: its name in capitals with the
+/// panel's only fixed divider under it, then its tools, scrolling.
+private struct MacSidebarPanel<Content: View>: View {
+    let title: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading) {
+                Text(title)
+                    .textCase(.uppercase)
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Divider()
+            }
+            .padding([.horizontal, .top])
+            ScrollView {
+                VStack(alignment: .leading) { content }
+                    .padding()
+            }
         }
-    }
-
-    @ViewBuilder
-    private var crop: some View {
-        EditorAspectPickers(model: model)
-            .listRowSeparator(.visible)
-        SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
-                  format: { String(localized: "\(editorDisplayed($0, scale: 1))°") }, onEditingChanged: editing)
-            .listRowSeparator(.visible)
-        // Rotate and Flip are in the toolbar.
-        Button("Reset Crop and Straighten") { model.resetGeometry() }
-            .disabled(!model.hasGeometryChanges)
-            .listRowSeparator(.visible)
     }
 }
 
@@ -672,7 +719,7 @@ private struct MacAdjustGroupHeader: View {
                         .textCase(.uppercase)
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, mark)
-                        .padding(.vertical, mark / 2)
+                        .padding(.vertical, mark)
                         .overlay(Capsule().strokeBorder(.secondary))
                 }
                 .buttonStyle(.plain)
@@ -691,119 +738,291 @@ private struct MacAdjustGroupHeader: View {
     }
 }
 
+/// Photos for Mac's preview strip under the Light, Color and Black & White headers: the photo
+/// rendered at evenly spaced points across the group's range, side by side, as many as fit at
+/// the photo's own shape, with a thin white line at the value. A click or drag anywhere on it
+/// sets the value under the pointer. The previews are rendered off the main actor from the
+/// filter tiles' small picture, so the sidebar never waits for them.
+private struct MacPreviewStrip: View {
+    @Bindable var model: EditorModel
+    let adjustment: EditAdjustment
+    var onEditingChanged: (Bool) -> Void
+
+    @State private var width: CGFloat = 0
+    @State private var previews: [CGImage] = []
+    @State private var isDragging = false
+    @ScaledMetric(relativeTo: .body) private var control = Metrics.Editor.Scaled.control
+    @ScaledMetric(relativeTo: .body) private var mark = Metrics.Editor.Scaled.mark
+
+    private var range: ClosedRange<Double> { adjustment.range }
+    private var span: Double { range.upperBound - range.lowerBound }
+    private var value: Double { model.recipe[adjustment] }
+    private var isOn: Bool { model.recipe.isEnabled(adjustment) }
+
+    /// The photo's shape as shown (turned and cropped), width ÷ height.
+    private var aspect: CGFloat {
+        let canvas = model.canvasSize
+        let crop = model.recipe.crop ?? .full
+        let height = canvas.height * crop.height
+        return height > 0 ? canvas.width * crop.width / height : 1
+    }
+
+    /// As many previews as fit at the photo's shape, at the strip's height.
+    private var count: Int {
+        guard width > 0, aspect > 0 else { return 0 }
+        return max(1, Int((width / (control * aspect)).rounded()))
+    }
+
+    /// The middle of each preview's share of the range.
+    private var values: [Double] {
+        (0..<count).map { range.lowerBound + (Double($0) + 0.5) / Double(count) * span }
+    }
+
+    /// What the previews depend on: not the strip's own value, which only moves the line.
+    private struct RenderKey: Equatable {
+        var values: [Double]
+        var recipe: EditRecipe
+        var source: ObjectIdentifier?
+    }
+
+    private var renderKey: RenderKey {
+        var recipe = model.recipe
+        recipe[adjustment] = 0
+        return RenderKey(values: values, recipe: recipe, source: model.thumbnailSource.map(ObjectIdentifier.init))
+    }
+
+    private func position(_ value: Double) -> Double { span > 0 ? (value - range.lowerBound) / span : 0 }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: mark, style: .continuous)
+        let line = mark / 2
+        HStack(spacing: 0) {
+            ForEach(previews.indices, id: \.self) { index in
+                Color.clear
+                    .overlay {
+                        Image(decorative: previews[index], scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: control)
+        .background(.quinary)
+        .clipShape(shape)
+        .saturation(isOn ? 1 : 0)
+        .overlay(alignment: .leading) {
+            Rectangle()
+                .fill(.white)
+                .frame(width: line)
+                .shadow(radius: line)
+                .offset(x: min(max(position(value) * width - line / 2, 0), max(0, width - line)))
+        }
+        .contentShape(shape)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if !isDragging {
+                        isDragging = true
+                        onEditingChanged(true)
+                    }
+                    guard width > 0 else { return }
+                    var next = range.lowerBound + min(max(drag.location.x / width, 0), 1) * span
+                    // Snaps to neutral within half a tick of it, as the rulers do.
+                    if abs(next) < 1 / Metrics.Editor.Math.ticksPerUnit / 2 { next = 0 }
+                    model.recipe[adjustment] = next
+                }
+                .onEnded { _ in
+                    isDragging = false
+                    onEditingChanged(false)
+                }
+        )
+        .disabled(!isOn)
+        .task(id: renderKey) {
+            let images = await model.previews(of: adjustment, at: renderKey.values)
+            if !Task.isCancelled, !images.isEmpty { previews = images }
+        }
+        .accessibilityElement()
+        .accessibilityLabel(adjustment.title)
+        .accessibilityValue(EditorMacValue.text(value))
+        .accessibilityAdjustableAction { direction in
+            let step = 1 / Metrics.Editor.Math.ticksPerUnit
+            switch direction {
+            case .increment: model.recipe[adjustment] = value + step
+            case .decrement: model.recipe[adjustment] = value - step
+            @unknown default: break
+            }
+        }
+        .help("Click or drag to set \(adjustment.title)")
+    }
+}
+
+/// The filters as Photos for Mac lists its styles: the photo with each filter, its name beside
+/// it, the picked one outlined in white on a highlighted row; the picked filter's intensity above.
+private struct MacFilterList: View {
+    @Bindable var model: EditorModel
+    var onEditingChanged: (Bool) -> Void
+    @ScaledMetric(relativeTo: .body) private var control = Metrics.Editor.Scaled.control
+    @ScaledMetric(relativeTo: .body) private var mark = Metrics.Editor.Scaled.mark
+
+    var body: some View {
+        EditorBarSlider(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
+                        isOn: model.recipe.filter != .original, onEditingChanged: onEditingChanged)
+        VStack(spacing: 0) {
+            ForEach(EditFilter.allCases) { filter in
+                row(filter)
+            }
+        }
+    }
+
+    private func row(_ filter: EditFilter) -> some View {
+        let isSelected = model.recipe.filter == filter
+        return Button { model.selectFilter(filter) } label: {
+            HStack {
+                FilterTile(filter: filter, image: model.filterThumbnails[filter], isSelected: isSelected,
+                           side: control, isRounded: true, selection: .outlined)
+                    .accessibilityHidden(true)
+                Text(filter.title)
+                Spacer()
+            }
+            .padding(mark)
+            .background {
+                if isSelected {
+                    // Concentric with the tile's corners, the padding further out.
+                    RoundedRectangle(cornerRadius: 2 * mark + mark, style: .continuous)
+                        .fill(.quaternary)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+/// Crop's tools, in Photos for Mac's order and without dividers: Straighten as a bar (in degrees),
+/// Flip, then the aspect ratios as a list, each with an outline of its own shape, and the
+/// portrait / landscape switch beside their heading. (Rotate is in the toolbar.)
+private struct MacCropTools: View {
+    @Bindable var model: EditorModel
+    var onEditingChanged: (Bool) -> Void
+    @ScaledMetric(relativeTo: .body) private var mark = Metrics.Editor.Scaled.mark
+
+    var body: some View {
+        EditorBarSlider(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange,
+                        tickStep: 1, format: { String(localized: "\(editorDisplayed($0, scale: 1))°") },
+                        onEditingChanged: onEditingChanged)
+        Button { withAnimation(.snappy) { model.flip() } } label: {
+            Label("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, mark)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Flip the photo horizontally")
+        HStack {
+            Label("Aspect", systemImage: "aspectratio")
+            Spacer()
+            Picker("Orientation", selection: Binding(get: { model.recipe.cropPortrait }, set: { portrait in
+                withAnimation(.snappy) { model.setAspect(model.recipe.cropAspect, portrait: portrait) }
+            })) {
+                Image(systemName: "rectangle.portrait").accessibilityLabel("Portrait").tag(true)
+                Image(systemName: "rectangle").accessibilityLabel("Landscape").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .disabled(!model.recipe.cropAspect.hasOrientation)
+            .help("Portrait or landscape")
+        }
+        VStack(spacing: 0) {
+            ForEach(CropAspect.allCases) { aspect in
+                row(aspect)
+            }
+        }
+        Button("Reset Crop and Straighten") { withAnimation(.snappy) { model.resetGeometry() } }
+            .disabled(!model.hasGeometryChanges)
+    }
+
+    private func row(_ aspect: CropAspect) -> some View {
+        let isSelected = model.recipe.cropAspect == aspect
+        let portrait = model.recipe.cropPortrait
+        return Button { withAnimation(.snappy) { model.setAspect(aspect) } } label: {
+            HStack {
+                Image(systemName: "checkmark")
+                    .foregroundStyle(.tint)
+                    .opacity(isSelected ? 1 : 0)
+                CropAspectIcon(ratio: aspect.pixelRatio(canvas: model.canvasSize, portrait: portrait))
+                Text(aspect.title(portrait: portrait))
+                Spacer()
+            }
+            // Photos for Mac spaces the ratios as far apart as its other rows.
+            .padding(.vertical, mark)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+extension CropAspect {
+    /// The ratio as the list shows it: "4:3", or "3:4" in portrait.
+    func title(portrait: Bool) -> String {
+        guard portrait, hasOrientation else { return title }
+        let sides = title.split(separator: ":")
+        return sides.count == 2 ? "\(sides[1]):\(sides[0])" : title
+    }
+}
+
+/// An aspect ratio's icon: an outline of exactly that shape (SF Symbols only cover a few),
+/// fitted into the box of a symbol at the row's text size, so it grows with the text.
+/// Freeform's is dashed.
+private struct CropAspectIcon: View {
+    /// Width ÷ height; nil for freeform.
+    let ratio: Double?
+
+    var body: some View {
+        Image(systemName: "square")
+            .hidden()
+            .overlay {
+                GeometryReader { geometry in
+                    let box = geometry.size
+                    let shape = CGFloat(ratio ?? 1)
+                    let size = shape * box.height >= box.width
+                        ? CGSize(width: box.width, height: box.width / shape)
+                        : CGSize(width: box.height * shape, height: box.height)
+                    outline
+                        .frame(width: size.width, height: size.height)
+                        .position(x: box.width / 2, y: box.height / 2)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var outline: some View {
+        if ratio == nil {
+            Rectangle().strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [2, 2]))
+        } else {
+            Rectangle().strokeBorder(lineWidth: 1)
+        }
+    }
+}
+
 /// The video editor's Video tab in the Mac sidebar: the sound and the kept length (the trim
 /// bar is under the video).
 struct MacVideoSidebar: View {
     @Bindable var model: VideoEditorModel
 
     var body: some View {
-        List {
+        MacSidebarPanel(title: VideoEditorModel.Tab.video.title) {
             Toggle("Sound", isOn: Binding(get: { !model.isMuted }, set: { if $0 == model.isMuted { model.toggleMute() } }))
-                .listRowSeparator(.visible)
             LabeledContent("Length", value: ViewerFormat.duration(model.trim.length.rounded()))
                 .monospacedDigit()
-                .listRowSeparator(.visible)
         }
-        .listStyle(.plain)
         .disabled(model.state != .ready)
-    }
-}
-
-/// The filters as a grid of named tiles, as many to a row as fit.
-private struct FilterGrid: View {
-    @Bindable var model: EditorModel
-    @ScaledMetric(relativeTo: .body) private var control = Metrics.Editor.Scaled.control
-
-    var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 2 * control))]) {
-            ForEach(EditFilter.allCases) { filter in
-                VStack {
-                    FilterTile(filter: filter, image: model.filterThumbnails[filter],
-                               isSelected: model.recipe.filter == filter, isRounded: true, selection: .outlined)
-                    Text(filter.title)
-                        .font(.caption)
-                        .foregroundStyle(model.recipe.filter == filter ? .primary : .secondary)
-                }
-                .onTapGesture { model.selectFilter(filter) }
-            }
-        }
-    }
-}
-
-/// One slider of the Mac sidebar: its name and value over a standard slider (Auto Enhance,
-/// a filter's intensity, Straighten), a group's summary (the slider and its value on one
-/// line), or, under a group's Options, Photos for Mac's bar (`EditorBarSlider`). Values show
-/// as Photos for Mac shows them: −1.00…1.00 with two decimals.
-private struct SliderRow: View {
-    enum Style {
-        /// Name and value over a standard slider.
-        case standard
-        /// A group's summary, named by the group's line: the slider and its value.
-        case summary
-        /// A slider under a group's Options: Photos for Mac's bar.
-        case option
-    }
-
-    let title: String
-    var style = Style.standard
-    @Binding var value: Double
-    let range: ClosedRange<Double>
-    let neutral: Double
-    var format: (Double) -> String = EditorMacValue.text
-    /// Switched off (with its group, or Auto Enhance in the toolbar): dimmed, value kept.
-    var isOn = true
-    var onEditingChanged: (Bool) -> Void = { _ in }
-
-    var body: some View {
-        switch style {
-        case .standard:
-            VStack(alignment: .leading) {
-                HStack {
-                    Text(title)
-                        .foregroundStyle(isOn ? .primary : .secondary)
-                    Spacer()
-                    number
-                }
-                .font(.callout)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { value = neutral }
-                slider
-            }
-            .help("Double-click the name to reset")
-        case .summary:
-            HStack {
-                slider
-                number
-                    .font(.callout)
-                    .onTapGesture(count: 2) { value = neutral }
-            }
-            .help("Double-click the value to reset")
-        case .option:
-            EditorBarSlider(title: title, value: $value, range: range, neutral: neutral, format: format, isOn: isOn,
-                            onEditingChanged: onEditingChanged)
-        }
-    }
-
-    private var number: some View {
-        Text(format(value))
-            .monospacedDigit()
-            .foregroundStyle(.secondary)
-    }
-
-    /// The fill starts from the neutral value when it lies inside the range (−1…1 from 0);
-    /// otherwise from the low end, as a plain slider's does.
-    private var fillOrigin: Double? {
-        range.lowerBound < neutral && neutral < range.upperBound ? neutral : nil
-    }
-
-    private var slider: some View {
-        Slider(value: $value, in: range, neutralValue: fillOrigin) {
-            Text(title)
-        } onEditingChanged: { editing in
-            onEditingChanged(editing)
-        }
-        .labelsHidden()
-        .disabled(!isOn)
     }
 }
 
@@ -817,25 +1036,44 @@ nonisolated enum EditorMacValue {
     }
 }
 
-/// Photos for Mac's adjustment slider under a group's Options: one rounded bar on a subtle
-/// fill, the name inside it on the left and the value on the right, a thin marker at the
-/// neutral point and a lighter fill from there to the value. No knob: a drag anywhere on the
-/// bar moves the value by how far it goes, a double-click resets it, and VoiceOver adjusts it.
-/// Its height comes from the text it holds; nothing in it is a typed size.
+/// Photos for Mac's slider (Options, Straighten, strengths): a scale of ticks over one rounded
+/// bar, the name inside the bar on the left and the value on the right. No knob: a line in the
+/// accent colour stands at the value, with a lighter trail of the accent colour back to neutral
+/// (or, for a strength, from its low end). A drag that starts anywhere on the scale or the bar
+/// moves the value by how far it goes, and snaps to neutral within half a tick of it; a
+/// double-click resets it; VoiceOver adjusts it a tick at a time. The ticks are spread over the
+/// bar's width at `tickStep` apart (the iPhone rulers' ticks); the scale lights up under the
+/// pointer. Every size comes from the text it holds.
 struct EditorBarSlider: View {
     let title: String
     @Binding var value: Double
     let range: ClosedRange<Double>
-    var neutral: Double = 0
-    var format: (Double) -> String = EditorMacValue.text
-    var isOn = true
-    var onEditingChanged: (Bool) -> Void = { _ in }
+    var neutral: Double
+    /// The value between two ticks of the scale, and one VoiceOver step.
+    var tickStep: Double
+    var format: (Double) -> String
+    var isOn: Bool
+    var onEditingChanged: (Bool) -> Void
 
+    /// The bar's width.
     @State private var width: CGFloat = 0
     /// The value when the current drag began.
     @State private var dragStart: Double?
+    @State private var isHovered = false
     @ScaledMetric(relativeTo: .callout) private var mark = Metrics.Editor.Scaled.mark
-    @Environment(\.displayScale) private var displayScale
+
+    init(title: String, value: Binding<Double>, range: ClosedRange<Double>, neutral: Double = 0,
+         tickStep: Double = 1 / Metrics.Editor.Math.ticksPerUnit, format: @escaping (Double) -> String = EditorMacValue.text,
+         isOn: Bool = true, onEditingChanged: @escaping (Bool) -> Void = { _ in }) {
+        self.title = title
+        self._value = value
+        self.range = range
+        self.neutral = neutral
+        self.tickStep = tickStep
+        self.format = format
+        self.isOn = isOn
+        self.onEditingChanged = onEditingChanged
+    }
 
     private var span: Double { range.upperBound - range.lowerBound }
 
@@ -848,9 +1086,60 @@ struct EditorBarSlider: View {
         min(max(value, range.lowerBound), range.upperBound)
     }
 
+    /// Where the trail starts: neutral when it lies inside the range (−1…1 from 0), otherwise
+    /// the low end (a strength fills from 0).
+    private var origin: Double {
+        range.lowerBound < neutral && neutral < range.upperBound ? neutral : range.lowerBound
+    }
+
     var body: some View {
+        VStack(spacing: mark / 2) {
+            EditorBarScale(ticks: EditorTicks(range: range, step: tickStep), isLit: isOn && (isHovered || dragStart != nil))
+                .frame(height: 2 * mark)
+            bar
+        }
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { drag in
+                    if dragStart == nil {
+                        dragStart = value
+                        onEditingChanged(true)
+                    }
+                    guard let start = dragStart, width > 0 else { return }
+                    var next = clamped(start + drag.translation.width / width * span)
+                    if abs(next - neutral) < tickStep / 2 { next = neutral }
+                    value = next
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    onEditingChanged(false)
+                }
+        )
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            onEditingChanged(true)
+            value = neutral
+            onEditingChanged(false)
+        })
+        .disabled(!isOn)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue(format(value))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: value = clamped(value + tickStep)
+            case .decrement: value = clamped(value - tickStep)
+            @unknown default: break
+            }
+        }
+        .help("Drag to change; double-click to reset")
+    }
+
+    private var bar: some View {
         let shape = RoundedRectangle(cornerRadius: mark, style: .continuous)
-        HStack {
+        let line = mark / 2
+        return HStack {
             Text(title)
             Spacer()
             Text(format(value))
@@ -862,53 +1151,50 @@ struct EditorBarSlider: View {
         .padding(.vertical, mark)
         .background {
             GeometryReader { geometry in
-                let neutralX = position(neutral) * geometry.size.width
-                let valueX = position(value) * geometry.size.width
-                let hairline = 1 / displayScale
+                let width = geometry.size.width
+                let originX = position(origin) * width
+                let valueX = position(value) * width
                 ZStack(alignment: .leading) {
                     Rectangle().fill(.quaternary)
-                    Rectangle().fill(.tertiary)
-                        .frame(width: abs(valueX - neutralX))
-                        .offset(x: min(valueX, neutralX))
-                    Rectangle().fill(.secondary)
-                        .frame(width: hairline)
-                        .offset(x: neutralX - hairline / 2)
+                    Rectangle().fill(isOn ? AnyShapeStyle(.tint.tertiary) : AnyShapeStyle(.quaternary))
+                        .frame(width: abs(valueX - originX))
+                        .offset(x: min(valueX, originX))
+                    Rectangle().fill(isOn ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        .frame(width: line)
+                        .offset(x: min(max(valueX - line / 2, 0), max(0, width - line)))
                 }
             }
             .clipShape(shape)
         }
-        .contentShape(shape)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .gesture(
-            DragGesture()
-                .onChanged { drag in
-                    if dragStart == nil {
-                        dragStart = value
-                        onEditingChanged(true)
-                    }
-                    guard let start = dragStart, width > 0 else { return }
-                    value = clamped(start + drag.translation.width / width * span)
-                }
-                .onEnded { _ in
-                    dragStart = nil
-                    onEditingChanged(false)
-                }
-        )
-        .onTapGesture(count: 2) { value = neutral }
-        .disabled(!isOn)
-        .accessibilityElement()
-        .accessibilityLabel(title)
-        .accessibilityValue(format(value))
-        .accessibilityAdjustableAction { direction in
-            // A tick of the iPhone ruler per step.
-            let step = 1 / Metrics.Editor.Math.ticksPerUnit
-            switch direction {
-            case .increment: value = clamped(value + step)
-            case .decrement: value = clamped(value - step)
-            @unknown default: break
+    }
+}
+
+/// The scale over a bar slider: the ticks spread over its width, standing on its bottom edge.
+/// Where they would crowd closer than a mark (Straighten's degrees in a narrow sidebar), only
+/// the long ones are drawn.
+private struct EditorBarScale: View {
+    let ticks: EditorTicks
+    var isLit: Bool
+    @ScaledMetric(relativeTo: .callout) private var mark = Metrics.Editor.Scaled.mark
+
+    var body: some View {
+        Canvas { context, size in
+            let range = ticks.range
+            let span = range.upperBound - range.lowerBound
+            guard span > 0, let indices = ticks.indices else { return }
+            let pitch = size.width * ticks.step / span
+            for index in indices {
+                let major = ticks.isMajor(index)
+                if !major, pitch < mark { continue }
+                let x = (ticks.value(at: index) - range.lowerBound) / span * size.width
+                let position = min(max(x, 0.5), size.width - 0.5)
+                let rect = EditorTicks.rect(at: position, length: major ? size.height : size.height / 2,
+                                            depth: size.height, axis: .horizontal)
+                context.fill(Path(rect), with: .style(EditorTicks.style(major: major, isLit: isLit)))
             }
         }
-        .help("Drag to change; double-click to reset")
+        .accessibilityHidden(true)
     }
 }
 #endif
