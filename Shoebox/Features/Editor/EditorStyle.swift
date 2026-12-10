@@ -64,8 +64,8 @@ struct EditorMetrics: DynamicProperty {
     static func ruler(tick: CGFloat) -> CGFloat { 2 * tick }
 }
 
-/// Photos' small yellow "RESET", shown once the crop, straighten, rotation or aspect has
-/// changed, just inside the top of the crop box.
+/// Photos' small yellow "RESET" in a rounded rectangle, shown once the crop, straighten,
+/// rotation or aspect has changed, at the top of the crop area.
 struct EditorResetPill: View {
     let action: () -> Void
 
@@ -73,7 +73,7 @@ struct EditorResetPill: View {
         Button("Reset", action: action)
             .textCase(.uppercase)
             .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .buttonBorderShape(.roundedRectangle)
             .controlSize(.small)
             .tint(.yellow)
             .foregroundStyle(.black)
