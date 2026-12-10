@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Undo and Redo of the editors: on iPhone and iPad a glass capsule beside the ×
-/// button, as in Photos; on the Mac a pair of toolbar buttons. ⌘Z and ⇧⌘Z work
-/// with a Mac or iPad keyboard.
+#if os(macOS)
+/// Undo and Redo of the Mac editors: a pair of toolbar buttons, with ⌘Z and ⇧⌘Z. (On
+/// iPhone and iPad they are items of `EditorToolbar`.)
 struct EditorUndoControls: View {
     let canUndo: Bool
     let canRedo: Bool
@@ -10,16 +10,6 @@ struct EditorUndoControls: View {
     let redo: () -> Void
 
     var body: some View {
-        #if os(iOS)
-        HStack(spacing: 0) {
-            button("Undo", systemImage: "arrow.uturn.backward", enabled: canUndo, action: undo)
-                .keyboardShortcut("z", modifiers: .command)
-            button("Redo", systemImage: "arrow.uturn.forward", enabled: canRedo, action: redo)
-                .keyboardShortcut("z", modifiers: [.command, .shift])
-        }
-        .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: Capsule())
-        #else
         ControlGroup {
             Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
                 .disabled(!canUndo)
@@ -32,20 +22,6 @@ struct EditorUndoControls: View {
         }
         .labelStyle(.iconOnly)
         .fixedSize()
-        #endif
     }
-
-    #if os(iOS)
-    private func button(_ title: LocalizedStringKey, systemImage: String, enabled: Bool,
-                        action: @escaping () -> Void) -> some View {
-        Button(title, systemImage: systemImage, action: action)
-            .labelStyle(.iconOnly)
-            .font(.system(size: 19, weight: .medium))
-            .frame(width: 48, height: 48)
-            .contentShape(Rectangle())
-            .foregroundStyle(enabled ? AnyShapeStyle(.primary) : AnyShapeStyle(.tertiary))
-            .buttonStyle(.plain)
-            .disabled(!enabled)
-    }
-    #endif
 }
+#endif

@@ -81,8 +81,8 @@ final class EditorModel {
     var mode: Mode = .adjust {
         didSet {
             guard mode != oldValue else { return }
+            if mode != .crop { cropAnchor = nil }
             if mode == .filters { refreshFilterThumbnails() }
-            scheduleRender()
         }
     }
 
@@ -90,7 +90,12 @@ final class EditorModel {
         didSet {
             guard recipe != oldValue else { return }
             if !isRestoringHistory { history.didChange(from: oldValue, to: recipe) }
-            scheduleRender()
+            if Self.canvasRecipe(recipe) == Self.canvasRecipe(oldValue), preview != nil, renderTask == nil {
+                // Only the crop changed: the canvas stays, shown with the new crop at once.
+                previewCrop = recipe.crop ?? .full
+            } else {
+                scheduleRender()
+            }
             onRecipeChange?(oldValue, recipe)
         }
     }
@@ -104,14 +109,23 @@ final class EditorModel {
     var selectedTool: EditorTool = .auto
     /// Press and hold on the photo: show the original.
     var showsOriginal = false
+    /// A crop handle is being dragged: the page turns plain white or black and the
+    /// picture outside the box shows through, as in Photos.
+    var isDraggingCrop = false
+    /// In Crop the canvas fits the crop box to the room it has. While a handle is dragged,
+    /// and for a moment after, it stays fitted to the crop the drag began with (the picture
+    /// holds still under the moving box); then it zooms to fit the new crop, as Photos does.
+    var cropAnchor: EditCropRect?
 
     private(set) var state = LoadState.loading
     /// The unedited photo at preview size, orientation applied.
     private(set) var original: CGImage?
-    /// The recipe applied to `original`; in Crop mode without the crop rectangle.
+    /// The recipe applied to `original` without the crop rectangle (the whole canvas).
+    /// Every mode shows this one image: outside Crop scaled and clipped to `previewCrop`,
+    /// so going into and out of Crop is one continuous zoom.
     private(set) var preview: CGImage?
-    /// Whether `preview` is the uncropped canvas (true in Crop mode).
-    private(set) var previewIsCanvas = false
+    /// The crop of the recipe `preview` was rendered with (so the two always agree).
+    private(set) var previewCrop = EditCropRect.full
     private(set) var filterThumbnails: [EditFilter: CGImage] = [:]
     private(set) var isComputingAuto = false
 
@@ -347,8 +361,20 @@ final class EditorModel {
 
     // MARK: Rendering
 
-    var displayedImage: CGImage? {
-        showsOriginal ? original : (preview ?? original)
+    /// The image on screen and the crop it is shown with: the original (uncropped) while
+    /// the photo is held, otherwise the rendered canvas.
+    var displayed: (image: CGImage, crop: EditCropRect)? {
+        if !showsOriginal, let preview { return (preview, previewCrop) }
+        return original.map { ($0, .full) }
+    }
+
+    /// The parts of the recipe the canvas image depends on (not the crop rectangle).
+    private static func canvasRecipe(_ recipe: EditRecipe) -> EditRecipe {
+        var canvas = recipe
+        canvas.crop = nil
+        canvas.cropAspect = .freeform
+        canvas.cropPortrait = false
+        return canvas
     }
 
     private func scheduleRender() {
@@ -358,11 +384,10 @@ final class EditorModel {
             while needsRender, let original {
                 needsRender = false
                 let recipe = recipe
-                let canvas = mode == .crop
-                let image = await Self.render(original, recipe: recipe, includeCrop: !canvas)
+                let image = await Self.render(original, recipe: recipe, includeCrop: false)
                 if let image {
                     preview = image
-                    previewIsCanvas = canvas
+                    previewCrop = recipe.crop ?? .full
                 }
             }
             renderTask = nil

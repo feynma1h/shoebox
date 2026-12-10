@@ -10,9 +10,19 @@ struct FilmstripView: View {
     @State private var position: Double = 0
     @State private var dragStart: Double?
 
+    #if os(iOS)
+    /// Photos on iOS 27: 20 × 30 pt cells, 3 pt apart; the current one is square and
+    /// stands 13 pt clear of its neighbours.
+    static let cellSize = CGSize(width: 20, height: ViewerChromeLayout.filmstripHeight)
+    static let currentWidth: CGFloat = 30
+    private static let spacing: CGFloat = 3
+    private static let currentGap: CGFloat = 15
+    #else
     static let cellSize = CGSize(width: 30, height: 42)
+    static let currentWidth: CGFloat = 30
     private static let spacing: CGFloat = 2
     private static let currentGap: CGFloat = 8
+    #endif
     private var step: CGFloat { Self.cellSize.width + Self.spacing }
 
     var body: some View {
@@ -106,7 +116,8 @@ private struct FilmstripCell: View {
                     .scaledToFill()
             }
         }
-        .frame(width: FilmstripView.cellSize.width, height: FilmstripView.cellSize.height)
+        .frame(width: isCurrent ? FilmstripView.currentWidth : FilmstripView.cellSize.width,
+               height: FilmstripView.cellSize.height)
         .clipShape(RoundedRectangle(cornerRadius: isCurrent ? 4 : 2))
         .overlay(alignment: .bottomLeading) {
             if item.kind == .video {

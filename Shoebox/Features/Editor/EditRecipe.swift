@@ -125,14 +125,15 @@ nonisolated enum EditFilter: String, Codable, CaseIterable, Sendable, Identifiab
     }
 }
 
-/// Aspect ratio presets of the Crop tool. Ratios are given landscape (≥ 1);
-/// `EditRecipe.cropPortrait` turns them upright.
+/// Aspect ratio presets of the Crop tool, in Photos' order. Ratios are given landscape
+/// (≥ 1); `EditRecipe.cropPortrait` turns them upright.
 nonisolated enum CropAspect: String, Codable, CaseIterable, Sendable, Identifiable {
-    case freeform
     case original
+    case freeform
     case square
     case wide16x9
-    case ratio10x8
+    /// Stored under its earlier name, so recipes saved with it still load.
+    case ratio5x4 = "ratio10x8"
     case ratio7x5
     case ratio4x3
     case ratio5x3
@@ -146,7 +147,7 @@ nonisolated enum CropAspect: String, Codable, CaseIterable, Sendable, Identifiab
         case .original: "Original"
         case .square: "Square"
         case .wide16x9: "16:9"
-        case .ratio10x8: "10:8"
+        case .ratio5x4: "5:4"
         case .ratio7x5: "7:5"
         case .ratio4x3: "4:3"
         case .ratio5x3: "5:3"
@@ -167,7 +168,7 @@ nonisolated enum CropAspect: String, Codable, CaseIterable, Sendable, Identifiab
             return canvas.width / canvas.height
         case .square: return 1
         case .wide16x9: landscape = 16.0 / 9
-        case .ratio10x8: landscape = 10.0 / 8
+        case .ratio5x4: landscape = 5.0 / 4
         case .ratio7x5: landscape = 7.0 / 5
         case .ratio4x3: landscape = 4.0 / 3
         case .ratio5x3: landscape = 5.0 / 3

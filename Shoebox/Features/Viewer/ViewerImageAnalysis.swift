@@ -73,21 +73,17 @@ nonisolated enum ViewerImageAnalysisRules {
         chromeVisible && !infoShown && !isDismissing
     }
 
-    /// Height of the iOS viewer's bottom chrome above the safe area: the glass button row
-    /// (48 pt plus 10 above, 4 below) and the filmstrip over it (42 pt, 12 apart), with a
-    /// little air. The video controls add `videoTransportHeight` above that.
-    static let bottomChromeHeight: CGFloat = 4 + 48 + 10 + 42 + 12
-    static let videoTransportHeight: CGFloat = 44 + 12
-    /// The top bar (back button and date pill) below the safe area.
-    static let topChromeHeight: CGFloat = 44
+    /// Clear space kept between the Live Text button and the viewer's controls.
+    static let liveTextAir: CGFloat = 6
 
     /// How far from each edge of the (full-screen) media view the Live Text button must
-    /// stay to keep clear of the viewer's bars.
-    static func liveTextClearance(safeArea: Insets, hasVideoTransport: Bool) -> Insets {
-        Insets(top: safeArea.top + topChromeHeight,
-               leading: safeArea.leading + 12,
-               bottom: safeArea.bottom + bottomChromeHeight + (hasVideoTransport ? videoTransportHeight : 0),
-               trailing: safeArea.trailing + 12)
+    /// stay to keep clear of the viewer's bands, filmstrip and video controls.
+    static func liveTextClearance(layout: ViewerChromeLayout, hasVideoTransport: Bool) -> Insets {
+        let lowestFreeY = hasVideoTransport ? layout.videoControlsMinY : layout.filmstripMinY
+        return Insets(top: layout.topBandHeight,
+                      leading: layout.safeArea.leading + 12,
+                      bottom: layout.size.height - lowestFreeY + liveTextAir,
+                      trailing: layout.safeArea.trailing + 12)
     }
 
     /// VisionKit measures `supplementaryInterfaceContentInsets` from the edges of the

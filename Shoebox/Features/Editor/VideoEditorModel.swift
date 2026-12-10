@@ -75,11 +75,21 @@ final class VideoEditorModel {
     private(set) var isScrubbing = false
     /// Where the preview stands, in seconds of the file.
     private(set) var currentTime: Double = 0
+    /// The time of the frame the editor has (see `refreshFrame`).
+    private(set) var frameTime: Double?
+
+    /// Whether the stage shows the edited frame rather than the player: in Adjust,
+    /// Filters and Crop while paused, once the frame at the playhead is in.
+    var showsFrame: Bool {
+        guard tab != .video, !isPlaying, !isScrubbing, let frameTime else { return false }
+        return abs(frameTime - currentTime) < 0.001
+    }
 
     var tab: Tab = .video {
         didSet {
             guard tab != oldValue else { return }
-            if let mode = tab.editorMode { editor.mode = mode }
+            // The Video tab keeps the frame (hidden under the player) out of Crop's layout.
+            editor.mode = tab.editorMode ?? .adjust
             if tab != .video {
                 pause()
                 refreshFrame()
@@ -93,7 +103,6 @@ final class VideoEditorModel {
     @ObservationIgnored private var endObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var compositionTask: Task<Void, Never>?
     @ObservationIgnored private var frameTask: Task<Void, Never>?
-    @ObservationIgnored private var frameTime: Double?
 
     static let frameCount = 12
 

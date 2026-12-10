@@ -76,12 +76,15 @@ struct ViewerImageAnalysisTests {
     }
 
     @Test func clearanceKeepsButtonAboveBars() {
-        let safe = Rules.Insets(top: 62, leading: 0, bottom: 34, trailing: 0)
-        let photo = Rules.liveTextClearance(safeArea: safe, hasVideoTransport: false)
-        let video = Rules.liveTextClearance(safeArea: safe, hasVideoTransport: true)
-        #expect(photo.top == 62 + Rules.topChromeHeight)
-        #expect(photo.bottom == 34 + Rules.bottomChromeHeight)
-        #expect(video.bottom == photo.bottom + Rules.videoTransportHeight)
+        let layout = ViewerChromeLayout(size: CGSize(width: 402, height: 874),
+                                        safeArea: .init(top: 62, leading: 0, bottom: 34, trailing: 0),
+                                        actionsOnTop: false)
+        let photo = Rules.liveTextClearance(layout: layout, hasVideoTransport: false)
+        let video = Rules.liveTextClearance(layout: layout, hasVideoTransport: true)
+        #expect(photo.top == 116)
+        // Clear of the filmstrip (750–780 pt), and of the video controls (682–730 pt) above it.
+        #expect(photo.bottom == 874 - 750 + Rules.liveTextAir)
+        #expect(video.bottom == 874 - 682 + Rules.liveTextAir)
         #expect(photo.leading == 12 && photo.trailing == 12)
     }
 

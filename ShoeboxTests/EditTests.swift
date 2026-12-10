@@ -1,6 +1,7 @@
 import CoreGraphics
 import CoreImage
 import Foundation
+import SwiftUI
 import Testing
 @testable import Shoebox
 
@@ -741,5 +742,274 @@ struct VideoEditorModelTests {
         #expect(model.editor.mode == .crop)
         model.tab = .filters
         #expect(model.editor.mode == .filters)
+    }
+}
+
+/// The editor shows one uncropped image in every mode, scaled and clipped to the crop
+/// outside Crop, so changing mode only moves it.
+@MainActor
+struct EditorCanvasLayoutTests {
+    private let container = CGRect(x: 0, y: 0, width: 400, height: 600)
+
+    @Test func outsideCropTheCropFillsTheAreaAndTheImageLinesUpWithIt() {
+        let crop = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: crop,
+                                        in: container, insets: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0))
+        // The crop is 400 × 150 pixels: 400 points wide, centred.
+        #expect(layout.cropRect == CGRect(x: 0, y: 225, width: 400, height: 150))
+        #expect(layout.visibleRect == layout.cropRect)
+        #expect(layout.imageRect == CGRect(x: -200, y: -75, width: 800, height: 600))
+    }
+
+    /// While a handle is dragged the image stays fitted to the crop the drag began with,
+    /// the box follows the new crop, and all of the image shows.
+    @Test func whileDraggingTheImageHoldsStillAndShowsWhole() {
+        let start = EditCropRect(x: 0.25, y: 0.5, width: 0.5, height: 0.25)
+        let dragged = EditCropRect(x: 0.25, y: 0.5, width: 0.25, height: 0.25)
+        let insets = EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+        let atStart = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: start,
+                                         in: container, insets: insets)
+        let layout = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: dragged, fitting: start,
+                                        revealsWhole: true, in: container, insets: insets)
+        #expect(layout.imageRect == atStart.imageRect)
+        #expect(layout.cropRect == CGRect(x: 0, y: 225, width: 200, height: 150))
+        #expect(layout.visibleRect == layout.imageRect)
+        // Settled: the smaller crop is zoomed to fill the area.
+        let settled = EditorCanvasLayout(imageSize: CGSize(width: 800, height: 600), crop: dragged,
+                                         in: container, insets: insets)
+        #expect(settled.cropRect == CGRect(x: 0, y: 150, width: 400, height: 300))
+    }
+
+    /// Starting a drag anchors the canvas to the current crop: nothing moves, the rest
+    /// of the image only becomes visible.
+    @Test func startingADragDoesNotMoveTheCanvas() {
+        let crop = EditCropRect(x: 0.1, y: 0.2, width: 0.6, height: 0.5)
+        let insets = EdgeInsets(top: 72, leading: 28, bottom: 24, trailing: 28)
+        let rest = EditorCanvasLayout(imageSize: CGSize(width: 4000, height: 3000), crop: crop,
+                                      in: container, insets: insets)
+        let anchored = EditorCanvasLayout(imageSize: CGSize(width: 4000, height: 3000), crop: crop, fitting: crop,
+                                          revealsWhole: true, in: container, insets: insets)
+        #expect(anchored.imageRect == rest.imageRect)
+        #expect(abs(anchored.cropRect.minX - rest.cropRect.minX) < 1e-9)
+        #expect(abs(anchored.cropRect.width - rest.cropRect.width) < 1e-9)
+        #expect(anchored.visibleRect == rest.imageRect)
+        #expect(rest.visibleRect == rest.cropRect)
+    }
+
+    @Test func aDragStaysInsideTheArea() {
+        // The image is twice the area's width, so only its middle half is in the area.
+        let bounds = EditorCanvasLayout.unitBounds(of: CGRect(x: -100, y: 0, width: 400, height: 300),
+                                                   in: CGRect(x: 0, y: 0, width: 200, height: 300))
+        #expect(bounds == EditCropRect(x: 0.25, y: 0, width: 0.5, height: 1))
+        let start = EditCropRect(x: 0.3, y: 0.2, width: 0.4, height: 0.6)
+        let out = CropOverlay.clamp(CGSize(width: 0.5, height: 0), of: start, handle: .trailing, to: bounds)
+        #expect(abs(out.width - 0.05) < 1e-9)
+        let moved = CropOverlay.clamp(CGSize(width: -0.5, height: 0.5), of: start, handle: .move, to: bounds)
+        #expect(abs(moved.width + 0.05) < 1e-9 && abs(moved.height - 0.2) < 1e-9)
+    }
+
+    @Test func changingOnlyTheCropKeepsTheCanvasAndShowsTheNewCrop() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        await model.load(frame: TestImage.quadrant())
+        while model.preview == nil { try await Task.sleep(for: .milliseconds(10)) }
+        let canvas = model.preview
+        model.recipe.crop = EditCropRect(x: 0, y: 0, width: 0.5, height: 0.5)
+        #expect(model.preview === canvas)
+        #expect(model.displayed?.crop == EditCropRect(x: 0, y: 0, width: 0.5, height: 0.5))
+        model.mode = .crop
+        #expect(model.preview === canvas)
+    }
+}
+
+/// The iPhone filter strip's metrics, as measured in Photos.
+@MainActor
+struct FilterStripLayoutTests {
+    @Test func tilesMatchPhotos() {
+        #expect(FilterStrip.tile == 52)
+        #expect(FilterTile.rim == 3)
+    }
+
+    @Test func stripLeavesRoomForThePickedTilesRimAndShadow() {
+        // A shadow fades out over about twice its radius.
+        let raised = FilterStrip.tile + 2 * (FilterTile.rim + 2 * FilterTile.shadowRadius)
+        #expect(FilterStrip.height >= raised)
+        #expect(FilterStrip.overhang >= EditorOriginalDot.reach)
+    }
+
+    /// Photos' widths out from the middle: 52, 52, 44, 36 pt, about 2 pt apart after the first.
+    @Test func tilesNarrowAwayFromTheMiddle() {
+        let pitch = 52.0
+        let widths = (0...3).map { EditorStripTaper.place(distance: Double($0)).scale * pitch }
+        #expect(widths.map { $0.rounded() } == [52, 52, 44, 36])
+        // Edge to edge between neighbours, as drawn.
+        func edges(_ k: Int) -> (near: Double, far: Double) {
+            let place = EditorStripTaper.place(distance: Double(k))
+            return (place.distance * pitch - place.scale * pitch / 2, place.distance * pitch + place.scale * pitch / 2)
+        }
+        #expect(abs(edges(1).near - edges(0).far) < 0.01)
+        for k in 2...3 {
+            let gap = edges(k).near - edges(k - 1).far
+            #expect(gap > 1 && gap < 2.5)
+        }
+    }
+
+    @Test func taperIsSymmetricAndKeepsTilesInOrder() {
+        var previous = -Double.infinity
+        for step in stride(from: -8.0, through: 8.0, by: 0.25) {
+            let place = EditorStripTaper.place(distance: step)
+            let mirror = EditorStripTaper.place(distance: -step)
+            #expect(abs(place.distance + mirror.distance) < 1e-9)
+            #expect(place.scale == mirror.scale && place.opacity == mirror.opacity)
+            #expect(place.distance > previous)
+            previous = place.distance
+        }
+        #expect(EditorStripTaper.place(distance: 0) == .init(distance: 0, scale: 1, opacity: 1))
+        #expect(EditorStripTaper.place(distance: 6).opacity == 0)
+    }
+}
+
+/// The crop box's marks sit just outside the box, so they never cover the picture.
+struct CropMarksTests {
+    @Test(arguments: [
+        CGRect(x: 40, y: 60, width: 300, height: 200),
+        CGRect(x: 0, y: 0, width: 50, height: 30),
+        CGRect(x: 10, y: 10, width: 12, height: 400),
+    ])
+    func marksLieOutsideTheBoxAndTouchIt(box: CGRect) {
+        let path = CropMarks(rect: box).path(in: .zero)
+        let bounds = path.boundingRect
+        // They touch the box all round, and reach out exactly their thickness.
+        let t = CropMarks.thickness
+        #expect(bounds == box.insetBy(dx: -t, dy: -t))
+        // No point of the box's inside is covered, sampled on a grid including its edges.
+        var covered = 0
+        for i in 0...20 {
+            for j in 0...20 {
+                let point = CGPoint(x: box.minX + 0.01 + (box.width - 0.02) * CGFloat(i) / 20,
+                                    y: box.minY + 0.01 + (box.height - 0.02) * CGFloat(j) / 20)
+                if path.contains(point) { covered += 1 }
+            }
+        }
+        #expect(covered == 0)
+        // Just outside each corner and each side's middle there is a mark.
+        for point in [CGPoint(x: box.minX - 1, y: box.minY - 1), CGPoint(x: box.maxX + 1, y: box.maxY + 1),
+                      CGPoint(x: box.minX - 1, y: box.minY + 1), CGPoint(x: box.maxX - 1, y: box.minY - 1)] {
+            #expect(path.contains(point))
+        }
+    }
+
+    @Test func aLargeBoxHasTwentyPointCornersAndMidEdgeMarks() {
+        let box = CGRect(x: 100, y: 100, width: 400, height: 300)
+        let path = CropMarks(rect: box).path(in: .zero)
+        // Corner arm: 20 pt from the outer corner, not beyond.
+        #expect(path.contains(CGPoint(x: box.minX - 3 + 19.5, y: box.minY - 1)))
+        #expect(!path.contains(CGPoint(x: box.minX - 3 + 20.5, y: box.minY - 1)))
+        // Middle of the top and left sides.
+        #expect(path.contains(CGPoint(x: box.midX + 12, y: box.minY - 1)))
+        #expect(!path.contains(CGPoint(x: box.midX + 13, y: box.minY - 1)))
+        #expect(path.contains(CGPoint(x: box.minX - 1, y: box.midY)))
+        // Nothing between the corner and the middle.
+        #expect(!path.contains(CGPoint(x: box.minX + 100, y: box.minY - 1)))
+    }
+}
+
+#if os(iOS)
+/// The iPad side layout against Photos on iOS 27 (iPad Pro 11", 834 × 1210 pt portrait,
+/// 1210 × 834 landscape), measured from screenshots.
+@MainActor
+struct EditorSideLayoutTests {
+    private let portrait = CGRect(x: 0, y: 0, width: 834, height: 1210)
+    private let landscape = CGRect(x: 0, y: 0, width: 1210, height: 834)
+
+    @Test func sideLayoutOnlyAtFullWidthWithRegularSizeClass() {
+        // Photos keeps the bottom controls in windows 758 pt wide and narrower.
+        #expect(!EditorLayout.usesSideLayout(width: 512, sizeClass: .regular))
+        #expect(!EditorLayout.usesSideLayout(width: 758, sizeClass: .regular))
+        #expect(EditorLayout.usesSideLayout(width: 834, sizeClass: .regular))
+        #expect(EditorLayout.usesSideLayout(width: 1210, sizeClass: .regular))
+        #expect(!EditorLayout.usesSideLayout(width: 1210, sizeClass: .compact))
+        #expect(!EditorLayout.usesSideLayout(width: 1210, sizeClass: nil))
+    }
+
+    private func layout(_ size: CGSize, crop: EditCropRect = .full, cropping: Bool, in container: CGRect,
+                        expanded: Bool = false) -> EditorCanvasLayout {
+        EditorCanvasLayout(imageSize: size, crop: crop, revealsWhole: cropping, in: container,
+                           insets: cropping ? EditorLayout.sideCropInsets : EditorLayout.sideInsets(expanded: expanded))
+    }
+
+    @Test func aPortraitVideoSitsWherePhotosPutsIt() {
+        // Photos: x 165 … 667, y 157 … 1052 for a 9:16 video in Video, Adjust and Filters.
+        let rect = layout(CGSize(width: 1080, height: 1920), cropping: false, in: portrait).cropRect
+        #expect(abs(rect.minX - 165) <= 2 && abs(rect.maxX - 667) <= 2)
+        #expect(abs(rect.minY - 157) <= 2 && abs(rect.maxY - 1052) <= 2)
+    }
+
+    @Test func thePictureIsCentredOnTheScreenNotBesideTheRail() {
+        for container in [portrait, landscape] {
+            for size in [CGSize(width: 1080, height: 1920), CGSize(width: 3000, height: 2000), CGSize(width: 1000, height: 1000)] {
+                for cropping in [false, true] {
+                    let rect = layout(size, cropping: cropping, in: container).cropRect
+                    #expect(abs(rect.midX - container.midX) < 0.5)
+                }
+                // Outside Crop also vertically (Crop leaves more room below, for the aspect row).
+                #expect(abs(layout(size, cropping: false, in: container).cropRect.midY - container.midY) < 0.5)
+            }
+        }
+    }
+
+    @Test func cropShowsThePictureLargerAsPhotosDoes() {
+        // Photos, Crop, 3:2 photo: x 140 … 694 portrait; x 142 … 1067, y 95 … 708 landscape.
+        let size = CGSize(width: 3000, height: 2000)
+        let portraitCrop = layout(size, cropping: true, in: portrait).imageRect
+        #expect(abs(portraitCrop.minX - 140) <= 3 && abs(portraitCrop.maxX - 694) <= 3)
+        let landscapeCrop = layout(size, cropping: true, in: landscape).imageRect
+        #expect(abs(landscapeCrop.minX - 142) <= 10 && abs(landscapeCrop.maxX - 1067) <= 10)
+        #expect(abs(landscapeCrop.minY - 95) <= 3 && abs(landscapeCrop.maxY - 708) <= 3)
+        for container in [portrait, landscape] {
+            let normal = layout(size, cropping: false, in: container).cropRect
+            let crop = layout(size, cropping: true, in: container).imageRect
+            #expect(crop.width > normal.width && crop.height > normal.height)
+        }
+    }
+
+    @Test func expandingTakesThePictureEdgeToEdgeAsPhotosDoes() {
+        // Photos, full-width iPad, expanded 9:16 video: the whole height, x 77 … 756.
+        let size = CGSize(width: 1080, height: 1920)
+        let normal = layout(size, cropping: false, in: portrait).cropRect
+        let expanded = layout(size, cropping: false, in: portrait, expanded: true).cropRect
+        #expect(expanded.height > normal.height && expanded.width > normal.width)
+        #expect(expanded.minY == 0 && expanded.maxY == portrait.maxY)
+        #expect(abs(expanded.minX - 77) <= 2 && abs(expanded.maxX - 756) <= 2)
+    }
+
+    @Test func narrowIPadWindowsGetThePhoneTopBar() {
+        // Photos: iPhone bar at 371 and 512 pt, iPad bar (title, expand) from 614 pt.
+        #expect(!EditorLayout.usesPadTopBar(width: 512, isPad: true))
+        #expect(EditorLayout.usesPadTopBar(width: 614, isPad: true))
+        #expect(!EditorLayout.usesPadTopBar(width: 834, isPad: false))
+    }
+
+    @Test func padBottomLayoutPlacesThePictureLikeThePhoneLayoutAndExpandsToTheEdges() {
+        let safe = EdgeInsets(top: 74, leading: 0, bottom: 20, trailing: 0)
+        let insets = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: false)
+        #expect(insets.normal == EdgeInsets(top: 74, leading: 0, bottom: 233, trailing: 0))
+        #expect(insets.crop == EdgeInsets(top: 146, leading: 28, bottom: 233, trailing: 28))
+        let expanded = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: true)
+        #expect(expanded.normal == EdgeInsets())
+        #expect(expanded.crop == insets.crop)
+    }
+}
+#endif
+
+/// Crop's aspect ratios in Photos' order and names.
+struct CropAspectOrderTests {
+    @Test func aspectsFollowPhotos() throws {
+        #expect(CropAspect.allCases.map(\.title)
+                == ["Original", "Freeform", "Square", "16:9", "5:4", "7:5", "4:3", "5:3", "3:2"])
+        // Recipes saved with the earlier 10:8 name still load as 5:4.
+        let decoded = try JSONDecoder().decode(CropAspect.self, from: Data(#""ratio10x8""#.utf8))
+        #expect(decoded == .ratio5x4)
     }
 }

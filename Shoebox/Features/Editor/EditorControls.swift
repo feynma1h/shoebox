@@ -2,48 +2,46 @@ import SwiftUI
 
 // MARK: - Ruler
 
-/// Photos' value ruler: tick marks that slide under a fixed centre line.
+/// Photos' value ruler: tick marks that slide under a fixed centre line. Horizontal under
+/// the iPhone controls; vertical at the screen's edge in the iPad side layout, where (as in
+/// Photos) higher values lie above the centre line, so the ticks follow the finger and a
+/// drag downwards raises the value.
 struct EditorRuler: View {
+    enum Axis { case horizontal, vertical }
+
     @Environment(\.colorScheme) private var colorScheme
     private var ink: Color { EditorStyle.ink(colorScheme) }
     @Binding var value: Double
     var range: ClosedRange<Double>
     /// Points of drag per unit of value.
     var pointsPerUnit: CGFloat
-    /// Value between two ticks; every fifth tick is long.
+    /// Value between two ticks; every fifth tick is long (every tenth on the vertical ruler).
     var tickStep: Double
     /// Where the ruler snaps and shows its dot (0 for sliders, also 0 for straighten).
     var neutral: Double = 0
+    var axis = Axis.horizontal
+    /// The vertical ruler's centre line is yellow while its tool is in use, grey otherwise.
+    var isActive = true
     /// True when a drag starts, false when it ends (one Undo step per drag).
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     @State private var dragStart: Double?
     @State private var snaps = 0
 
+    /// Width of the vertical ruler: the centre line's length.
+    static let verticalWidth: CGFloat = 28
+
     var body: some View {
-        Canvas { context, size in
-            let center = size.width / 2
-            let first = (range.lowerBound / tickStep).rounded(.up)
-            let last = (range.upperBound / tickStep).rounded(.down)
-            guard first <= last else { return }
-            for index in Int(first)...Int(last) {
-                let tick = Double(index) * tickStep
-                let x = center + CGFloat(tick - value) * pointsPerUnit
-                guard x > -2, x < size.width + 2 else { continue }
-                let major = index % 5 == 0
-                let height: CGFloat = major ? 16 : 9
-                let fade = 1 - min(abs(x - center) / (size.width / 2), 1) * 0.75
-                let rect = CGRect(x: x - 0.5, y: size.height - height - 4, width: 1, height: height)
-                context.fill(Path(rect), with: .color(ink.opacity((major ? 0.8 : 0.45) * fade)))
-                if abs(tick - neutral) < tickStep / 2 {
-                    let dot = CGRect(x: x - 2, y: size.height - 26, width: 4, height: 4)
-                    context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.9 * fade)))
-                }
+        Group {
+            switch axis {
+            case .horizontal:
+                Canvas { context, size in drawHorizontal(in: &context, size: size) }
+                    .frame(height: 36)
+            case .vertical:
+                Canvas { context, size in drawVertical(in: &context, size: size) }
+                    .frame(width: Self.verticalWidth)
             }
-            let indicator = CGRect(x: center - 1, y: size.height - 28, width: 2, height: 26)
-            context.fill(Path(roundedRect: indicator, cornerRadius: 1), with: .color(.yellow))
         }
-        .frame(height: 36)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
@@ -53,7 +51,10 @@ struct EditorRuler: View {
                         onEditingChanged(true)
                     }
                     guard let start = dragStart else { return }
-                    var next = start - Double(drag.translation.width / pointsPerUnit)
+                    var next = switch axis {
+                    case .horizontal: start - Double(drag.translation.width / pointsPerUnit)
+                    case .vertical: start + Double(drag.translation.height / pointsPerUnit)
+                    }
                     next = min(max(next, range.lowerBound), range.upperBound)
                     if abs(next - neutral) < tickStep * 0.6 { next = neutral }
                     if next == neutral, value != neutral { snaps += 1 }
@@ -76,6 +77,58 @@ struct EditorRuler: View {
             }
         }
     }
+
+    /// The ticks' indices within the range.
+    private var tickIndices: ClosedRange<Int>? {
+        let first = (range.lowerBound / tickStep).rounded(.up)
+        let last = (range.upperBound / tickStep).rounded(.down)
+        return first <= last ? Int(first)...Int(last) : nil
+    }
+
+    private func drawHorizontal(in context: inout GraphicsContext, size: CGSize) {
+        let center = size.width / 2
+        guard let indices = tickIndices else { return }
+        for index in indices {
+            let tick = Double(index) * tickStep
+            let x = center + CGFloat(tick - value) * pointsPerUnit
+            guard x > -2, x < size.width + 2 else { continue }
+            let major = index % 5 == 0
+            let height: CGFloat = major ? 16 : 9
+            let fade = 1 - min(abs(x - center) / (size.width / 2), 1) * 0.75
+            let rect = CGRect(x: x - 0.5, y: size.height - height - 4, width: 1, height: height)
+            context.fill(Path(rect), with: .color(ink.opacity((major ? 0.8 : 0.45) * fade)))
+            if abs(tick - neutral) < tickStep / 2 {
+                let dot = CGRect(x: x - 2, y: size.height - 26, width: 4, height: 4)
+                context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.9 * fade)))
+            }
+        }
+        let indicator = CGRect(x: center - 1, y: size.height - 28, width: 2, height: 26)
+        context.fill(Path(roundedRect: indicator, cornerRadius: 1), with: .color(.yellow))
+    }
+
+    /// Photos on iPad: 14 pt ticks at the trailing edge, a darker one every tenth, the
+    /// neutral dot before its tick, and a 28 pt centre line.
+    private func drawVertical(in context: inout GraphicsContext, size: CGSize) {
+        let center = size.height / 2
+        let tickLength: CGFloat = 14
+        guard let indices = tickIndices else { return }
+        for index in indices {
+            let tick = Double(index) * tickStep
+            let y = center - CGFloat(tick - value) * pointsPerUnit
+            guard y > -2, y < size.height + 2 else { continue }
+            let major = index % 10 == 0
+            let fade = 1 - min(abs(y - center) / (size.height / 2), 1) * 0.85
+            let rect = CGRect(x: size.width - tickLength, y: y - 0.75, width: tickLength, height: 1.5)
+            context.fill(Path(rect), with: .color(ink.opacity((major ? 0.75 : 0.3) * fade)))
+            if abs(tick - neutral) < tickStep / 2 {
+                let dot = CGRect(x: size.width - tickLength - 8, y: y - 2.5, width: 5, height: 5)
+                context.fill(Path(ellipseIn: dot), with: .color(ink.opacity(0.35 * fade)))
+            }
+        }
+        let indicator = CGRect(x: 0, y: center - 1, width: size.width, height: 2)
+        context.fill(Path(roundedRect: indicator, cornerRadius: 1),
+                     with: .color(isActive ? .yellow : ink.opacity(0.4)))
+    }
 }
 
 // MARK: - Adjust (iOS)
@@ -87,13 +140,15 @@ struct AdjustToolDial: View {
     @State private var scrolledID: String?
 
     private var tool: EditorTool { model.selectedTool }
+    /// From the dial's frame to the ruler (the ruler's ticks end 32 pt below its top).
+    static let rulerSpacing: CGFloat = 63.5 - 32 - (ToolButton.size + 4) / 2
+
+    /// Photos: 26.3 pt from the bottom of the name pill to the top of the round buttons.
+    static let nameGap: CGFloat = 26.3
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(tool.title.uppercased())
-                .font(.footnote.weight(.semibold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
+            nameSlot
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 12) {
@@ -123,9 +178,28 @@ struct AdjustToolDial: View {
             EditorRuler(value: Binding(get: { model.value(of: tool) }, set: { model.setValue($0, for: tool) }),
                         range: tool.range, pointsPerUnit: 160, tickStep: 0.05,
                         onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
+                // Photos: the buttons' centre 63.5 pt above the bottom of the ruler's ticks.
+                .padding(.top, AdjustToolDial.rulerSpacing - 10)
                 .opacity(rulerIsDimmed ? 0.35 : 1)
                 .disabled(rulerIsDimmed)
         }
+    }
+
+    /// The tool's name in Photos' pill. It keeps the height of the plain caption it replaced, so the
+    /// panel stays the same size, and rises from there to Photos' distance over the buttons, where it
+    /// may lie over the picture's lower edge as it does in Photos.
+    private var nameSlot: some View {
+        Text(verbatim: "A")
+            .font(.footnote.weight(.semibold))
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                EditorNamePill(title: tool.title, fill: .frosted)
+                    .fixedSize()
+                    // The caption sat 10 pt over the dial's frame, which has 2 pt above the buttons.
+                    .offset(y: -(Self.nameGap - 10 - 2))
+                    .animation(nil, value: tool)
+            }
     }
 
     /// Auto not applied yet, or the tool switched off: the ruler is greyed out.
@@ -158,6 +232,8 @@ struct ToolButton: View {
     /// Switched off: the icon dimmed instead of the value, no ring.
     var isOff = false
     var isBusy = false
+    /// 50 pt in the iPad side layout.
+    var diameter: CGFloat = ToolButton.size
 
     private var fraction: Double {
         let span = max(abs(tool.range.lowerBound), abs(tool.range.upperBound))
@@ -190,7 +266,7 @@ struct ToolButton: View {
             }
         }
         .foregroundStyle(ink)
-        .frame(width: Self.size, height: Self.size)
+        .frame(width: diameter, height: diameter)
         .contentShape(Circle())
         .accessibilityElement()
         .accessibilityLabel(tool.title)
@@ -206,20 +282,34 @@ struct FilterStrip: View {
     @Bindable var model: EditorModel
     @State private var scrolledID: String?
 
-    private static let tile: CGFloat = 66
+    /// Photos' iPhone strip: 52 pt tiles that touch, the picked one raised by its rim.
+    static let tile: CGFloat = 52
+    /// Room above and below the tiles for the picked tile's rim and shadow and the Original tile's dot,
+    /// so the scroll view doesn't clip them.
+    static let overhang: CGFloat = max(FilterTile.rim + 2 * FilterTile.shadowRadius, EditorOriginalDot.reach) + 1
+    static var height: CGFloat { tile + 2 * overhang }
+    /// Photos: 34.5 pt from the bottom of the name to the top of the tiles.
+    static let nameSpacing: CGFloat = 34.5 - overhang
+    /// Photos: 37.3 pt from the bottom of the tiles to the bottom of the ruler's ticks, which
+    /// end 32 pt below the ruler's top; the ruler's top reaches into the tiles' overhang.
+    static let rulerSpacing: CGFloat = 37.3 - 32 - overhang
 
     var body: some View {
         VStack(spacing: 10) {
-            Text(model.recipe.filter.title.uppercased())
-                .font(.footnote.weight(.semibold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
+            EditorNamePill(title: model.recipe.filter.title)
+                .padding(.bottom, Self.nameSpacing - 10)
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
-                    LazyHStack(spacing: 8) {
+                    LazyHStack(spacing: 0) {
                         ForEach(EditFilter.allCases) { filter in
                             FilterTile(filter: filter, image: model.filterThumbnails[filter],
-                                       isSelected: model.recipe.filter == filter, side: Self.tile)
+                                       isSelected: model.recipe.filter == filter, side: Self.tile,
+                                       stripEnd: filter == EditFilter.allCases.first ? .leading
+                                           : filter == EditFilter.allCases.last ? .trailing : nil)
+                                .editorOriginalDot(filter == .original, edge: .top)
+                                .editorStripTaper(axis: .horizontal, pitch: Self.tile)
+                                // The picked tile's rim lies over its neighbours' edges.
+                                .zIndex(model.recipe.filter == filter ? 1 : 0)
                                 .id(filter.id)
                                 .onTapGesture {
                                     withAnimation(.snappy) { scrolledID = filter.id }
@@ -227,6 +317,7 @@ struct FilterStrip: View {
                                 }
                         }
                     }
+                    .padding(.vertical, Self.overhang)
                     .scrollTargetLayout()
                 }
                 .scrollIndicators(.hidden)
@@ -239,7 +330,8 @@ struct FilterStrip: View {
                     if old != .idle, new == .idle { model.endChange() }
                 }
             }
-            .frame(height: Self.tile)
+            .frame(height: Self.height)
+            .editorStripFade(axis: .horizontal)
             .onChange(of: scrolledID) { _, id in
                 if let id, let filter = EditFilter(rawValue: id), filter != model.recipe.filter { model.selectFilter(filter) }
             }
@@ -250,19 +342,60 @@ struct FilterStrip: View {
 
             EditorRuler(value: $model.recipe.filterIntensity, range: 0...1, pointsPerUnit: 240, tickStep: 0.05, neutral: 1,
                         onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
+                .padding(.top, Self.rulerSpacing - 10)
                 .opacity(model.recipe.filter == .original ? 0 : 1)
                 .disabled(model.recipe.filter == .original)
         }
     }
 }
 
+/// One filter's preview. It lays out at `side` × `side` whatever the arrangement (a row on iPhone, a column
+/// on iPad, a grid on the Mac); the picked tile's rim and shadow are drawn outside that square.
 struct FilterTile: View {
+    /// How the picked tile stands out.
+    enum Selection {
+        /// Raised on a white rim with a soft shadow, over its neighbours (Photos' filter strip).
+        case raised
+        /// A yellow outline (the Mac's filter grid).
+        case outlined
+    }
+
+    /// Width of the picked tile's white rim, outside the tile's square.
+    static let rim: CGFloat = 3
+    static let shadowRadius: CGFloat = 4
+
     @Environment(\.colorScheme) private var colorScheme
     private var ink: Color { EditorStyle.ink(colorScheme) }
     let filter: EditFilter
     let image: CGImage?
     let isSelected: Bool
     let side: CGFloat
+    /// The tiles' own rounding; Photos' strip tiles are square so neighbours meet edge to edge.
+    var cornerRadius: CGFloat = 0
+    /// The end of a strip this tile closes, if any: its two outer corners are rounded, as the
+    /// ends of Photos' strip are.
+    var stripEnd: Edge? = nil
+    var selection: Selection = .raised
+
+    static let stripEndRadius: CGFloat = 3.5
+
+    private var isRaised: Bool { isSelected && selection == .raised }
+    private var radius: CGFloat { isRaised ? max(cornerRadius, 4) : cornerRadius }
+
+    private var shape: UnevenRoundedRectangle {
+        var radii = RectangleCornerRadii(topLeading: radius, bottomLeading: radius,
+                                         bottomTrailing: radius, topTrailing: radius)
+        if !isRaised, let stripEnd {
+            let end = max(radius, Self.stripEndRadius)
+            switch stripEnd {
+            case .leading: radii.topLeading = end; radii.bottomLeading = end
+            case .trailing: radii.topTrailing = end; radii.bottomTrailing = end
+            case .top: radii.topLeading = end; radii.topTrailing = end
+            case .bottom: radii.bottomLeading = end; radii.bottomTrailing = end
+            }
+        }
+        return UnevenRoundedRectangle(cornerRadii: radii, style: .continuous)
+    }
 
     var body: some View {
         ZStack {
@@ -275,10 +408,20 @@ struct FilterTile: View {
             }
         }
         .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .clipShape(shape)
+        .background {
+            if isRaised {
+                RoundedRectangle(cornerRadius: radius + Self.rim, style: .continuous)
+                    .fill(.white)
+                    .padding(-Self.rim)
+                    .shadow(color: .black.opacity(0.4), radius: Self.shadowRadius)
+            }
+        }
         .overlay {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .stroke(isSelected ? Color.yellow : .clear, lineWidth: 2)
+            if isSelected && selection == .outlined {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .stroke(Color.yellow, lineWidth: 2)
+            }
         }
         .contentShape(Rectangle())
         .accessibilityElement()
@@ -300,12 +443,6 @@ struct CropToolbar: View {
             Button("Rotate", systemImage: "rotate.left") { withAnimation(.snappy) { model.rotateLeft() } }
             Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") {
                 model.flip()
-            }
-            Spacer()
-            if model.hasGeometryChanges {
-                Button("Reset") { withAnimation(.snappy) { model.resetGeometry() } }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.yellow)
             }
             Spacer()
             Button("Aspect Ratio", systemImage: "aspectratio") { withAnimation(.snappy) { showsAspects.toggle() } }
@@ -352,10 +489,17 @@ struct CropBottomControls: View {
             }
         } else {
             VStack(spacing: 10) {
-                Text("STRAIGHTEN  \(Int(model.recipe.straighten.rounded()))°")
-                    .font(.footnote.weight(.semibold).monospacedDigit())
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
+                // Photos names the tool in its frosted pill over the picture's edge; the pill keeps
+                // the plain caption's height so the panel stays the same size.
+                Text(verbatim: "A")
+                    .font(.footnote.weight(.semibold))
+                    .hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottom) {
+                        EditorNamePill(title: "Straighten  \(Int(model.recipe.straighten.rounded()))°", fill: .frosted)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
                 EditorRuler(value: $model.recipe.straighten, range: -45...45, pointsPerUnit: 6, tickStep: 1,
                             onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
             }
@@ -449,7 +593,8 @@ struct MacEditorSidebar: View {
             ForEach(EditFilter.allCases) { filter in
                 VStack(spacing: 6) {
                     FilterTile(filter: filter, image: model.filterThumbnails[filter],
-                               isSelected: model.recipe.filter == filter, side: 110)
+                               isSelected: model.recipe.filter == filter, side: 110,
+                               cornerRadius: 8, selection: .outlined)
                     Text(filter.title)
                         .font(.caption)
                         .foregroundStyle(model.recipe.filter == filter ? .primary : .secondary)
