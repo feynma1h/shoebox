@@ -11,6 +11,8 @@ final class GridHitTester {
         var count: Int
         /// Width of a cell plus the spacing.
         var pitch: CGFloat
+        /// The gap between cells (and rows).
+        var spacing: CGFloat
     }
 
     private var rows: [UUID: Row] = [:]
@@ -25,8 +27,7 @@ final class GridHitTester {
     /// section header, the folder tiles). Points in the spacing between rows or
     /// past the last cell of a short row snap to the nearest cell.
     func index(at point: CGPoint) -> Int? {
-        let slack = GridMetrics.spacing
-        guard let row = rows.values.first(where: { $0.frame.minY - slack <= point.y && point.y < $0.frame.maxY }) else {
+        guard let row = rows.values.first(where: { $0.frame.minY - $0.spacing <= point.y && point.y < $0.frame.maxY }) else {
             return nil
         }
         let column = Int(((point.x - row.frame.minX) / max(row.pitch, 1)).rounded(.down))
@@ -37,10 +38,10 @@ final class GridHitTester {
 extension View {
     /// Keeps `hitTester` told where this row is (iOS select mode).
     @ViewBuilder
-    func gridRowHitTesting(_ hitTester: GridHitTester?, start: Int, count: Int, pitch: CGFloat) -> some View {
+    func gridRowHitTesting(_ hitTester: GridHitTester?, start: Int, count: Int, pitch: CGFloat, spacing: CGFloat) -> some View {
         #if os(iOS)
         if let hitTester {
-            background(GridRowReporter(hitTester: hitTester, start: start, count: count, pitch: pitch))
+            background(GridRowReporter(hitTester: hitTester, start: start, count: count, pitch: pitch, spacing: spacing))
         } else {
             self
         }
@@ -56,6 +57,7 @@ private struct GridRowReporter: View {
     let start: Int
     let count: Int
     let pitch: CGFloat
+    let spacing: CGFloat
     @State private var id = UUID()
 
     private struct Key: Equatable {
@@ -63,13 +65,14 @@ private struct GridRowReporter: View {
         var start: Int
         var count: Int
         var pitch: CGFloat
+        var spacing: CGFloat
     }
 
     var body: some View {
         GeometryReader { proxy in
             Color.clear
-                .onChange(of: Key(frame: proxy.frame(in: .global), start: start, count: count, pitch: pitch), initial: true) { _, key in
-                    hitTester.report(GridHitTester.Row(frame: key.frame, start: key.start, count: key.count, pitch: key.pitch), from: id)
+                .onChange(of: Key(frame: proxy.frame(in: .global), start: start, count: count, pitch: pitch, spacing: spacing), initial: true) { _, key in
+                    hitTester.report(GridHitTester.Row(frame: key.frame, start: key.start, count: key.count, pitch: key.pitch, spacing: key.spacing), from: id)
                 }
                 .onDisappear { hitTester.report(nil, from: id) }
         }
@@ -117,9 +120,10 @@ struct SwipeToSelectGesture: UIGestureRecognizerRepresentable {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
             let translation = pan.translation(in: pan.view)
             let velocity = pan.velocity(in: pan.view)
-            let dx = abs(translation.x) + abs(velocity.x) * 0.02
-            let dy = abs(translation.y) + abs(velocity.y) * 0.02
-            return dx > dy * 1.2
+            let lookahead = Metrics.Library.Gesture.swipeVelocityLookahead
+            let dx = abs(translation.x) + abs(velocity.x) * lookahead
+            let dy = abs(translation.y) + abs(velocity.y) * lookahead
+            return dx > dy * Metrics.Library.Gesture.sidewaysBias
         }
 
         /// The scroll view waits for this gesture to decline before it scrolls, so a

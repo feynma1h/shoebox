@@ -24,6 +24,10 @@ struct MediaGridView: View {
 
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
+    /// The default zoom level's cell width, and the gap between cells: both grow with the
+    /// text size, so the grid keeps its proportions.
+    @ScaledMetric(relativeTo: .body) private var defaultCell = Metrics.Library.Scaled.gridCell
+    @ScaledMetric(relativeTo: .body) private var spacing = Metrics.Library.Scaled.gridSpacing
     /// Where the selection's lead was last found, so stepping it does not rescan the list.
     @State private var selectedIndexHint: Int?
     @State private var hitTester = GridHitTester()
@@ -40,14 +44,14 @@ struct MediaGridView: View {
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        let columns = GridZoom.columns(forWidth: width, level: zoomLevel)
-        let side = max(1, (width - CGFloat(columns - 1) * GridMetrics.spacing) / CGFloat(columns))
+        let columns = GridZoom.columns(forWidth: width, level: zoomLevel, defaultCell: defaultCell)
+        let side = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         let pixelSize = ThumbnailTier.pixelSize(points: side, scale: displayScale)
         let layout = GridLayout(sections: snapshot.sections, columns: columns)
 
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: GridMetrics.spacing, pinnedViews: [.sectionHeaders]) {
+                LazyVStack(alignment: .leading, spacing: spacing, pinnedViews: [.sectionHeaders]) {
                     if !folders.isEmpty {
                         FolderTilesView(folders: folders, onOpen: onOpenFolder)
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldersHeight = $0 }
@@ -59,6 +63,7 @@ struct MediaGridView: View {
                                     items: snapshot.items[layout.itemRange(row: row, in: block)],
                                     columns: columns,
                                     side: side,
+                                    spacing: spacing,
                                     pixelSize: pixelSize,
                                     gridID: gridID,
                                     selection: selection,
@@ -86,7 +91,8 @@ struct MediaGridView: View {
                     containerHeight: Self.visibleHeight(of: geometry)
                 )
             } action: { old, new in
-                tracker.record(old: old, new: new)
+                // Within half a row of an end counts as at that end.
+                tracker.record(old: old, new: new, tolerance: (side + spacing) / 2)
                 reportVisibleItems(new, columns: columns, side: side)
                 DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
             }
@@ -143,16 +149,17 @@ struct MediaGridView: View {
     private func reportVisibleItems(_ metrics: ScrollTracker.Metrics, columns: Int, side: CGFloat) {
         let count = snapshot.items.count
         guard count > 0, metrics.contentHeight > 0 else { return }
-        let header = folders.isEmpty ? 0 : foldersHeight + GridMetrics.spacing
-        let pitch = side + GridMetrics.spacing
+        let header = folders.isEmpty ? 0 : foldersHeight + spacing
+        let pitch = side + spacing
         let firstRow = Int(max(0, metrics.offset - header) / pitch)
         let lastRow = Int(max(0, metrics.offset + metrics.containerHeight - header - 1) / pitch)
         let first = min(count - 1, firstRow * columns)
         let last = min(count - 1, max(first, (lastRow + 1) * columns - 1))
-        // Within a few points of the end the page opens at.
+        // Within half a row of the end the page opens at.
+        let tolerance = pitch / 2
         let atRest = startsAtNewest
-            ? metrics.offset + metrics.containerHeight >= metrics.contentHeight - 8
-            : metrics.offset <= 8
+            ? metrics.offset + metrics.containerHeight >= metrics.contentHeight - tolerance
+            : metrics.offset <= tolerance
         let visible = VisibleItems(range: first...last, isAtRest: atRest)
         guard visible != lastVisible else { return }
         lastVisible = visible
@@ -230,16 +237,23 @@ struct MediaGridView: View {
     /// on (faster the closer it is), and the cells it brings under the finger are
     /// added, as in Photos.
     private func scrollWhileSwipingAtAnEdge() async {
-        let edge: CGFloat = 70
+        let edge = Metrics.Library.Gesture.autoScrollEdge
+        let clock = ContinuousClock()
+        var last = clock.now
         while !Task.isCancelled {
-            try? await Task.sleep(for: .milliseconds(16))
+            try? await Task.sleep(for: Metrics.Library.Gesture.autoScrollTick)
+            let now = clock.now
+            let elapsed = now - last
+            last = now
             guard !Task.isCancelled, let point = hitTester.dragPoint,
                   let visible = tracker.unobscuredFrame, tracker.isScrollable else { continue }
+            // The distance a full-speed tick covers, however long the tick really took.
+            let step = Metrics.Library.Gesture.autoScrollSpeed * CGFloat(elapsed / .seconds(1))
             var delta: CGFloat = 0
             if point.y < visible.minY + edge {
-                delta = -min(1, (visible.minY + edge - point.y) / edge) * 14
+                delta = -min(1, (visible.minY + edge - point.y) / edge) * step
             } else if point.y > visible.maxY - edge {
-                delta = min(1, (point.y - (visible.maxY - edge)) / edge) * 14
+                delta = min(1, (point.y - (visible.maxY - edge)) / edge) * step
             }
             let target = tracker.clampedOffset(tracker.offset + delta)
             guard abs(target - tracker.offset) > 0.5 else { continue }
@@ -280,7 +294,7 @@ struct MediaGridView: View {
         // Just opened: not while the viewer is still zooming out of the cell. After
         // paging or a new layout: once the cell has had a chance to report where it is.
         let justOpened = followedSession != session
-        try? await Task.sleep(for: .milliseconds(justOpened ? 450 : 120))
+        try? await Task.sleep(for: justOpened ? Metrics.Library.Timing.viewerOpening : Metrics.Library.Timing.viewerCellReport)
         guard !Task.isCancelled, appState.viewer?.id == session, appState.viewerCurrentID == id else { return }
         followedSession = session
         guard let visible = tracker.unobscuredFrame, tracker.isScrollable else { return }
@@ -296,7 +310,7 @@ struct MediaGridView: View {
             // Too far away to be laid out: jump to its row, then see where it landed.
             DebugHooks.trace("grid scrollTo row=\(row)")
             proxy.scrollTo(row, anchor: .center)
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: Metrics.Library.Timing.gridRowLayout)
             guard !Task.isCancelled, tracker.offset > tracker.maximumOffset + 0.5 else { return }
             DebugHooks.trace("grid scrollTo corrected from=\(tracker.offset) to=\(tracker.maximumOffset)")
             scrollPosition.scrollTo(y: tracker.maximumOffset)
@@ -316,10 +330,10 @@ struct MediaGridView: View {
         MagnifyGesture()
             .onChanged { value in
                 let ratio = value.magnification / pinchReference
-                if ratio > 1.35 {
+                if ratio > Metrics.Library.Gesture.pinchIn {
                     pinchReference = value.magnification
                     stepZoom(1)
-                } else if ratio < 0.74 {
+                } else if ratio < Metrics.Library.Gesture.pinchOut {
                     pinchReference = value.magnification
                     stepZoom(-1)
                 }
@@ -330,7 +344,7 @@ struct MediaGridView: View {
     private func stepZoom(_ delta: Int) {
         let level = GridZoom.clamp(zoomLevel + delta)
         guard level != zoomLevel else { return }
-        withAnimation(.snappy(duration: 0.3)) { zoomLevel = level }
+        withAnimation(.snappy) { zoomLevel = level }
     }
 
     /// After the column count changes, return to the same relative place.
@@ -418,7 +432,8 @@ final class ScrollTracker {
     private(set) var isAtBottom = true
     private(set) var isAtTop = true
 
-    func record(old: Metrics, new: Metrics) {
+    /// - Parameter tolerance: how near an end counts as at it.
+    func record(old: Metrics, new: Metrics, tolerance: CGFloat) {
         isScrollable = new.contentHeight > new.containerHeight + 1
         offset = new.offset
         maximumOffset = max(0, new.contentHeight - new.containerHeight)
@@ -427,8 +442,8 @@ final class ScrollTracker {
         if new.contentHeight != old.contentHeight, new.offset == old.offset, old.contentHeight > 0 { return }
         guard new.contentHeight > 0 else { return }
         centerFraction = Double((new.offset + new.containerHeight / 2) / new.contentHeight)
-        isAtBottom = new.offset + new.containerHeight >= new.contentHeight - 24
-        isAtTop = new.offset <= 24
+        isAtBottom = new.offset + new.containerHeight >= new.contentHeight - tolerance
+        isAtTop = new.offset <= tolerance
     }
 }
 
@@ -440,15 +455,14 @@ struct GridSectionHeader: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
                 .font(.headline)
-            Spacer(minLength: 8)
+            Spacer()
             Text(count, format: .number)
                 .font(.subheadline)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("\(count) items")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding()
         .frame(maxWidth: .infinity)
         .background {
             // No hard-edged band when pinned over thumbnails (as in Photos): the bar
@@ -457,7 +471,7 @@ struct GridSectionHeader: View {
                 .fill(.bar)
                 .mask {
                     LinearGradient(
-                        stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+                        colors: [.black, .black, .clear],
                         startPoint: .top, endPoint: .bottom
                     )
                 }

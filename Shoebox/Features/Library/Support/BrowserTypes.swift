@@ -73,24 +73,24 @@ nonisolated enum GridGrouping: String, CaseIterable, Identifiable, Sendable {
 }
 
 /// Grid density. A level maps to a target cell width; the column count follows
-/// from the available width, so one persisted level works on every device.
+/// from the available width, so one persisted level works on every device. The widths
+/// grow by `Metrics.Library.Math.zoomStep` per level from the default level's cell, which
+/// scales with the text size.
 nonisolated enum GridZoom {
     static let storageKey = "grid.zoomLevel"
-    /// Target cell widths in points, smallest (densest) first.
-    static let targets: [CGFloat] = [56, 80, 128, 190, 320]
-    static let defaultLevel = 2
-    static var maxLevel: Int { targets.count - 1 }
+    static let defaultLevel = Metrics.Library.Math.zoomLevelsDenser
+    static let maxLevel = defaultLevel + Metrics.Library.Math.zoomLevelsLarger
 
     static func clamp(_ level: Int) -> Int { min(max(level, 0), maxLevel) }
 
-    static func columns(forWidth width: CGFloat, level: Int) -> Int {
-        max(1, Int((width / targets[clamp(level)]).rounded()))
+    /// Target cell width at `level`, given the default level's cell width.
+    static func target(level: Int, defaultCell: CGFloat) -> CGFloat {
+        defaultCell * pow(Metrics.Library.Math.zoomStep, CGFloat(clamp(level) - defaultLevel))
     }
-}
 
-nonisolated enum GridMetrics {
-    /// Gap between thumbnails, like Photos.
-    static let spacing: CGFloat = 2
+    static func columns(forWidth width: CGFloat, level: Int, defaultCell: CGFloat) -> Int {
+        max(1, Int((width / target(level: level, defaultCell: defaultCell)).rounded()))
+    }
 }
 
 nonisolated enum ThumbnailTier {
