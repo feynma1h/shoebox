@@ -12,6 +12,10 @@ import CoreGraphics
 ///    from a value in `Metrics.<Area>.Scaled`.
 /// 4. Only then a constant here, in its area's file, with a comment saying why 1–3 cannot work.
 ///
+/// Within an area, values are grouped as `Scaled` (starting values for `@ScaledMetric`),
+/// `Gesture` (distances and speeds), `Pixels` (decode and cache sizes), `Math` (curves,
+/// ratios, points per unit), `Timing` (waits no system event replaces) and `Limits` (counts).
+///
 /// Each area keeps its values in its own file (`Metrics+Viewer.swift`, `Metrics+Editor.swift`,
 /// `Metrics+Library.swift`). `scripts/check-literals.sh` fails on any other number in view code.
 nonisolated enum Metrics {}
