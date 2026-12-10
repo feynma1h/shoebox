@@ -98,14 +98,18 @@ struct BrowserToolbar: ToolbarContent {
                 }
             }
             .pickerStyle(.segmented)
+            #if os(iOS)
+            // The large size gives each segment the system's full padding, so the selected
+            // segment's pill no longer hugs its word. Fixed, the control keeps that size: left
+            // to the bar it stretched across the whole width in landscape.
+            .controlSize(.large)
             .fixedSize()
+            #endif
             // Years and Months need a chronological order.
             .disabled(!sort.groupsByDate)
             .help("Show years, months or all photos")
         }
-        // The segmented control draws its own capsule; the bar's glass behind it
-        // would add a second outline around it.
-        .sharedBackgroundVisibility(.hidden)
+        .groupingBackground()
 
         #if os(iOS)
         if horizontalSizeClass == .compact {
@@ -230,3 +234,15 @@ struct BrowserToolbar: ToolbarContent {
     }
 }
 
+private extension ToolbarContent {
+    /// The Group By control's backing. On iPhone and iPad the segmented control draws its own
+    /// track, and the bar's glass behind it showed as a second ring. On the Mac it draws none in
+    /// a toolbar: the bar's glass is its track, and without it only the selected pill showed.
+    func groupingBackground() -> some ToolbarContent {
+        #if os(iOS)
+        sharedBackgroundVisibility(.hidden)
+        #else
+        self
+        #endif
+    }
+}
