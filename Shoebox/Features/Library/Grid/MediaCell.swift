@@ -6,6 +6,8 @@ struct GridRowView: View {
     let items: ArraySlice<MediaItem>
     let columns: Int
     let side: CGFloat
+    /// The gap between cells.
+    let spacing: CGFloat
     let pixelSize: Int
     let gridID: UUID
     let selection: GridSelection
@@ -19,7 +21,7 @@ struct GridRowView: View {
     let onEndSelection: () -> Void
 
     var body: some View {
-        HStack(spacing: GridMetrics.spacing) {
+        HStack(spacing: spacing) {
             ForEach(items) { item in
                 let isSelected = selection.contains(item.id)
                 MediaCell(
@@ -40,7 +42,7 @@ struct GridRowView: View {
             }
         }
         .frame(maxWidth: .infinity, minHeight: side, maxHeight: side, alignment: .leading)
-        .gridRowHitTesting(hitTester, start: items.startIndex, count: items.count, pitch: side + GridMetrics.spacing)
+        .gridRowHitTesting(hitTester, start: items.startIndex, count: items.count, pitch: side + spacing, spacing: spacing)
     }
 }
 
@@ -63,6 +65,7 @@ struct MediaCell: View {
     @Environment(\.thumbnailNamespace) private var namespace
     @State private var isHovering = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ScaledMetric(relativeTo: .caption2) private var selectionOutline = Metrics.Library.Scaled.selectionOutline
 
     var body: some View {
         let isInViewer = appState.isViewerItem(item.id, inGrid: gridID)
@@ -101,6 +104,9 @@ struct MediaCell: View {
 
     private var thumbnail: some View {
         ThumbnailView(item: item, pixelSize: pixelSize)
+            .overlay {
+                if item.kind == .video { BottomScrim() }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if item.kind == .video { VideoBadge(duration: videoDuration) }
             }
@@ -110,15 +116,15 @@ struct MediaCell: View {
     private var highlight: some View {
         #if os(macOS)
         if isSelected {
-            Rectangle().strokeBorder(Color.accentColor, lineWidth: 3)
+            Rectangle().strokeBorder(Color.accentColor, lineWidth: selectionOutline)
         } else if isHovering {
-            Rectangle().fill(.white.opacity(0.12))
+            Rectangle().fill(.white.quinary)
         }
         #else
         if isSelected {
             // As in Photos: the picture a little veiled, a blue checkmark in the corner.
-            Rectangle().fill(.white.opacity(0.18))
-                .overlay(alignment: .bottomTrailing) { SelectionCheckmark().padding(5) }
+            Rectangle().fill(.white.quaternary)
+                .overlay(alignment: .bottomTrailing) { SelectionCheckmark() }
         }
         #endif
     }
@@ -200,16 +206,18 @@ private struct MediaCellMenu: View, Equatable {
 }
 
 #if os(iOS)
-/// Photos' selection mark: a white-ringed blue disc with a checkmark.
+/// The selection mark: the system's filled checkmark circle in the accent colour, on a
+/// white disc that shows as a ring around it.
 struct SelectionCheckmark: View {
+    @ScaledMetric(relativeTo: .body) private var inset = Metrics.Library.Scaled.badgeInset
+
     var body: some View {
-        Image(systemName: "checkmark")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(Circle().fill(Color.accentColor))
-            .overlay(Circle().strokeBorder(.white, lineWidth: 1.5))
-            .shadow(color: .black.opacity(0.25), radius: 1.5, y: 0.5)
+        Image(systemName: "checkmark.circle.fill")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, Color.accentColor)
+            .font(.body)
+            .background(.white, in: .circle)
+            .padding(inset)
             .accessibilityHidden(true)
     }
 }
@@ -220,13 +228,18 @@ struct SelectionCheckmark: View {
 private struct MediaCellMenuPreview: View {
     let item: MediaItem
 
+    @Environment(\.displayScale) private var displayScale
+
     var body: some View {
         let aspect = item.pixelWidth.flatMap { width in item.pixelHeight.map { CGFloat(width) / CGFloat(max($0, 1)) } } ?? 1
-        let longSide: CGFloat = 340
+        // The largest thumbnail at its own size (one image pixel per screen pixel); the system
+        // shrinks the preview further if the screen needs it.
+        let pixels = ThumbnailTier.all[ThumbnailTier.all.count - 1]
+        let longSide = CGFloat(pixels) / displayScale
         let size = aspect >= 1
             ? CGSize(width: longSide, height: longSide / aspect)
             : CGSize(width: longSide * aspect, height: longSide)
-        ThumbnailView(item: item, pixelSize: 1024)
+        ThumbnailView(item: item, pixelSize: pixels)
             .frame(width: size.width, height: size.height)
             .onAppear { CellMenuPresence.menuDidOpen() }
             .onDisappear { CellMenuPresence.menuDidClose() }
@@ -254,7 +267,7 @@ enum CellMenuPresence {
     /// Suspends while a cell menu is open. Returns false if the task was cancelled meanwhile.
     static func waitUntilClosed() async -> Bool {
         while isOpen {
-            try? await Task.sleep(for: .milliseconds(100))
+            try? await Task.sleep(for: Metrics.Library.Timing.menuClosedPoll)
             if Task.isCancelled { return false }
         }
         return !Task.isCancelled
@@ -265,10 +278,12 @@ enum CellMenuPresence {
 struct VideoBadge: View {
     let duration: TimeInterval?
 
+    @ScaledMetric(relativeTo: .caption2) private var inset = Metrics.Library.Scaled.badgeInset
+
     var body: some View {
         Group {
             if let duration {
-                Text(Duration.seconds(duration.rounded()).formatted(.time(pattern: duration >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+                Text(Duration.seconds(duration.rounded()).formatted(.time(pattern: duration >= Self.hour ? .hourMinuteSecond : .minuteSecond)))
                     .monospacedDigit()
             } else {
                 Image(systemName: "video.fill")
@@ -276,10 +291,21 @@ struct VideoBadge: View {
         }
         .font(.caption2.weight(.semibold))
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.7), radius: 2, y: 0.5)
-        .padding(.horizontal, 5)
-        .padding(.vertical, 4)
+        .padding(inset)
         .lineLimit(1)
+    }
+
+    private static let hour = Measurement(value: 1, unit: UnitDuration.hours).converted(to: .seconds).value
+}
+
+/// Darkens the lower half of a thumbnail, so white type over it (a video's length, the days
+/// left) reads on a light photo.
+struct BottomScrim: View {
+    var body: some View {
+        Rectangle()
+            .fill(.black.tertiary)
+            .mask(LinearGradient(colors: [.clear, .black], startPoint: .center, endPoint: .bottom))
+            .allowsHitTesting(false)
     }
 }
 

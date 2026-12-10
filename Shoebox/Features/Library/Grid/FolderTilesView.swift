@@ -5,31 +5,37 @@ struct FolderTilesView: View {
     let folders: [FolderNode]
     let onOpen: (FolderNode) -> Void
 
-    private let columns = [GridItem(.adaptive(minimum: 104, maximum: 190), spacing: 14, alignment: .top)]
+    @ScaledMetric(relativeTo: .subheadline) private var minimum = Metrics.Library.Scaled.folderTileMinimum
 
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimum), alignment: .top)], alignment: .leading) {
             ForEach(folders) { folder in
-                FolderTile(folder: folder) { onOpen(folder) }
+                // An adaptive column is narrower than two minimums, or another column would fit.
+                FolderTile(folder: folder, maximumSide: 2 * minimum) { onOpen(folder) }
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 12)
-        .padding(.bottom, 18)
+        .scenePadding()
     }
 }
 
 struct FolderTile: View {
     let folder: FolderNode
+    /// The widest the tile can get, for the cover's thumbnail size.
+    var maximumSide: CGFloat
     let action: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    @ScaledMetric(relativeTo: .subheadline) private var corner = Metrics.Library.Scaled.cardCorner
+
+    private var shape: ConcentricRectangle {
+        ConcentricRectangle(corners: .concentric(minimum: .fixed(corner)), isUniform: true)
+    }
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading) {
                 cover
-                VStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 0) {
                     Text(folder.name)
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.primary)
@@ -53,7 +59,7 @@ struct FolderTile: View {
             .aspectRatio(1, contentMode: .fit)
             .overlay {
                 if let item = folder.cover {
-                    ThumbnailView(item: item, pixelSize: ThumbnailTier.pixelSize(points: 190, scale: displayScale))
+                    ThumbnailView(item: item, pixelSize: ThumbnailTier.pixelSize(points: maximumSide, scale: displayScale))
                 } else {
                     Rectangle().fill(.quaternary)
                         .overlay {
@@ -63,10 +69,11 @@ struct FolderTile: View {
                         }
                 }
             }
-            .clipShape(.rect(cornerRadius: 12))
+            .clipShape(shape)
             .overlay {
-                RoundedRectangle(cornerRadius: 12).strokeBorder(.separator, lineWidth: 0.5)
+                // A hairline: one pixel.
+                shape.stroke(.separator, lineWidth: 1 / displayScale)
             }
-            .contentShape(.rect(cornerRadius: 12))
+            .contentShape(shape)
     }
 }

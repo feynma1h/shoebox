@@ -6,6 +6,13 @@ import SwiftUI
 struct RecentlyDeletedView: View {
     @Environment(Library.self) private var library
     @Environment(\.displayScale) private var displayScale
+    /// Narrowest a cell gets before another column fits, and the gap between cells.
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .body) private var minimumCell = Metrics.Library.Scaled.deletedCellMinimumMac
+    #else
+    @ScaledMetric(relativeTo: .body) private var minimumCell = Metrics.Library.Scaled.deletedCellMinimumPhone
+    #endif
+    @ScaledMetric(relativeTo: .body) private var spacing = Metrics.Library.Scaled.gridSpacing
     @State private var chosen: DeletedMedia?
     @State private var pendingPermanentDeletion: [DeletedMedia] = []
     @State private var isConfirmingRecoverAll = false
@@ -90,9 +97,11 @@ struct RecentlyDeletedView: View {
 
     private func grid(_ items: [DeletedMedia]) -> some View {
         ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: Self.minimumCell), spacing: GridMetrics.spacing)], spacing: GridMetrics.spacing) {
+            // An adaptive column is narrower than two minimums, or another column would fit.
+            let pixelSize = ThumbnailTier.pixelSize(points: 2 * minimumCell, scale: displayScale)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumCell), spacing: spacing)], spacing: spacing) {
                 ForEach(items) { item in
-                    RecentlyDeletedCell(item: item, pixelSize: ThumbnailTier.pixelSize(points: Self.minimumCell * 1.5, scale: displayScale))
+                    RecentlyDeletedCell(item: item, pixelSize: pixelSize)
                         .onTapGesture { chosen = item }
                         .accessibilityAction { chosen = item }
                         .contextMenu {
@@ -105,14 +114,6 @@ struct RecentlyDeletedView: View {
                 }
             }
         }
-    }
-
-    private static var minimumCell: CGFloat {
-        #if os(macOS)
-        140
-        #else
-        100
-        #endif
     }
 
     private var permanentDeletionTitle: String {
@@ -163,24 +164,25 @@ private struct RecentlyDeletedCell: View {
     let item: DeletedMedia
     let pixelSize: Int
 
+    @ScaledMetric(relativeTo: .caption2) private var inset = Metrics.Library.Scaled.badgeInset
+
     var body: some View {
         ThumbnailView(item: item.item, pixelSize: pixelSize)
             .aspectRatio(1, contentMode: .fill)
+            .overlay { BottomScrim() }
             .overlay(alignment: .bottom) {
                 Text(daysLabel)
                     .font(.caption2.weight(.semibold))
                     .monospacedDigit()
                     .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.7), radius: 2, y: 0.5)
-                    .padding(.bottom, 4)
+                    .padding(inset)
             }
             .overlay(alignment: .bottomTrailing) {
                 if item.item.kind == .video {
                     Image(systemName: "video.fill")
                         .font(.caption2)
                         .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.7), radius: 2, y: 0.5)
-                        .padding(5)
+                        .padding(inset)
                 }
             }
             .contentShape(.rect)

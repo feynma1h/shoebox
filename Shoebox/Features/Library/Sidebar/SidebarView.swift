@@ -45,9 +45,6 @@ struct SidebarView: View {
         }
         #endif
         .navigationTitle("Shoebox")
-        #if os(macOS)
-        .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
-        #endif
         .toolbar {
             #if os(iOS)
             ToolbarItem(placement: .topBarLeading) {
@@ -153,7 +150,7 @@ struct SourceLabel: View {
 
     var body: some View {
         Label {
-            HStack(spacing: 8) {
+            HStack {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(source.name)
                         .lineLimit(1)
@@ -205,6 +202,8 @@ struct SourceLabel: View {
                     .font(.callout)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    // Never wraps: at large text sizes the name gives way instead.
+                    .fixedSize()
             }
         case .disconnected, .failed:
             EmptyView()

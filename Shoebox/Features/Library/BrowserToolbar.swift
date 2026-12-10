@@ -212,6 +212,6 @@ struct BrowserToolbar: ToolbarContent {
     private func stepZoom(_ delta: Int) {
         let level = GridZoom.clamp(zoomLevel + delta)
         guard level != zoomLevel else { return }
-        withAnimation(.snappy(duration: 0.3)) { zoomLevel = level }
+        withAnimation(.snappy) { zoomLevel = level }
     }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import Shoebox
@@ -33,6 +34,33 @@ struct BrowserSettingsTests {
         #expect(GridGrouping.allCases.map(\.rawValue) == ["years", "months", "all"])
         #expect(GridGrouping.years.finer == .months)
         #expect(GridGrouping.months.finer == .all)
+    }
+
+    @Test func zoomLevelsGrowFromTheDefaultCell() {
+        let cell = Metrics.Library.Scaled.gridCell
+        #expect(GridZoom.target(level: GridZoom.defaultLevel, defaultCell: cell) == cell)
+        // Each level is larger than the one before, by the same factor.
+        for level in 1...GridZoom.maxLevel {
+            let ratio = GridZoom.target(level: level, defaultCell: cell) / GridZoom.target(level: level - 1, defaultCell: cell)
+            #expect(abs(ratio - Metrics.Library.Math.zoomStep) < 1e-9)
+        }
+        // Out-of-range levels clamp to the ends.
+        #expect(GridZoom.target(level: -1, defaultCell: cell) == GridZoom.target(level: 0, defaultCell: cell))
+        #expect(GridZoom.target(level: GridZoom.maxLevel + 1, defaultCell: cell) == GridZoom.target(level: GridZoom.maxLevel, defaultCell: cell))
+    }
+
+    @Test func zoomingInNeverAddsColumns() {
+        // Phone, iPad and Mac widths, at the default text size and a much larger one.
+        for width in [CGFloat(402), 834, 1440] {
+            for cell in [Metrics.Library.Scaled.gridCell, Metrics.Library.Scaled.gridCell * 3] {
+                let columns = (0...GridZoom.maxLevel).map { GridZoom.columns(forWidth: width, level: $0, defaultCell: cell) }
+                #expect(columns == columns.sorted(by: >))
+                #expect(columns.allSatisfy { $0 >= 1 })
+            }
+            // At the default text size every level shows a different number of columns.
+            let columns = (0...GridZoom.maxLevel).map { GridZoom.columns(forWidth: width, level: $0, defaultCell: Metrics.Library.Scaled.gridCell) }
+            #expect(Set(columns).count == columns.count)
+        }
     }
 
     @Test func libraryAndFoldersKeepSeparateOrders() {

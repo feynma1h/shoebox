@@ -29,7 +29,7 @@ struct BrowserPlaceholderView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .scanning(let found):
             ContentUnavailableView {
-                VStack(spacing: 14) {
+                VStack {
                     ProgressView().controlSize(.large)
                     Text("Scanning…")
                 }
@@ -88,7 +88,6 @@ struct BrowserPlaceholderView: View {
             Text("Plug in a drive or memory card, then add it to browse its photos and videos.")
             Label("Everything stays on this device. Nothing is uploaded, and your files change only when you ask.", systemImage: "lock.shield")
                 .font(.footnote)
-                .padding(.top, 6)
         } actions: {
             addButton
                 .buttonStyle(.borderedProminent)
