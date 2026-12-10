@@ -967,7 +967,7 @@ private struct MacCropTools: View {
     }
 }
 
-private extension CropAspect {
+extension CropAspect {
     /// The ratio as the list shows it: "4:3", or "3:4" in portrait.
     func title(portrait: Bool) -> String {
         guard portrait, hasOrientation else { return title }

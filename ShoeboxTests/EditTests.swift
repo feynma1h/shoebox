@@ -1155,3 +1155,55 @@ struct EditorMacValueTests {
     }
 }
 #endif
+
+/// The ticks the rulers and the Mac's bar sliders share.
+struct EditorTicksTests {
+    @Test func ticksCoverTheRangeWithEveryFifthLong() throws {
+        let ticks = EditorTicks(range: -1...1, step: 1 / Metrics.Editor.Math.ticksPerUnit)
+        let indices = try #require(ticks.indices)
+        #expect(indices == -20...20)
+        #expect(ticks.value(at: indices.lowerBound) == -1)
+        #expect(ticks.isMajor(0) && ticks.isMajor(-5) && !ticks.isMajor(3))
+        // Straighten: one per degree.
+        #expect(EditorTicks(range: EditRecipe.straightenRange, step: 1).indices?.count == 91)
+    }
+
+    @Test func aTickStandsOnTheFarEdge() {
+        let horizontal = EditorTicks.rect(at: 10, length: 4, depth: 8, axis: .horizontal)
+        #expect(horizontal == CGRect(x: 9.5, y: 4, width: 1, height: 4))
+        let vertical = EditorTicks.rect(at: 10, length: 4, depth: 8, axis: .vertical)
+        #expect(vertical == CGRect(x: 4, y: 9.5, width: 4, height: 1))
+    }
+}
+
+/// The Mac's preview strips render the photo across an adjustment's range.
+@MainActor
+struct EditorPreviewStripTests {
+    @Test func previewsFollowTheValuesAndKeepTheRestOfTheRecipe() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        #expect(await model.previews(of: .light, at: [0]).isEmpty)
+        await model.load(frame: TestImage.gradient())
+        model.recipe[.light] = 0.5
+        let previews = await model.previews(of: .light, at: [-1, 0, 1])
+        #expect(previews.count == 3)
+        let brightness = previews.map(TestImage.meanBrightness)
+        #expect(brightness[0] < brightness[1] && brightness[1] < brightness[2])
+        // The strip's renders leave the recipe alone.
+        #expect(model.recipe[.light] == 0.5)
+    }
+}
+
+#if os(macOS)
+/// The Mac's crop list names each ratio as it stands: "3:4" in portrait.
+struct CropAspectTitleTests {
+    @Test func portraitSwapsTheSides() {
+        #expect(CropAspect.ratio4x3.title(portrait: true) == "3:4")
+        #expect(CropAspect.ratio4x3.title(portrait: false) == "4:3")
+        #expect(CropAspect.wide16x9.title(portrait: true) == "9:16")
+        #expect(CropAspect.square.title(portrait: true) == CropAspect.square.title)
+        #expect(CropAspect.freeform.title(portrait: true) == CropAspect.freeform.title)
+    }
+}
+#endif
