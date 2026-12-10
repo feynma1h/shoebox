@@ -187,7 +187,9 @@ struct MediaViewerView: View {
                         model.cancelDismissDrag()
                     }
                 }
-                .ignoresSafeArea()
+                // Full screen, under the bars, the status bar and the home indicator. Not
+                // under an inspector column, which also takes its room as safe area.
+                .ignoresSafeArea(edges: model.showInfo ? .vertical : .all)
             }
 
             // Over the media at the bottom of the safe area, just above the bottom bar.
