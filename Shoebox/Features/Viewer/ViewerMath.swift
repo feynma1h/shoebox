@@ -270,21 +270,102 @@ nonisolated enum ViewerMath {
         return shown.width * shown.height >= cell.width * cell.height * M.flightTargetShare
     }
 
-    // MARK: Swipe up for info
+    // MARK: Swipe up for info (card over the media)
 
-    /// How far the media follows a vertical drag that reveals (upward) or hides (downward)
-    /// the info. It resists, so the drag reads as a pull rather than a move.
-    static func infoDragOffset(translationY: CGFloat, revealing: Bool) -> CGFloat {
-        let travel = revealing ? min(translationY, 0) : max(translationY, 0)
-        let limit = G.infoDragLimit
-        return max(min(travel * G.infoDragResistance, limit), -limit)
-    }
-
-    /// Whether a finished drag should reveal (upward) or hide (downward) the info.
+    /// Whether a finished drag should reveal (upward) or hide (downward) the info card.
     static func shouldToggleInfo(translationY: CGFloat, velocityY: CGFloat, revealing: Bool) -> Bool {
         let distance = revealing ? -translationY : translationY
         let speed = revealing ? -velocityY : velocityY
         return distance > G.infoToggleDistance || (distance > G.infoFlickDistance && speed > G.infoFlickSpeed)
+    }
+
+    // MARK: Info stacked under the media (iPhone)
+    //
+    // One progress value, 0 with the info put away and 1 with it shown, drives the media's
+    // frame, the panel's position and the chrome's fade. A drag moves it 1:1 with the finger:
+    // `travel` points of finger movement take it from one end to the other.
+
+    /// Finger travel between info hidden and info shown: the distance the top of the
+    /// panel moves, from the bottom of the screen to just under the media.
+    static func infoTravel(container: CGSize, mediaHeight: CGFloat) -> CGFloat {
+        max(container.height - mediaHeight, 1)
+    }
+
+    /// Progress for a drag that began at `start` and has moved `translationY` points
+    /// (upward is negative and reveals). Clamped to 0...1.
+    static func infoProgress(start: CGFloat, translationY: CGFloat, travel: CGFloat) -> CGFloat {
+        min(max(start - translationY / max(travel, 1), 0), 1)
+    }
+
+    /// Where a released drag would come to rest if it coasted on, as a scroll view's normal
+    /// deceleration would carry it. `rate` is the share of speed kept each millisecond
+    /// (`UIScrollView.DecelerationRate.normal`).
+    static func infoProjectedProgress(progress: CGFloat, velocityY: CGFloat, travel: CGFloat, rate: CGFloat) -> CGFloat {
+        let perMillisecond = velocityY / M.millisecondsPerSecond
+        let coast = perMillisecond * rate / (1 - rate)
+        return progress - coast / max(travel, 1)
+    }
+
+    /// The velocity to act on at release. UIKit can report the speed of the last movement
+    /// even after the finger rested before lifting; a finger that has not moved for a
+    /// moment is let go at rest.
+    static func releaseVelocity(reported: CGFloat, sinceLastMove: TimeInterval) -> CGFloat {
+        sinceLastMove > Metrics.Viewer.Timing.fingerAtRest ? 0 : reported
+    }
+
+    /// Whether a released drag settles with the info shown: the side the projected
+    /// position is on.
+    static func infoSettlesShown(progress: CGFloat, velocityY: CGFloat, travel: CGFloat, rate: CGFloat) -> Bool {
+        infoProjectedProgress(progress: progress, velocityY: velocityY, travel: travel, rate: rate) >= 0.5
+    }
+
+    /// Initial velocity for the spring that settles the progress from `progress` to
+    /// `target`, carrying on at the finger's speed: progress per second as a fraction of
+    /// the distance left (SwiftUI's convention for `initialVelocity`).
+    static func infoSpringVelocity(progress: CGFloat, target: CGFloat, velocityY: CGFloat, travel: CGFloat) -> CGFloat {
+        let remaining = target - progress
+        guard abs(remaining) > M.zoomTolerance else { return 0 }
+        let perSecond = -velocityY / max(travel, 1)
+        let range = M.springVelocityRange
+        return min(max(perSecond / remaining, range.lowerBound), range.upperBound)
+    }
+
+    /// The media's resting frame with the info shown: the full width, `mediaHeight` tall,
+    /// at the top of the screen (aspect-filled into it, so it may be cropped).
+    static func infoMediaBand(container: CGSize, mediaHeight: CGFloat) -> CGRect {
+        CGRect(x: 0, y: 0, width: container.width, height: mediaHeight)
+    }
+
+    /// Pose and clip of the media at `progress`: its fitted frame on the full stage at 0,
+    /// aspect-filling the top band at 1, in a straight line in between.
+    /// - Parameters:
+    ///   - media: the media's aspect-fitted frame on the full stage.
+    ///   - container: the stage.
+    ///   - mediaHeight: the band's height with the info shown.
+    static func infoRevealPose(media: CGRect, container: CGSize, mediaHeight: CGFloat,
+                               progress: CGFloat) -> (pose: DismissPose, clip: CGRect) {
+        let band = infoMediaBand(container: container, mediaHeight: mediaHeight)
+        let frame = interpolate(media, band, progress)
+        let clipHeight = container.height + (mediaHeight - container.height) * progress
+        let clip = CGRect(x: 0, y: 0, width: container.width, height: max(clipHeight, 0))
+        return (fillPose(media: media, filling: frame, container: container), clip)
+    }
+
+    /// Top of the panel at `progress`: off the bottom of the screen at 0, just under the
+    /// media at 1. It moves with the finger.
+    static func infoPanelTop(container: CGSize, mediaHeight: CGFloat, progress: CGFloat) -> CGFloat {
+        container.height + (mediaHeight - container.height) * progress
+    }
+
+    /// Height of the media above the stacked info: what the item needs at the full width
+    /// (its aspect ratio), kept to a share of the screen so neither the media nor the info
+    /// gets squeezed out.
+    static func infoMediaHeight(container: CGSize, aspectRatio: CGFloat?) -> CGFloat {
+        guard container.width > 0, container.height > 0 else { return 0 }
+        let natural = aspectRatio.flatMap { $0 > 0 ? container.width / $0 : nil }
+            ?? container.height * M.infoMediaShareUnknown
+        let share = M.infoMediaShare
+        return min(max(natural, container.height * share.lowerBound), container.height * share.upperBound).rounded()
     }
 
     // MARK: Filmstrip

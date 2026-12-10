@@ -122,7 +122,7 @@ struct ViewerPager: UIViewControllerRepresentable {
         // MARK: Vertical swipes: down to dismiss, up for info
 
         /// A mostly-vertical drag begins: downward it dismisses the viewer (or, with the
-        /// info showing beside the media, puts the info away first); upward it reveals the
+        /// info showing, puts the info away first); upward it reveals the
         /// info, as in Photos. A zoomed photo keeps its drags for panning, unless it is
         /// already at its top edge (or is shorter than the screen): then there is nothing
         /// to pan down to and the swipe dismisses. Decided once, when the drag starts.
@@ -167,6 +167,14 @@ struct ViewerPager: UIViewControllerRepresentable {
             true
         }
 
+        /// While the info is stacked under the media, a downward drag on the media puts the
+        /// info away. Any other pan outside the pager's own scroll views must then wait for
+        /// ours, so the same drag cannot do two things. Otherwise nothing is held back.
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            model.infoIsStacked && model.showInfo && other is UIPanGestureRecognizer && !(other.view is UIScrollView)
+        }
+
         @objc func handleVerticalPan(_ pan: UIPanGestureRecognizer) {
             switch verticalPan {
             case .dismiss: handleDismissPan(pan)
@@ -175,23 +183,59 @@ struct ViewerPager: UIViewControllerRepresentable {
             }
         }
 
-        /// The media follows the finger a little; letting go far or fast enough shows or
-        /// hides the info (the info button mirrors it: both drive `model.showInfo`).
+        /// Info in a card over the media (iPad): the media stays where it is; letting go far
+        /// or fast enough shows or hides the card (the info button mirrors it: both drive
+        /// `model.showInfo`). Info stacked under the media (iPhone): the media, the panel
+        /// and the chrome follow the finger 1:1.
         private func handleInfoPan(_ pan: UIPanGestureRecognizer, revealing: Bool) {
+            guard !model.infoIsStacked else {
+                handleStackedInfoPan(pan)
+                return
+            }
             let translation = pan.translation(in: pan.view)
             switch pan.state {
-            case .began, .changed:
-                if pan.state == .began { setPagingEnabled(false) }
-                model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
+            case .began:
+                setPagingEnabled(false)
             case .ended, .cancelled, .failed:
                 setPagingEnabled(true)
                 let velocity = pan.velocity(in: pan.view)
                 let toggle = pan.state == .ended
                     && ViewerMath.shouldToggleInfo(translationY: translation.y, velocityY: velocity.y, revealing: revealing)
-                withAnimation(.smooth) {
-                    if toggle { model.showInfo = revealing }
-                    model.infoDragOffset = 0
+                if toggle { withAnimation(.smooth) { model.showInfo = revealing } }
+            default:
+                break
+            }
+        }
+
+        /// When the stacked-info drag last moved, to tell a flick from a finger at rest.
+        private var infoLastMove = Date.distantPast
+        private var infoLastY: CGFloat = 0
+
+        private func handleStackedInfoPan(_ pan: UIPanGestureRecognizer) {
+            // In the window: the pager itself is scaled and moved by this very drag.
+            let translationY = pan.translation(in: pan.view?.window).y
+            switch pan.state {
+            case .began:
+                setPagingEnabled(false)
+                freezeZoomView()
+                model.beginInfoDrag()
+                infoLastMove = .now
+                infoLastY = translationY
+                fallthrough
+            case .changed:
+                if translationY != infoLastY {
+                    infoLastMove = .now
+                    infoLastY = translationY
                 }
+                model.updateInfoDrag(translationY: translationY)
+            case .ended, .cancelled, .failed:
+                setPagingEnabled(true)
+                unfreezeZoomView()
+                let velocityY = ViewerMath.releaseVelocity(reported: pan.velocity(in: pan.view?.window).y,
+                                                           sinceLastMove: Date.now.timeIntervalSince(infoLastMove))
+                DebugHooks.trace("info drag ends translation=\(translationY) velocity=\(velocityY) progress=\(model.infoProgress)")
+                model.endInfoDrag(velocityY: velocityY, decelerationRate: UIScrollView.DecelerationRate.normal.rawValue,
+                                  cancelled: pan.state != .ended)
             default:
                 break
             }

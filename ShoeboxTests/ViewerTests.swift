@@ -315,14 +315,35 @@ struct ViewerMathTests {
         #expect(ViewerMath.shouldToggleInfo(translationY: far, velocityY: 0, revealing: false))
         #expect(ViewerMath.shouldToggleInfo(translationY: short, velocityY: fast, revealing: false))
         #expect(!ViewerMath.shouldToggleInfo(translationY: -far, velocityY: -fast, revealing: false))
+    }
 
-        // The media follows the pull with resistance, in one direction only, up to a limit.
-        let pull = ViewerMath.infoDragOffset(translationY: -10, revealing: true)
-        #expect(pull < 0 && pull > -10)
-        #expect(ViewerMath.infoDragOffset(translationY: 50, revealing: true) == 0)
-        #expect(ViewerMath.infoDragOffset(translationY: -100_000, revealing: true) == -gesture.infoDragLimit)
-        #expect(ViewerMath.infoDragOffset(translationY: 10, revealing: false) > 0)
-        #expect(ViewerMath.infoDragOffset(translationY: -50, revealing: false) == 0)
+    @Test func stackedInfoFollowsTheFingerAndSettlesWhereItWasHeading() {
+        let screen = CGSize(width: 402, height: 874)
+        // A landscape photo sits as tall as the width asks; a panorama and a tall photo
+        // are kept to their shares of the screen.
+        let share = Metrics.Viewer.Math.infoMediaShare
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 4.0 / 3) == (402 * 3.0 / 4).rounded())
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 10) == (874 * share.lowerBound).rounded())
+        #expect(ViewerMath.infoMediaHeight(container: screen, aspectRatio: 9.0 / 16) == (874 * share.upperBound).rounded())
+
+        let mediaHeight: CGFloat = 300
+        let travel = ViewerMath.infoTravel(container: screen, mediaHeight: mediaHeight)
+        #expect(travel == 574)
+        // 1:1 with the finger, clamped to 0...1.
+        #expect(ViewerMath.infoProgress(start: 0, translationY: -travel / 2, travel: travel) == 0.5)
+        #expect(ViewerMath.infoProgress(start: 1, translationY: travel * 2, travel: travel) == 0)
+        // The panel's top runs from the bottom edge to just under the media.
+        #expect(ViewerMath.infoPanelTop(container: screen, mediaHeight: mediaHeight, progress: 0) == 874)
+        #expect(ViewerMath.infoPanelTop(container: screen, mediaHeight: mediaHeight, progress: 1) == mediaHeight)
+
+        // Released at rest it settles on the nearer side; a flick carries it on.
+        let rate: CGFloat = 0.998
+        #expect(!ViewerMath.infoSettlesShown(progress: 0.3, velocityY: 0, travel: travel, rate: rate))
+        #expect(ViewerMath.infoSettlesShown(progress: 0.3, velocityY: -800, travel: travel, rate: rate))
+        #expect(!ViewerMath.infoSettlesShown(progress: 0.7, velocityY: 800, travel: travel, rate: rate))
+        // A finger that rested before lifting is let go at rest.
+        #expect(ViewerMath.releaseVelocity(reported: -800, sinceLastMove: 1) == 0)
+        #expect(ViewerMath.releaseVelocity(reported: -800, sinceLastMove: 0) == -800)
     }
 
     @Test func filmstripDragMapsToIndex() {
@@ -535,24 +556,42 @@ struct ViewerModelTests {
         #expect(!model.chromeVisible)
     }
 
-    @Test func infoSwipeOffsetMeansDragging() {
+    @Test func stackedInfoDragMovesTheProgress() {
         let model = ViewerModel()
+        model.infoTravel = 500
         #expect(!model.isDraggingInfo)
-        model.infoDragOffset = ViewerMath.infoDragOffset(translationY: -50, revealing: true)
+        model.beginInfoDrag()
         #expect(model.isDraggingInfo)
         #expect(model.analysisGestureContext.isDraggingInfo)
-        model.infoDragOffset = 0
+        model.updateInfoDrag(translationY: -250)
+        #expect(model.infoProgress == 0.5)
+        // Let go at rest past half way: it settles shown.
+        model.updateInfoDrag(translationY: -300)
+        model.endInfoDrag(velocityY: 0, decelerationRate: 0.998)
         #expect(!model.isDraggingInfo)
+        #expect(model.showInfo)
+        #expect(model.infoProgress == 1)
+        // A cancelled drag goes back to where it began.
+        model.beginInfoDrag()
+        model.updateInfoDrag(translationY: 400)
+        model.endInfoDrag(velocityY: 0, decelerationRate: 0.998, cancelled: true)
+        #expect(model.showInfo)
     }
 
-    @Test func videosStartMutedAndUnmutingSticks() {
+    @Test func videosStartMutedOnIOSAndUnmutingSticks() {
         let model = ViewerModel()
+        // iOS plays at once, silent; the Mac waits for play and plays with sound.
+        #if os(iOS)
         #expect(model.videosMuted)
-        model.toggleMuted()
+        #else
         #expect(!model.videosMuted)
+        #endif
+        let before = model.videosMuted
+        model.toggleMuted()
+        #expect(model.videosMuted != before)
         // Paging does not reset the choice.
         model.setItems(makeItems(3), preferredID: nil)
         model.step(by: 1)
-        #expect(!model.videosMuted)
+        #expect(model.videosMuted != before)
     }
 }

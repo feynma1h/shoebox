@@ -20,6 +20,16 @@ extension Metrics {
             static let filmstripCurrentGap: CGFloat = 12
             /// Corner radius of a cell (the current one gets twice this).
             static let filmstripCornerRadius: CGFloat = 2
+            /// The Info card's width over the media (iPad, Mac). A grouped form has no width
+            /// of its own (it takes what it is given) and the card floats free of any column,
+            /// so it starts at the width a label and a value fit side by side at the default
+            /// text size, and grows with the reader's text size. It never takes more than the
+            /// safe area's width.
+            static let infoCardWidth: CGFloat = 320
+            /// The least corner of that card: the minimum of its `ConcentricRectangle`, which
+            /// otherwise follows the window's corners. Over the Mac's media there is no
+            /// container shape to follow, and a square card looks pasted on.
+            static let infoCardCorner: CGFloat = 12
         }
 
         /// Distances and speeds that decide what a drag means. The system gestures they sit
@@ -29,14 +39,11 @@ extension Metrics {
             /// A vertical swipe on the media must be this many times steeper than it is wide,
             /// so a diagonal page turn is not taken for one.
             static let verticalSwipeSteepness: CGFloat = 1.5
-            /// A swipe up (or down) shows (or hides) the info once it has travelled this far…
+            /// A swipe up (or down) shows (or hides) the info card once it has travelled this far…
             static let infoToggleDistance: CGFloat = 70
             /// …or this far at this speed (points per second): a flick.
             static let infoFlickDistance: CGFloat = 20
             static let infoFlickSpeed: CGFloat = 600
-            /// How much of a swipe for the info the media follows, and the most it moves.
-            static let infoDragResistance: CGFloat = 0.4
-            static let infoDragLimit: CGFloat = 80
             /// A reversal of a swipe down only counts past this distance, so the wobble of a
             /// finger at rest does not flip the outcome.
             static let dismissReversal: CGFloat = 4
@@ -88,6 +95,15 @@ extension Metrics {
             static let decodeExcess: Double = 1.5
             /// A new bitmap whose aspect ratio differs by more than this relays out the zoom.
             static let aspectTolerance: CGFloat = 0.01
+            /// The media above the stacked info (iPhone) is as tall as its aspect ratio asks at
+            /// the full width, but takes at least the first share of the screen (a panorama
+            /// stays visible) and at most the second (a tall photo leaves the info room to be
+            /// read); an item of unknown shape takes `infoMediaShareUnknown`.
+            static let infoMediaShare: ClosedRange<CGFloat> = 0.25...0.48
+            static let infoMediaShareUnknown: CGFloat = 0.4
+            /// Velocities come in points per second, a scroll view's deceleration rate per
+            /// millisecond.
+            static let millisecondsPerSecond: CGFloat = 1000
         }
 
         /// Pixel and memory budgets. These trade memory and decode time against sharpness.
@@ -135,6 +151,9 @@ extension Metrics {
             static let filmstripLoadDelay: Duration = .milliseconds(60)
             /// How often the video position is read while playing.
             static let playbackTicksPerSecond: Int32 = 20
+            /// A finger that has not moved for this long before it lifts is let go at rest:
+            /// UIKit still reports the speed of its last movement.
+            static let fingerAtRest: TimeInterval = 0.08
             /// A video this close to its end counts as at the end.
             static let videoEndTolerance: Double = 0.05
             /// After asking to eject a drive, the player comes back if the drive is still there

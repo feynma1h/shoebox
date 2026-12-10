@@ -13,11 +13,23 @@ final class ViewerModel {
     private(set) var itemsVersion = 0
 
     var chromeVisible = true
-    /// Whether the info is shown: a sheet on iPhone, an inspector beside the media on iPad
-    /// and Mac.
-    var showInfo = false
-    /// How far the media is pulled by a swipe that reveals or hides the info (iOS).
-    var infoDragOffset: CGFloat = 0
+    /// Whether the info is shown: under the media on iPhone (`infoIsStacked`), in a card
+    /// over it on iPad and the Mac. Setting it also moves `infoProgress` to the matching
+    /// end, inside the caller's animation, so the button, the keyboard shortcut and a
+    /// released drag all animate the same value.
+    var showInfo = false {
+        didSet { infoProgress = showInfo ? 1 : 0 }
+    }
+    /// How far the stacked info is in: 0 put away, 1 shown. Follows the finger during a
+    /// drag; otherwise mirrors `showInfo`.
+    private(set) var infoProgress: CGFloat = 0
+    /// Finger travel between info hidden and shown in the stacked layout; set by the layout.
+    @ObservationIgnored var infoTravel: CGFloat = 1
+    /// Progress when the drag in progress began; nil with no drag.
+    @ObservationIgnored private var infoDragStart: CGFloat?
+    /// The info sits under the media, which moves up to make room (iPhone), rather than in
+    /// a card over it. Set by the viewer's layout.
+    var infoIsStacked = false
     /// Where the chrome sits on screen, measured by the viewer (iOS); the Live Text button
     /// keeps clear of it. Nil until measured.
     var chromeLayout: ViewerChromeLayout?
@@ -123,7 +135,8 @@ final class ViewerModel {
 
     func toggleChrome() {
         // With the info open the bars stay up: they hold the Info button that puts it away.
-        guard !showInfo else { return }
+        // (A tap on the media changes nothing then, as in Photos.)
+        guard !showInfo, !isDraggingInfo else { return }
         // One animation for everything that goes with the chrome: the system bars, the
         // status bar, the floating controls and the background.
         withAnimation { chromeVisible.toggle() }
@@ -139,10 +152,39 @@ final class ViewerModel {
         // mid-pinch would resize the zooming view under the user's fingers.
     }
 
-    // MARK: Info swipe
+    // MARK: Info drag (stacked layout)
 
-    /// A swipe on the media is pulling the info in or out.
-    var isDraggingInfo: Bool { infoDragOffset != 0 }
+    var isDraggingInfo: Bool { infoDragStart != nil }
+
+    /// A drag on the media or on the info panel has taken over the info's position.
+    func beginInfoDrag() {
+        guard infoDragStart == nil else { return }
+        infoDragStart = infoProgress
+    }
+
+    /// Moves the info with the finger: `translationY` points since the drag began.
+    func updateInfoDrag(translationY: CGFloat) {
+        guard let start = infoDragStart else { return }
+        infoProgress = ViewerMath.infoProgress(start: start, translationY: translationY, travel: infoTravel)
+    }
+
+    /// Settles on the side the drag was heading for, carrying the finger's velocity.
+    /// A cancelled drag (the system took the touch) goes back to where it started.
+    /// - Parameter decelerationRate: the scroll view deceleration the projection follows.
+    func endInfoDrag(velocityY: CGFloat, decelerationRate: CGFloat, cancelled: Bool = false) {
+        guard let start = infoDragStart else { return }
+        infoDragStart = nil
+        let shown = cancelled
+            ? start >= 0.5
+            : ViewerMath.infoSettlesShown(progress: infoProgress, velocityY: velocityY, travel: infoTravel,
+                                          rate: decelerationRate)
+        let velocity = cancelled ? 0 : ViewerMath.infoSpringVelocity(
+            progress: infoProgress, target: shown ? 1 : 0, velocityY: velocityY, travel: infoTravel)
+        // The system's smooth spring, without a bounce: a flick lands without overshooting.
+        withAnimation(.interpolatingSpring(.smooth, initialVelocity: velocity)) {
+            showInfo = shown
+        }
+    }
 
     // MARK: Video
 
