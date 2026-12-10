@@ -82,7 +82,7 @@ struct AvailableVolumesSection: View {
                         HStack {
                             Label(volume.name, systemImage: "externaldrive.badge.plus")
                                 .lineLimit(1)
-                            Spacer(minLength: 4)
+                            Spacer()
                             Button("Connect") { appState.presentFolderPicker(startingAt: volume.url) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)

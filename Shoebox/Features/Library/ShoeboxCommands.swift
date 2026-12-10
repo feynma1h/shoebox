@@ -35,7 +35,7 @@ struct ShoeboxCommands: Commands {
     }
 
     private func stepZoom(_ delta: Int) {
-        withAnimation(.snappy(duration: 0.3)) {
+        withAnimation(.snappy) {
             zoomLevel = GridZoom.clamp(zoomLevel + delta)
         }
     }

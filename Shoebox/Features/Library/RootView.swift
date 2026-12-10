@@ -26,9 +26,7 @@ struct RootView: View {
         .sourceManagement(appState: appState, library: library)
         .writeGrantPrompt(appState: appState, library: library)
         .viewerPresentation(appState: appState, library: library, namespace: thumbnailNamespace)
-        #if os(macOS)
-        .frame(minWidth: 720, minHeight: 460)
-        #else
+        #if os(iOS)
         .sheet(isPresented: $appState.isShowingSettings) {
             SettingsSheet()
         }
@@ -64,9 +62,6 @@ struct RootView: View {
 /// browser stays alive underneath so its scroll position survives.
 struct DetailView: View {
     @Environment(AppState.self) private var appState
-    #if os(iOS)
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    #endif
 
     var body: some View {
         #if os(macOS)
@@ -83,15 +78,11 @@ struct DetailView: View {
                 .id(session.id)
             }
             DriveNoticeBanner()
-                .padding(.bottom, 20)
+                .padding(.bottom)
         }
         #else
+        // Each page shows the notice itself, so it sits clear of the page's bottom bar.
         BrowserStack()
-            .overlay(alignment: .bottom) {
-                DriveNoticeBanner()
-                    // Clear of the bottom toolbar on iPhone.
-                    .padding(.bottom, horizontalSizeClass == .compact ? 72 : 20)
-            }
         #endif
     }
 }
@@ -108,14 +99,17 @@ struct BrowserStack: View {
         } else if appState.selection == .recentlyDeleted {
             NavigationStack {
                 RecentlyDeletedView()
+                    .driveNoticeOverPage()
             }
         } else {
             let root = BrowseTarget(appState.selection ?? .library)
             NavigationStack(path: $appState.path) {
                 MediaBrowserPage(target: root)
                     .id(root)
+                    .driveNoticeOverPage()
                     .navigationDestination(for: FolderRef.self) { folder in
                         MediaBrowserPage(target: .folder(folder))
+                            .driveNoticeOverPage()
                     }
             }
         }
@@ -123,6 +117,18 @@ struct BrowserStack: View {
 }
 
 private extension View {
+    /// iOS: the drive notice over a page, inside its safe area, so above its bottom bar.
+    @ViewBuilder
+    func driveNoticeOverPage() -> some View {
+        #if os(iOS)
+        overlay(alignment: .bottom) {
+            DriveNoticeBanner().padding(.bottom)
+        }
+        #else
+        self
+        #endif
+    }
+
     /// Folder picker, add errors and the remove confirmation.
     func sourceManagement(appState: AppState, library: Library) -> some View {
         @Bindable var appState = appState

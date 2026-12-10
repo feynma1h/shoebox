@@ -103,7 +103,7 @@ final class AppState {
         pickerDirectory = library.rootURL(of: sourceID)?.deletingLastPathComponent()
         if wasViewerOpen {
             Task {
-                try? await Task.sleep(for: .milliseconds(600))
+                try? await Task.sleep(for: Metrics.Library.Timing.viewerDismissal)
                 isPickingFolder = true
             }
         } else {
@@ -145,7 +145,7 @@ final class AppState {
         if viewer != nil, leftBehindID != nil {
             leftBehindExpiry?.cancel()
             leftBehindExpiry = Task {
-                try? await Task.sleep(for: .milliseconds(1500))
+                try? await Task.sleep(for: Metrics.Library.Timing.leftBehindCell)
                 if !Task.isCancelled { leftBehindID = nil }
             }
         }

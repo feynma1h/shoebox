@@ -9,9 +9,9 @@ final class CellThumbnailCache {
 
     private init() {
         #if os(macOS)
-        cache.totalCostLimit = 384 * 1024 * 1024
+        cache.totalCostLimit = Metrics.Library.Pixels.cellCacheMac
         #else
-        cache.totalCostLimit = 128 * 1024 * 1024
+        cache.totalCostLimit = Metrics.Library.Pixels.cellCachePhone
         #endif
     }
 
@@ -53,7 +53,7 @@ final class CellThumbnailCache {
 final class ThumbnailLoadGate {
     static let shared = ThumbnailLoadGate()
 
-    private var available = 8
+    private var available = Metrics.Library.Pixels.concurrentThumbnailLoads
     private var nextID: UInt64 = 0
     private var waiters: [(id: UInt64, continuation: CheckedContinuation<Bool, Never>)] = []
 

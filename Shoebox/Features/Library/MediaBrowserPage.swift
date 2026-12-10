@@ -141,7 +141,7 @@ struct MediaBrowserPage: View {
     private func reload() async {
         if !searchText.isEmpty, model.snapshot.query?.search != searchText {
             // Debounce typing.
-            try? await Task.sleep(for: .milliseconds(200))
+            try? await Task.sleep(for: Metrics.Library.Timing.searchDebounce)
             guard !Task.isCancelled else { return }
         }
         if let folder = target.folder {
@@ -260,7 +260,7 @@ struct MediaBrowserPage: View {
         entry = ViewEntry(grouping: newGrouping, index: index, isFiner: isFiner)
         if let item { topItem.index = item }
         visibleDates = nil
-        withAnimation(.smooth(duration: 0.4)) { storedGrouping = newGrouping }
+        withAnimation(.smooth) { storedGrouping = newGrouping }
     }
 
     // MARK: Dates on screen
@@ -275,7 +275,7 @@ struct MediaBrowserPage: View {
         guard text != visibleDates else { return }
         // Cross-fades between the count and the dates; plain changes while scrolling.
         if (text == nil) != (visibleDates == nil) {
-            withAnimation(.easeInOut(duration: 0.2)) { visibleDates = text }
+            withAnimation(.easeInOut) { visibleDates = text }
         } else {
             visibleDates = text
         }
@@ -415,12 +415,10 @@ struct ViewEntry {
     var index: Int?
     var isFiner = true
 
-    /// Tapping into a finer view zooms in (the new view grows into place); going back to
-    /// a coarser one zooms out.
+    /// Tapping into a finer view zooms in (both views grow, blurring across); going back to
+    /// a coarser one zooms out (the old view shrinks away as the new one grows in).
     var transition: AnyTransition {
-        let small = AnyTransition.scale(scale: 0.88).combined(with: .opacity)
-        let large = AnyTransition.scale(scale: 1.12).combined(with: .opacity)
-        return isFiner ? .asymmetric(insertion: small, removal: large) : .asymmetric(insertion: large, removal: small)
+        AnyTransition(.blurReplace(isFiner ? .upUp : .downUp))
     }
 }
 

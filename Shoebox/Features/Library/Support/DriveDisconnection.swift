@@ -81,7 +81,7 @@ struct DriveNoticeBanner: View {
 
     var body: some View {
         if let notice = appState.driveNotice {
-            HStack(spacing: 10) {
+            HStack {
                 Image(systemName: notice.kind == .disconnected ? "externaldrive.badge.xmark" : "externaldrive.badge.checkmark")
                     .foregroundStyle(notice.kind == .disconnected ? Color.secondary : Color.green)
                 Text(message(for: notice))
@@ -93,14 +93,13 @@ struct DriveNoticeBanner: View {
                         .buttonStyle(.borderless)
                 }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
+            .padding()
             .glassEffect(.regular, in: .capsule)
-            .padding(.horizontal, 16)
+            .padding(.horizontal)
             .transition(.move(edge: .bottom).combined(with: .opacity))
             .accessibilityElement(children: .combine)
             .task(id: notice.id) {
-                try? await Task.sleep(for: .seconds(notice.kind == .disconnected ? 4 : 10))
+                try? await Task.sleep(for: notice.kind == .disconnected ? Metrics.Library.Timing.disconnectedNotice : Metrics.Library.Timing.reconnectedNotice)
                 guard !Task.isCancelled, appState.driveNotice?.id == notice.id else { return }
                 withAnimation(.snappy) { appState.driveNotice = nil }
             }
