@@ -88,9 +88,12 @@ struct DriveNoticeBanner: View {
                     .font(.subheadline.weight(.medium))
                     .lineLimit(2)
                 if notice.kind == .reconnected {
+                    // A button that looks like one: as bare text it read as a grey label on the
+                    // Mac. A capsule inside the banner's capsule, at the system's size.
                     Button("Return to Folder") { appState.returnToPlace(on: notice.sourceID) }
                         .font(.subheadline.weight(.semibold))
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                 }
             }
             .padding()

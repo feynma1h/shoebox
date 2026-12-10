@@ -3,7 +3,8 @@ import SwiftUI
 /// Toolbar of a browser page: grouping control, zoom, and the sort menu at the
 /// top right, which (as in Photos) also carries the filter and view options.
 /// On iPhone and iPad, Select at the top right turns it into Photos' select-mode
-/// toolbar: Cancel at the top, Share, the count, ⋯ and Delete at the bottom.
+/// toolbar: the sort menu and ⋯ in one capsule at the top right with the system's close
+/// button beside it; Share, the count and Delete at the bottom.
 /// On the Mac a Share button shares the grid's selection.
 struct BrowserToolbar: ToolbarContent {
     @Binding var sort: MediaSort
@@ -33,16 +34,15 @@ struct BrowserToolbar: ToolbarContent {
     #if os(iOS)
     @ToolbarContentBuilder
     private var selectModeItems: some ToolbarContent {
-        ToolbarItem(placement: .topBarTrailing) {
-            Button("Cancel") { selection.endSelecting() }
-                .buttonStyle(.glass)
-                .controlSize(.large)
-                // Its whole word; the bar would otherwise squeeze it.
-                .fixedSize()
+        // The sort menu stays, sharing a capsule with ⋯; the system's close button leaves.
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            sortMenu
+            moreMenu
         }
-        // The button draws its own glass, in a capsule of its own (apart from search).
-        .sharedBackgroundVisibility(.hidden)
         ToolbarSpacer(.fixed, placement: .topBarTrailing)
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(role: .close) { selection.endSelecting() }
+        }
         ToolbarItem(placement: .bottomBar) {
             BulkShareButton(items: selectedItems)
         }
@@ -55,26 +55,30 @@ struct BrowserToolbar: ToolbarContent {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarSpacer(.flexible, placement: .bottomBar)
-        ToolbarItemGroup(placement: .bottomBar) {
-            Menu {
-                Section {
-                    BulkCopyButton(items: selectedItems)
-                    BulkDuplicateButton(items: selectedItems) { selection.endSelecting() }
-                }
-                Section {
-                    if !allItems.isEmpty, selectedItems.count == allItems.count {
-                        Button("Deselect All", systemImage: "circle.dashed") { selection.clear() }
-                    } else {
-                        Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(allItems) }
-                    }
-                }
-                Section {
-                    WriteAccessNotes(items: selectedItems)
-                }
-            } label: {
-                Label("More", systemImage: "ellipsis")
-            }
+        ToolbarItem(placement: .bottomBar) {
             BulkDeleteButton(items: selectedItems, onConfirm: { selection.endSelecting() }, showsCount: false)
+        }
+    }
+
+    /// ⋯ in select mode: Copy, Duplicate, Select All or Deselect All, and write-access notes.
+    private var moreMenu: some View {
+        Menu {
+            Section {
+                BulkCopyButton(items: selectedItems)
+                BulkDuplicateButton(items: selectedItems) { selection.endSelecting() }
+            }
+            Section {
+                if !allItems.isEmpty, selectedItems.count == allItems.count {
+                    Button("Deselect All", systemImage: "circle.dashed") { selection.clear() }
+                } else {
+                    Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(allItems) }
+                }
+            }
+            Section {
+                WriteAccessNotes(items: selectedItems)
+            }
+        } label: {
+            Label("More", systemImage: "ellipsis")
         }
     }
     #endif
@@ -94,14 +98,18 @@ struct BrowserToolbar: ToolbarContent {
                 }
             }
             .pickerStyle(.segmented)
+            #if os(iOS)
+            // The large size gives each segment the system's full padding, so the selected
+            // segment's pill no longer hugs its word. Fixed, the control keeps that size: left
+            // to the bar it stretched across the whole width in landscape.
+            .controlSize(.large)
             .fixedSize()
+            #endif
             // Years and Months need a chronological order.
             .disabled(!sort.groupsByDate)
             .help("Show years, months or all photos")
         }
-        // The segmented control draws its own capsule; the bar's glass behind it
-        // would add a second outline around it.
-        .sharedBackgroundVisibility(.hidden)
+        .groupingBackground()
 
         #if os(iOS)
         if horizontalSizeClass == .compact {
@@ -144,6 +152,10 @@ struct BrowserToolbar: ToolbarContent {
                     .controlSize(.large)
                     .fixedSize()
                     .disabled(allItems.isEmpty)
+                    // A pushed page starts with no items, so Select starts disabled; the
+                    // prominent glass then kept its disabled look (a blank white capsule)
+                    // after the items arrived. A new button when that changes draws it afresh.
+                    .id(allItems.isEmpty)
             }
         }
         if horizontalSizeClass != .compact {
@@ -223,5 +235,18 @@ struct BrowserToolbar: ToolbarContent {
         let level = GridZoom.clamp(zoomLevel + delta)
         guard level != zoomLevel else { return }
         withAnimation(.snappy) { zoomLevel = level }
+    }
+}
+
+private extension ToolbarContent {
+    /// The Group By control's backing. On iPhone and iPad the segmented control draws its own
+    /// track, and the bar's glass behind it showed as a second ring. On the Mac it draws none in
+    /// a toolbar: the bar's glass is its track, and without it only the selected pill showed.
+    func groupingBackground() -> some ToolbarContent {
+        #if os(iOS)
+        sharedBackgroundVisibility(.hidden)
+        #else
+        self
+        #endif
     }
 }

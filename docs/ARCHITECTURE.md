@@ -100,10 +100,13 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   to the items still in the grid (deleted, gone with a drive, or hidden by filter or search).
   Switching the sidebar makes a new page, so its selection starts empty; a pushed folder page has
   its own and the page below keeps its.
-- iPhone / iPad: Select (top right) enters select mode: the title reads "N Photos Selected", a tap
-  toggles a cell (blue checkmark, veiled picture) instead of opening it, and the bottom bar holds
-  Share, the count, a ⋯ menu (Copy, Duplicate, Select All / Deselect All, write-access notes) and
-  Delete; Cancel leaves. Delete and Duplicate end select mode. Swipe to select:
+- iPhone / iPad: Select (top right, the prominent glass style) enters select mode: the title reads
+  "N Photos Selected", a tap toggles a cell (blue checkmark, veiled picture) instead of opening it,
+  the sort menu stays at the top right in one capsule with a ⋯ menu (Copy, Duplicate, Select All /
+  Deselect All, write-access notes), the system's close button (`Button(role: .close)`) beside it
+  leaves, and the bottom bar holds Share, the count and Delete. Delete and Duplicate end select
+  mode. Select starts disabled on a page still loading; it takes a new identity once enabled, or
+  the prominent glass kept its disabled look. Swipe to select:
   `SwipeToSelectGesture` (`Grid/SwipeToSelect.swift`, a `UIPanGestureRecognizer` that only
   begins on a sideways start, and that the scroll view's pan waits for) plus `GridHitTester`,
   which visible rows keep told of their frames in the grid's content space while select mode is
@@ -119,7 +122,12 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
 
 ## Grid grouping, sorts and covers
 
-- `GridGrouping` is Years · Months · All (a stored `days` becomes `all` via `StorageKeys.migrate`).
+- `GridGrouping` is Years · Months · All (a stored `days` becomes `all` via `StorageKeys.migrate`),
+  a segmented control at the bottom on iPhone and iPad and in the middle of the Mac toolbar. No
+  width is typed: on iPhone and iPad it is large and fixed in size (the large size pads each
+  segment, so the selected pill fills it; left to the bar it stretched across landscape), and it
+  draws its own track, so the bar's glass is hidden behind it. A macOS toolbar's segmented control
+  draws no track, so there the bar's glass is its track and the segments share the bar's width.
   Years and Months are card views (`Grid/DateCardsView.swift`) built from `GridSnapshot.years` /
   `.months` (`DateCard`), derived off the main actor with the rest of the snapshot.
 - Two sorts: `grid.sort` for the Library (default Oldest First, opening at the newest end) and
