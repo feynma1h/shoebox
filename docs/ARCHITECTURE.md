@@ -189,16 +189,30 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   the row and ruler side by side (scaled control size and default spacing, no width typed in). Every
   tab, the video editor's Video tab included, keeps the row's and ruler's room, so the column is one
   width in all of them and the picture never moves when the tab changes; a long name shrinks to fit.
-  Regular on the Mac: the system inspector holding `MacEditorSidebar`, a plain `List` with the list's
-  own separators between groups and no boxes (Adjust's groups as `DisclosureGroup` rows: symbol and
-  name, then Revert once the group changed, AUTO in an outlined capsule where it has one and the
-  on/off checkmark; inside, the summary slider and, under Options, Photos for Mac's bars
-  (`EditorBarSlider`: name and value inside one rounded bar, a marker at neutral and a lighter fill
-  to the value, dragged anywhere, double-click resets, VoiceOver adjusts; no checkmarks of their
-  own); the filter grid; Crop's aspect pickers and Straighten) or, in the Video tab,
-  `MacVideoSidebar`. Mac values show as −1.00…1.00 with two decimals (`EditorMacValue`); iPhone
-  and iPad keep −100…100. Standard sliders fill from their neutral value
-  (`Slider(value:in:neutralValue:)`). The Mac toolbar has `EditorMacTools` (Rotate `rotate.left` ⌘R,
+  Regular on the Mac: the system inspector holding `MacEditorSidebar`, Photos for Mac's sidebar.
+  Each panel (`MacSidebarPanel`) has its name in capitals (ADJUST, FILTERS, CROP, VIDEO) over its
+  only fixed divider, then its tools in a scroll view. Not a `List`: a list row tracks a
+  mouse-down itself before SwiftUI's gestures see it, so the bars lost the start of quick drags and
+  drags that began off their text. Adjust's groups are `DisclosureGroup`s (symbol and name, then
+  Revert once the group changed, AUTO in an outlined capsule where it has one and the on/off
+  checkmark), divided only while both neighbours are closed. Light, Color and Black & White show
+  `MacPreviewStrip`: the photo rendered at the middle of each of N equal shares of the group's
+  range (`EditorModel.previews(of:at:)`, off the main actor from the filter tiles' small source),
+  N being how many fit at the strip's height and the photo's shape; a thin white line is the
+  handle and a click or drag sets the value under the pointer. The other groups' summaries, their
+  Options, Auto Enhance's and a filter's strength, and Straighten (in degrees) are
+  `EditorBarSlider`s: the rulers' ticks (`EditorTicks`, the same ones `EditorRuler` slides) spread
+  over the bar's width as a scale above it, lit under the pointer and thinned to the long ticks
+  where they'd crowd closer than a mark; inside the rounded bar the name and value; a line in the
+  accent colour at the value and a `.tint.tertiary` trail back to neutral. The whole bar and its
+  scale take the drag (relative, snapping to neutral within half a tick), a double-click resets,
+  VoiceOver adjusts a tick at a time. Filters are a list of the photo with each filter
+  (`filterThumbnails`) and its name, the picked one outlined in white on a highlighted row, its
+  Intensity above. Crop has no dividers: Straighten, Flip, then the aspect ratios as a list with
+  the portrait / landscape switch beside their heading, each with an outline of its exact shape
+  fitted into an SF Symbol's box at the row's text size (freeform dashed), named as it stands
+  ("3:4" in portrait). The Video tab is `MacVideoSidebar`. Mac values show as −1.00…1.00 with two
+  decimals (`EditorMacValue`); iPhone and iPad keep −100…100. The Mac toolbar has `EditorMacTools` (Rotate `rotate.left` ⌘R,
   Auto Enhance `wand.and.stars`, Flip in Crop), then in the middle Revert to Original (only once
   there is an edit; clears every edit in the editor, one Undo step; Done then removes the stored
   recipe) beside the segmented mode switch, ••• as `ellipsis.circle`, and Cancel and Done as words
