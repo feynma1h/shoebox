@@ -21,8 +21,10 @@ struct ViewerPager: UIViewControllerRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model: model, library: library) }
 
     func makeUIViewController(context: Context) -> UIPageViewController {
+        // Pages sit apart by the system's own side margin, as Photos' do.
+        let spacing = UIViewController().systemMinimumLayoutMargins.leading
         let controller = ViewerPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
-                                                  options: [.interPageSpacing: 24])
+                                                  options: [.interPageSpacing: spacing])
         controller.onAppearing = { [coordinator = context.coordinator] view in coordinator.holdBackPresentationGestures(above: view) }
         controller.onPresented = { [coordinator = context.coordinator] in
             coordinator.isPresented = true
@@ -120,15 +122,15 @@ struct ViewerPager: UIViewControllerRepresentable {
         // MARK: Vertical swipes: down to dismiss, up for info
 
         /// A mostly-vertical drag begins: downward it dismisses the viewer (or, with the
-        /// info showing, under the media or beside it, puts the info away first); upward
-        /// it reveals the info, as in Photos. A zoomed photo keeps its drags for panning, unless it is
+        /// info showing beside the media, puts the info away first); upward it reveals the
+        /// info, as in Photos. A zoomed photo keeps its drags for panning, unless it is
         /// already at its top edge (or is shorter than the screen): then there is nothing
         /// to pan down to and the swipe dismisses. Decided once, when the drag starts.
         func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
             guard let pan = gestureRecognizer as? UIPanGestureRecognizer, !model.dismissal.isLeaving else { return false }
             let velocity = pan.velocity(in: pan.view)
             DebugHooks.trace("pan asks to begin, velocity=\(velocity) touches=\(pan.numberOfTouches)")
-            guard abs(velocity.y) > abs(velocity.x) * 1.5 else { return false }
+            guard abs(velocity.y) > abs(velocity.x) * Metrics.Viewer.Gesture.verticalSwipeSteepness else { return false }
             if currentPageView?.firstDescendant(of: AnalysisInteractionHostView.self)?.isAnalysisGestureActive == true {
                 // A press is lifting a subject or selecting text: the drag belongs to it.
                 DebugHooks.trace("pan refused: Live Text / subject interaction in progress")
@@ -165,14 +167,6 @@ struct ViewerPager: UIViewControllerRepresentable {
             true
         }
 
-        /// While the info is stacked under the media, a downward drag on the media puts the
-        /// info away. Any other pan outside the pager's own scroll views must then wait for
-        /// ours, so the same drag cannot do two things. Otherwise nothing is held back.
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                               shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-            model.infoCoversChrome && other is UIPanGestureRecognizer && !(other.view is UIScrollView)
-        }
-
         @objc func handleVerticalPan(_ pan: UIPanGestureRecognizer) {
             switch verticalPan {
             case .dismiss: handleDismissPan(pan)
@@ -181,68 +175,23 @@ struct ViewerPager: UIViewControllerRepresentable {
             }
         }
 
-        /// Info under the media (portrait iPhone): the media, the panel and the chrome all
-        /// follow the finger 1:1 through `model.infoProgress`, and letting go settles on the
-        /// side the drag was heading for. Info beside the media: the media follows the
-        /// finger a little; letting go far or fast enough shows or hides the panel (the
-        /// info button mirrors it: both drive `model.showInfo`). Info in the floating card
-        /// (iPad): the same, with the media left still.
+        /// The media follows the finger a little; letting go far or fast enough shows or
+        /// hides the info (the info button mirrors it: both drive `model.showInfo`).
         private func handleInfoPan(_ pan: UIPanGestureRecognizer, revealing: Bool) {
-            guard !model.infoIsInline else {
-                handleStackedInfoPan(pan)
-                return
-            }
             let translation = pan.translation(in: pan.view)
             switch pan.state {
             case .began, .changed:
                 if pan.state == .began { setPagingEnabled(false) }
-                // Under the floating card (iPad) the media stays put, as in Photos.
-                if !model.infoFloats {
-                    model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
-                }
+                model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
             case .ended, .cancelled, .failed:
                 setPagingEnabled(true)
                 let velocity = pan.velocity(in: pan.view)
                 let toggle = pan.state == .ended
                     && ViewerMath.shouldToggleInfo(translationY: translation.y, velocityY: velocity.y, revealing: revealing)
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.86)) {
+                withAnimation(.smooth) {
                     if toggle { model.showInfo = revealing }
                     model.infoDragOffset = 0
                 }
-            default:
-                break
-            }
-        }
-
-        /// When the stacked-info drag last moved, to tell a flick from a finger at rest.
-        private var infoLastMove = Date.distantPast
-        private var infoLastY: CGFloat = 0
-
-        private func handleStackedInfoPan(_ pan: UIPanGestureRecognizer) {
-            // In the window: the pager itself is scaled and moved by this very drag.
-            let translationY = pan.translation(in: pan.view?.window).y
-            switch pan.state {
-            case .began:
-                setPagingEnabled(false)
-                freezeZoomView()
-                model.beginInfoDrag()
-                infoLastMove = .now
-                infoLastY = translationY
-                fallthrough
-            case .changed:
-                if translationY != infoLastY {
-                    infoLastMove = .now
-                    infoLastY = translationY
-                }
-                model.updateInfoDrag(translationY: translationY)
-                DebugHooks.trace("info drag translation=\(translationY) progress=\(model.infoProgress)")
-            case .ended, .cancelled, .failed:
-                setPagingEnabled(true)
-                unfreezeZoomView()
-                let velocityY = ViewerMath.releaseVelocity(reported: pan.velocity(in: pan.view?.window).y,
-                                                           sinceLastMove: Date.now.timeIntervalSince(infoLastMove))
-                DebugHooks.trace("info drag ends translation=\(translationY) velocity=\(velocityY) progress=\(model.infoProgress)")
-                model.endInfoDrag(velocityY: velocityY, cancelled: pan.state != .ended)
             default:
                 break
             }
@@ -269,7 +218,7 @@ struct ViewerPager: UIViewControllerRepresentable {
                 onDismissRelease(dismiss, pan.velocity(in: pan.view?.window))
                 if model.dismissal.phase == .flying {
                     // A zoomed photo returns to its fitted size on the way into the cell.
-                    currentZoomView?.zoomOutForDismissal(duration: 0.12)
+                    currentZoomView?.zoomOutForDismissal()
                 } else if !model.dismissal.isLeaving {
                     unfreezeZoomView()
                 }
@@ -456,24 +405,24 @@ struct ViewerPager: View {
                 Spacer()
                 edgeButton("chevron.right", label: "Next", enabled: model.canStepForward) { model.step(by: 1) }
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal)
         }
-        .animation(.easeOut(duration: 0.12), value: currentID)
+        .animation(.default, value: currentID)
         .background(SwipeMonitor(isEnabled: !model.isZoomed) { model.step(by: $0) })
         .onHover { isHovering = $0 }
     }
 
     private func edgeButton(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .semibold))
-                .frame(width: 38, height: 38)
-                .background(.regularMaterial, in: Circle())
-                .contentShape(Circle())
+            Label(label, systemImage: symbol)
+                .labelStyle(.iconOnly)
+                .fontWeight(.semibold)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.large)
         .opacity(isHovering && enabled ? 1 : 0)
-        .animation(.easeInOut(duration: 0.15), value: isHovering)
+        .animation(.default, value: isHovering)
         .disabled(!enabled)
         .help(label)
         .accessibilityLabel(label)
@@ -527,7 +476,8 @@ private final class SwipeMonitorView: NSView {
         guard event.phase == .began || event.phase == .changed, !didFire else { return }
         travelX += event.scrollingDeltaX
         travelY += abs(event.scrollingDeltaY)
-        if abs(travelX) > 60, abs(travelX) > travelY * 2 {
+        if abs(travelX) > Metrics.Viewer.Gesture.trackpadPageDistance,
+           abs(travelX) > travelY * Metrics.Viewer.Gesture.trackpadPageSteepness {
             didFire = true
             onSwipe(travelX < 0 ? 1 : -1)
         }

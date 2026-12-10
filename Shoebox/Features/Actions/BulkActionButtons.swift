@@ -247,7 +247,7 @@ nonisolated enum BulkActionText {
     static func failureMessage(_ failures: [BulkActionOutcome.Failure]) -> String {
         let reasons = failures.map(\.error.localizedDescription)
         if Set(reasons).count == 1, let reason = reasons.first { return reason }
-        let shown = failures.prefix(3).map { "\($0.item.filename): \($0.error.localizedDescription)" }
+        let shown = failures.prefix(Metrics.Viewer.Limits.failuresListed).map { "\($0.item.filename): \($0.error.localizedDescription)" }
         let more = failures.count - shown.count
         let lines = more > 0 ? shown + [String(localized: "and \(more) more")] : shown
         return lines.joined(separator: "\n")

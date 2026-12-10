@@ -10,29 +10,33 @@ struct FilmstripView: View {
     @State private var position: Double = 0
     @State private var dragStart: Double?
 
-    #if os(iOS)
-    /// Photos on iOS 27: 20 × 30 pt cells, 3 pt apart; the current one is square and
-    /// stands 13 pt clear of its neighbours.
-    static let cellSize = CGSize(width: 20, height: ViewerChromeLayout.filmstripHeight)
-    static let currentWidth: CGFloat = 30
-    private static let spacing: CGFloat = 3
-    private static let currentGap: CGFloat = 15
-    #else
-    static let cellSize = CGSize(width: 30, height: 42)
-    static let currentWidth: CGFloat = 30
-    private static let spacing: CGFloat = 2
-    private static let currentGap: CGFloat = 8
-    #endif
-    private var step: CGFloat { Self.cellSize.width + Self.spacing }
+    @Environment(\.displayScale) private var displayScale
+    @ScaledMetric(relativeTo: .body) private var cellWidth = Metrics.Viewer.Scaled.filmstripCellWidth
+    @ScaledMetric(relativeTo: .body) private var cellHeight = Metrics.Viewer.Scaled.filmstripCellHeight
+    @ScaledMetric(relativeTo: .body) private var spacing = Metrics.Viewer.Scaled.filmstripSpacing
+    @ScaledMetric(relativeTo: .body) private var currentGap = Metrics.Viewer.Scaled.filmstripCurrentGap
+    @ScaledMetric(relativeTo: .body) private var cornerRadius = Metrics.Viewer.Scaled.filmstripCornerRadius
+
+    /// A thin portrait cell per item; the current one is as wide as it is tall and stands
+    /// a little apart from its neighbours.
+    private var cellSize: CGSize { CGSize(width: cellWidth, height: cellHeight) }
+    private var currentWidth: CGFloat { cellHeight }
+    private var step: CGFloat { cellWidth + spacing }
+    /// The strip fades out over this much at each end rather than being cut off.
+    private var fadeLength: CGFloat { currentWidth + currentGap }
+    /// Thumbnails are loaded at the size a cell is drawn at.
+    private var thumbnailPixels: Int { Int((max(currentWidth, cellHeight) * displayScale).rounded(.up)) }
 
     var body: some View {
         GeometryReader { geometry in
-            let radius = Int(geometry.size.width / 2 / step) + 2
-            let window = ViewerMath.window(around: Int(position.rounded()), count: model.count, radius: radius)
+            let window = ViewerMath.window(around: Int(position.rounded()), count: model.count,
+                                           radius: visibleRadius(width: geometry.size.width))
             ZStack {
                 ForEach(window, id: \.self) { index in
                     if let item = model.item(at: index) {
-                        FilmstripCell(item: item, isCurrent: index == model.index && dragStart == nil)
+                        FilmstripCell(item: item, isCurrent: index == model.index && dragStart == nil,
+                                      size: cellSize, currentWidth: currentWidth, cornerRadius: cornerRadius,
+                                      thumbnailPixels: thumbnailPixels)
                             .offset(x: offset(for: index))
                             .onTapGesture { model.show(index: index) }
                             .id(item.id)
@@ -43,28 +47,19 @@ struct FilmstripView: View {
             .contentShape(Rectangle())
             .clipped()
             .gesture(scrub)
-        }
-        .frame(height: Self.cellSize.height)
-        #if os(iOS)
-        // Photos fades the strip out towards both edges rather than cutting it off.
-        .mask {
-            LinearGradient(stops: [.init(color: .clear, location: 0),
-                                   .init(color: .black, location: 0.14),
-                                   .init(color: .black, location: 0.86),
-                                   .init(color: .clear, location: 1)],
-                           startPoint: .leading, endPoint: .trailing)
-        }
-        #endif
-        .onAppear { position = Double(model.index) }
-        .onChange(of: model.index) { _, new in
-            guard dragStart == nil else { return }
-            // Long jumps snap; short hops glide.
-            if abs(Double(new) - position) > 12 {
-                position = Double(new)
-            } else {
-                withAnimation(.snappy(duration: 0.25)) { position = Double(new) }
+            .mask { edgeFade(width: geometry.size.width) }
+            .onChange(of: model.index) { _, new in
+                guard dragStart == nil else { return }
+                // A jump past the cells on screen snaps; a short hop glides.
+                if abs(Double(new) - position) > Double(visibleRadius(width: geometry.size.width)) {
+                    position = Double(new)
+                } else {
+                    withAnimation(.snappy) { position = Double(new) }
+                }
             }
         }
+        .frame(height: cellSize.height)
+        .onAppear { position = Double(model.index) }
         .accessibilityElement()
         .accessibilityLabel("Filmstrip")
         .accessibilityValue(ViewerFormat.position(index: model.index, count: model.count))
@@ -77,15 +72,31 @@ struct FilmstripView: View {
         }
     }
 
+    /// How many cells fit either side of the centre, plus room for the ones entering view.
+    private func visibleRadius(width: CGFloat) -> Int {
+        Int(width / 2 / step) + 2
+    }
+
+    /// Clear at both ends, opaque in between: the strip fades out towards the edges rather
+    /// than being cut off.
+    private func edgeFade(width: CGFloat) -> some View {
+        let fade = width > 0 ? min(fadeLength / width, 0.5) : 0
+        return LinearGradient(stops: [.init(color: .clear, location: 0),
+                                      .init(color: .black, location: fade),
+                                      .init(color: .black, location: 1 - fade),
+                                      .init(color: .clear, location: 1)],
+                              startPoint: .leading, endPoint: .trailing)
+    }
+
     /// The current cell gets breathing room on both sides, like Photos.
     private func offset(for index: Int) -> CGFloat {
         let distance = Double(index) - position
-        let gap = Self.currentGap * CGFloat(min(max(distance, -1), 1))
+        let gap = currentGap * CGFloat(min(max(distance, -1), 1))
         return CGFloat(distance) * step + (dragStart == nil ? gap : 0)
     }
 
     private var scrub: some Gesture {
-        DragGesture(minimumDistance: 4)
+        DragGesture()
             .onChanged { value in
                 let start = dragStart ?? position
                 dragStart = start
@@ -94,7 +105,7 @@ struct FilmstripView: View {
             }
             .onEnded { _ in
                 dragStart = nil
-                withAnimation(.snappy(duration: 0.2)) { position = Double(model.index) }
+                withAnimation(.snappy) { position = Double(model.index) }
             }
     }
 }
@@ -102,6 +113,10 @@ struct FilmstripView: View {
 private struct FilmstripCell: View {
     let item: MediaItem
     let isCurrent: Bool
+    let size: CGSize
+    let currentWidth: CGFloat
+    let cornerRadius: CGFloat
+    let thumbnailPixels: Int
 
     @Environment(Library.self) private var library
     @Environment(ViewerModel.self) private var model
@@ -109,23 +124,22 @@ private struct FilmstripCell: View {
 
     var body: some View {
         ZStack {
-            Color.gray.opacity(0.25)
+            Rectangle().fill(.quaternary)
             if let image = image ?? model.filmstripThumbnail(for: item.id) {
                 Image(decorative: image, scale: 1)
                     .resizable()
                     .scaledToFill()
             }
         }
-        .frame(width: isCurrent ? FilmstripView.currentWidth : FilmstripView.cellSize.width,
-               height: FilmstripView.cellSize.height)
-        .clipShape(RoundedRectangle(cornerRadius: isCurrent ? 4 : 2))
+        .frame(width: isCurrent ? currentWidth : size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: isCurrent ? cornerRadius * 2 : cornerRadius))
         .overlay(alignment: .bottomLeading) {
             if item.kind == .video {
                 Image(systemName: "video.fill")
-                    .font(.system(size: 8))
+                    .font(.caption2)
+                    .imageScale(.small)
                     .foregroundStyle(.white)
                     .shadow(radius: 1)
-                    .padding(2)
             }
         }
         .contentShape(Rectangle())
@@ -135,9 +149,10 @@ private struct FilmstripCell: View {
                 return
             }
             // Cells fly past while scrubbing; only load for ones that stay.
-            try? await Task.sleep(for: .milliseconds(60))
+            try? await Task.sleep(for: Metrics.Viewer.Timing.filmstripLoadDelay)
             if Task.isCancelled { return }
-            guard let thumbnail = await library.thumbnail(for: item, maxPixelSize: 128), !Task.isCancelled else { return }
+            guard let thumbnail = await library.thumbnail(for: item, maxPixelSize: thumbnailPixels),
+                  !Task.isCancelled else { return }
             image = thumbnail
             model.cacheFilmstripThumbnail(thumbnail, for: item.id)
         }

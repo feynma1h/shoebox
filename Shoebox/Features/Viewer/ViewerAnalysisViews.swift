@@ -10,7 +10,7 @@ struct ViewerAnalysisGestureContext {
 extension ViewerModel {
     var analysisGestureContext: ViewerAnalysisGestureContext {
         ViewerAnalysisGestureContext(isDismissing: dismissal.isActive,
-                                     isDraggingInfo: isDraggingInfo || infoDragOffset != 0)
+                                     isDraggingInfo: isDraggingInfo)
     }
 }
 
@@ -22,9 +22,10 @@ import UIKit
 /// Subclasses say where the media is drawn; this class keeps the interaction in step.
 class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
     var viewerGestures: () -> ViewerAnalysisGestureContext = { ViewerAnalysisGestureContext() }
-    /// The video controls float over the media: the Live Text button sits above them.
-    var hasVideoTransport = false {
-        didSet { if hasVideoTransport != oldValue { updateLiveTextInsets() } }
+    /// Where the viewer's controls are, measured by the viewer: the Live Text button keeps
+    /// clear of them. Nil until measured.
+    var chromeLayout: ViewerChromeLayout? {
+        didSet { if chromeLayout != oldValue { updateLiveTextInsets() } }
     }
 
     private var interaction: ImageAnalysisInteraction?
@@ -92,25 +93,17 @@ class AnalysisInteractionHostView: UIView, ImageAnalysisInteractionDelegate {
     }
 
     private func updateLiveTextInsets() {
-        guard let interaction, let window else { return }
-        // The pages ignore the safe area, so the window's insets are the ones that count,
-        // less however much of the window this view leaves uncovered on each side.
-        let safe = window.safeAreaInsets
-        let traits = window.traitCollection
-        let layout = ViewerChromeLayout(
-            size: window.bounds.size,
-            safeArea: .init(top: safe.top, leading: safe.left, bottom: safe.bottom, trailing: safe.right),
-            actionsOnTop: ViewerChromeLayout.actionsOnTop(regularWidth: traits.horizontalSizeClass == .regular,
-                                                          compactHeight: traits.verticalSizeClass == .compact),
-            isPad: traits.userInterfaceIdiom == .pad)
-        let windowClearance = ViewerImageAnalysisRules.liveTextClearance(layout: layout,
-                                                                         hasVideoTransport: hasVideoTransport)
+        guard let interaction, let window, let layout = chromeLayout else { return }
+        // The clearance is measured from the viewer's edges (window coordinates): take off
+        // however much of the viewer this view leaves uncovered on each side.
+        let viewerClearance = ViewerImageAnalysisRules.liveTextClearance(layout: layout)
         let frameInWindow = convert(bounds, to: window)
+        let viewer = layout.bounds
         let clearance = ViewerImageAnalysisRules.Insets(
-            top: windowClearance.top - frameInWindow.minY,
-            leading: windowClearance.leading - frameInWindow.minX,
-            bottom: windowClearance.bottom - (window.bounds.maxY - frameInWindow.maxY),
-            trailing: windowClearance.trailing - (window.bounds.maxX - frameInWindow.maxX))
+            top: viewerClearance.top - (frameInWindow.minY - viewer.minY),
+            leading: viewerClearance.leading - (frameInWindow.minX - viewer.minX),
+            bottom: viewerClearance.bottom - (viewer.maxY - frameInWindow.maxY),
+            trailing: viewerClearance.trailing - (viewer.maxX - frameInWindow.maxX))
         let insets = ViewerImageAnalysisRules.liveTextInsets(clearance: clearance, content: contentRectInSelf ?? bounds,
                                                              bounds: bounds)
         let edges = UIEdgeInsets(top: insets.top, left: insets.leading, bottom: insets.bottom, right: insets.trailing)
@@ -217,7 +210,7 @@ struct VideoFrameAnalysisOverlay: UIViewRepresentable {
     let analysis: ImageAnalysis
     let videoSize: CGSize
     var showsLiveTextButton: Bool
-    var hasVideoTransport: Bool
+    var chromeLayout: ViewerChromeLayout?
     var viewerGestures: () -> ViewerAnalysisGestureContext
     var onSingleTap: () -> Void
 
@@ -227,7 +220,7 @@ struct VideoFrameAnalysisOverlay: UIViewRepresentable {
         view.videoSize = videoSize
         view.viewerGestures = viewerGestures
         view.onSingleTap = onSingleTap
-        view.hasVideoTransport = hasVideoTransport
+        view.chromeLayout = chromeLayout
         view.setLiveTextButtonVisible(showsLiveTextButton)
         view.setAnalysis(analysis)
     }
@@ -281,11 +274,11 @@ enum ViewerContextMenuBuilder {
 
     /// Marks Shoebox's own items, so a menu that VisionKit built on top of the host's
     /// menu (which already holds them) does not get them twice.
-    static let shoeboxTag = 0x5B0_0001
+    static let shoeboxItem = NSUserInterfaceItemIdentifier("shoebox.viewer.menu")
 
     static func menu(visionKitItems: [NSMenuItem], actions: ViewerMediaMenu?) -> NSMenu {
         let menu = NSMenu()
-        var kept = visionKitItems.filter { $0.tag != shoeboxTag && !excludedTags.contains($0.tag) && !isLookUp($0) }
+        var kept = visionKitItems.filter { $0.identifier != shoeboxItem && !excludedTags.contains($0.tag) && !isLookUp($0) }
         // No separator at the start or end, and never two in a row.
         while kept.first?.isSeparatorItem == true { kept.removeFirst() }
         while kept.last?.isSeparatorItem == true { kept.removeLast() }
@@ -319,7 +312,7 @@ enum ViewerContextMenuBuilder {
         let delete = ClosureMenuItem.make(title: String(localized: "Delete"), action: actions.requestDelete)
         delete.isEnabled = actions.writeAccess.isAllowed
         menu.addItem(delete)
-        for item in menu.items[firstOwn...] { item.tag = shoeboxTag }
+        for item in menu.items[firstOwn...] { item.identifier = shoeboxItem }
         menu.autoenablesItems = false
         return menu
     }

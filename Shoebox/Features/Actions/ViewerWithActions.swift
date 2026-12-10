@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The viewer as the library presents it: `MediaViewerView` with Photos' actions in its
-/// chrome (Share at the bottom left, Edit beside Info, Delete at the bottom right, and
+/// bars (Share at the bottom left, Edit beside Info, Delete at the bottom right, and
 /// Copy / Duplicate in the ⋯ menu), the share sheet and the editor.
 ///
 /// It also keeps the viewer's list honest: an item deleted, or whose drive is
@@ -70,9 +70,9 @@ struct ViewerWithActions: View {
             mediaActions?.duplicate($0)
         }
         #if os(iOS)
-        // The trash button asks in a pop-up that grows out of it, as Photos' does.
+        // The trash button asks in a confirmation that grows out of it, as Photos' does.
         var trash = delete
-        trash.deletesWithPopUp = true
+        trash.confirmsDeletion = true
         return ViewerActions(leading: share, center: [edit], trailing: trash, menu: [copy, duplicate])
         #else
         return ViewerActions(center: [edit])

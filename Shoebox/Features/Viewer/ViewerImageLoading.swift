@@ -12,11 +12,7 @@ nonisolated struct DecodedImage: Sendable {
 /// ImageIO decoding, always off the main actor.
 nonisolated enum ViewerImageDecoder {
     /// Upper bound for a "full resolution" bitmap so one gigantic scan cannot exhaust memory.
-    #if os(macOS)
-    static let maxFullResolutionPixels = 80_000_000
-    #else
-    static let maxFullResolutionPixels = 40_000_000
-    #endif
+    static let maxFullResolutionPixels = Metrics.Viewer.Pixels.maxFullResolution
 
     /// Decodes `url` downsampled so its longest side is at most `maxPixelSize`,
     /// orientation applied, colour space preserved. nil for unreadable files.
@@ -42,7 +38,7 @@ nonisolated enum ViewerImageDecoder {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: max(decodeSize, 16),
+            kCGImageSourceThumbnailMaxPixelSize: max(decodeSize, 1),
             kCGImageSourceShouldCacheImmediately: true,
         ]
         guard var image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
@@ -60,8 +56,12 @@ nonisolated enum ViewerImageDecoder {
               let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
               let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
               width > 0, height > 0 else { return nil }
-        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        return orientation >= 5 ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+        let orientation = (properties[kCGImagePropertyOrientation] as? NSNumber)
+            .flatMap { CGImagePropertyOrientation(rawValue: $0.uint32Value) } ?? .up
+        switch orientation {
+        case .left, .leftMirrored, .right, .rightMirrored: return CGSize(width: height, height: width)
+        default: return CGSize(width: width, height: height)
+        }
     }
 }
 
@@ -119,7 +119,7 @@ final class PhotoLoader {
         if decodeFailed { return }
 
         if image == nil {
-            let thumbnail = await library.thumbnail(for: item, maxPixelSize: 512)
+            let thumbnail = await library.thumbnail(for: item, maxPixelSize: Metrics.Viewer.Pixels.preview)
             if Task.isCancelled { return }
             if let thumbnail, image == nil {
                 image = thumbnail
@@ -129,7 +129,7 @@ final class PhotoLoader {
             }
         } else {
             // Size / zoom changes arrive in bursts (rotation, inspector animation): settle first.
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await Task.sleep(for: Metrics.Viewer.Timing.decodeSettle)
             if Task.isCancelled { return }
         }
 

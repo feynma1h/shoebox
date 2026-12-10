@@ -62,7 +62,7 @@ final class VideoPlayback {
         let playerItem = AVPlayerItem(asset: asset)
         if let trim {
             // Reaching it posts the did-play-to-end notification, which loops back to the start.
-            playerItem.forwardPlaybackEndTime = CMTime(seconds: trim.end, preferredTimescale: 600)
+            playerItem.forwardPlaybackEndTime = Self.time(trim.end)
         }
         player = AVPlayer(playerItem: playerItem)
         player.allowsExternalPlayback = false
@@ -74,7 +74,8 @@ final class VideoPlayback {
         player.audiovisualBackgroundPlaybackPolicy = .pauses
         #endif
 
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 20), queue: .main) { [weak self] time in
+        let tick = CMTime(value: 1, timescale: Metrics.Viewer.Timing.playbackTicksPerSecond)
+        timeObserver = player.addPeriodicTimeObserver(forInterval: tick, queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time) }
         }
         let center = NotificationCenter.default
@@ -108,7 +109,7 @@ final class VideoPlayback {
                     if let trim = self.trim {
                         let clamped = trim.clamped(toDuration: full)
                         self.duration = clamped.length
-                        self.player.currentItem?.forwardPlaybackEndTime = CMTime(seconds: clamped.end, preferredTimescale: 600)
+                        self.player.currentItem?.forwardPlaybackEndTime = Self.time(clamped.end)
                     } else {
                         self.duration = full
                     }
@@ -126,10 +127,15 @@ final class VideoPlayback {
 
     /// Seeks the player to `seconds` of the file, exactly.
     private func seekFile(to seconds: Double) {
-        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player.seek(to: Self.time(seconds), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
-    var isAtEnd: Bool { duration > 0 && currentTime >= duration - 0.05 }
+    /// `seconds` as a CMTime, to the nanosecond.
+    private nonisolated static func time(_ seconds: Double) -> CMTime {
+        CMTime(seconds: seconds, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
+    }
+
+    var isAtEnd: Bool { duration > 0 && currentTime >= duration - Metrics.Viewer.Timing.videoEndTolerance }
 
     func play() {
         guard !failed else { return }
@@ -183,7 +189,8 @@ final class VideoPlayback {
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
         // Live Text gains nothing past this size, and a 4K / 8K frame is a lot of memory.
-        generator.maximumSize = CGSize(width: 3840, height: 3840)
+        let side = Metrics.Viewer.Pixels.videoFrameForAnalysis
+        generator.maximumSize = CGSize(width: side, height: side)
         return try? await generator.image(at: player.currentTime()).image
     }
 

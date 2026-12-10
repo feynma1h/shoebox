@@ -75,17 +75,20 @@ struct ViewerImageAnalysisTests {
         #expect(!Rules.showsLiveTextButton(chromeVisible: true, infoShown: false, isDismissing: true))
     }
 
-    @Test func clearanceKeepsButtonAboveBars() {
-        let layout = ViewerChromeLayout(size: CGSize(width: 402, height: 874),
-                                        safeArea: .init(top: 62, leading: 0, bottom: 34, trailing: 0),
-                                        actionsOnTop: false)
-        let photo = Rules.liveTextClearance(layout: layout, hasVideoTransport: false)
-        let video = Rules.liveTextClearance(layout: layout, hasVideoTransport: true)
-        #expect(photo.top == 116)
-        // Clear of the filmstrip (750–780 pt), and of the video controls (682–730 pt) above it.
-        #expect(photo.bottom == 874 - 750 + Rules.liveTextAir)
-        #expect(video.bottom == 874 - 682 + Rules.liveTextAir)
-        #expect(photo.leading == 12 && photo.trailing == 12)
+    @Test func clearanceKeepsButtonClearOfTheChrome() {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 900)
+        let safe = CGRect(x: 0, y: 110, width: 400, height: 700)
+        let controls = CGRect(x: 0, y: 700, width: 400, height: 110)
+        let layout = ViewerChromeLayout(bounds: bounds, safeFrame: safe, floatingControls: controls)
+        let clearance = Rules.liveTextClearance(layout: layout)
+        // Below the top bar, above the floating controls (which sit above the bottom bar).
+        #expect(clearance.top >= safe.minY - bounds.minY)
+        #expect(bounds.maxY - clearance.bottom <= controls.minY)
+        #expect(bounds.maxY - clearance.bottom <= safe.maxY)
+        // With the controls gone, only the bars count.
+        let bare = Rules.liveTextClearance(layout: ViewerChromeLayout(bounds: bounds, safeFrame: safe))
+        #expect(bare.bottom == bounds.maxY - safe.maxY)
+        #expect(bare.leading == 0 && bare.trailing == 0)
     }
 
     @Test func insetsShrinkByTheGapBetweenMediaAndEdge() {

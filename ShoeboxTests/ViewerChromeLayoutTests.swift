@@ -3,69 +3,62 @@ import Foundation
 import Testing
 @testable import Shoebox
 
-/// The viewer's bands and controls against Photos on iOS 27 (iPhone 17 Pro, 402 × 874 pt,
-/// Reduce Transparency on), measured from screenshots.
+/// The viewer's chrome is measured from the views, not laid out from constants: these check
+/// how the measured pieces relate, whatever their sizes.
 struct ViewerChromeLayoutTests {
-    private let portrait = ViewerChromeLayout(size: CGSize(width: 402, height: 874),
-                                              safeArea: .init(top: 62, leading: 0, bottom: 34, trailing: 0),
-                                              actionsOnTop: false)
-    private let landscape = ViewerChromeLayout(size: CGSize(width: 874, height: 402),
-                                               safeArea: .init(top: 0, leading: 62, bottom: 21, trailing: 62),
-                                               actionsOnTop: true)
-
-    @Test func portraitMatchesPhotos() {
-        #expect(portrait.topRowMinY == 62 && portrait.topRowMaxY == 106)
-        #expect(portrait.topBandHeight == 116)
-        #expect(portrait.buttonRowMaxY == 846)
-        #expect(portrait.bottomBandMinY == 788)
-        #expect(portrait.bottomBandHeight == 86)
-        #expect(portrait.filmstripMinY == 750 && portrait.filmstripMaxY == 780)
-        #expect(portrait.videoControlsMinY == 682 && portrait.videoControlsMaxY == 730)
-        #expect(portrait.topRowSideMargin == 16)
-        #expect(portrait.buttonRowInsets == (28, 28))
-        #expect(portrait.videoControlsSpan(aspectRatio: 9.0 / 16) == (28, 346))
+    /// A portrait phone-like viewer: a top bar and a bottom bar inside the safe area, and
+    /// floating controls sitting on top of the bottom bar.
+    private func layout(bounds: CGRect = CGRect(x: 0, y: 0, width: 400, height: 900),
+                        safeInsets: (top: CGFloat, leading: CGFloat, bottom: CGFloat, trailing: CGFloat) = (110, 0, 90, 0),
+                        controlsHeight: CGFloat? = 80) -> ViewerChromeLayout {
+        let safe = CGRect(x: bounds.minX + safeInsets.leading, y: bounds.minY + safeInsets.top,
+                          width: bounds.width - safeInsets.leading - safeInsets.trailing,
+                          height: bounds.height - safeInsets.top - safeInsets.bottom)
+        let controls = controlsHeight.map {
+            CGRect(x: safe.minX, y: safe.maxY - $0, width: safe.width, height: $0)
+        }
+        return ViewerChromeLayout(bounds: bounds, safeFrame: safe, floatingControls: controls)
     }
 
-    @Test func landscapeKeepsEveryActionOnTop() {
-        #expect(landscape.topRowMinY == 24 && landscape.topRowMaxY == 68)
-        #expect(landscape.topBandHeight == 78)
-        #expect(landscape.buttonRowMaxY == nil && landscape.bottomBandMinY == nil)
-        #expect(landscape.bottomBandHeight == 0)
-        #expect(landscape.filmstripMinY == 344 && landscape.filmstripMaxY == 374)
-        #expect(landscape.videoControlsMinY == 276 && landscape.videoControlsMaxY == 324)
-        #expect(landscape.topRowSideMargin == 38)
-        #expect(landscape.videoControlsSpan(aspectRatio: 9.0 / 16) == (90, 694))
+    @Test func safeAreaIsTheGapBetweenTheViewerAndItsSafeFrame() {
+        let layout = layout(safeInsets: (110, 20, 90, 30))
+        #expect(layout.safeArea == .init(top: 110, leading: 20, bottom: 90, trailing: 30))
+        // A safe frame running past the viewer (rounding) never gives negative insets.
+        let odd = ViewerChromeLayout(bounds: CGRect(x: 0, y: 0, width: 100, height: 100),
+                                     safeFrame: CGRect(x: -1, y: -1, width: 102, height: 102))
+        #expect(odd.safeArea == .init())
     }
 
-    /// 11-inch iPad Pro, 834 × 1210 pt, measured the same way.
-    @Test func iPadMatchesPhotos() {
-        let portrait = ViewerChromeLayout(size: CGSize(width: 834, height: 1210),
-                                          safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
-                                          actionsOnTop: true, isPad: true)
-        #expect(portrait.topRowMinY == 32 && portrait.topBandHeight == 86)
-        #expect(portrait.bottomBandMinY == nil)
-        #expect(portrait.topRowSideMargin == 10)
-        #expect(portrait.filmstripMinY == 1152 && portrait.filmstripMaxY == 1182)
-        #expect(portrait.videoControlsMinY == 1063 && portrait.videoControlsMaxY == 1111)
-        // A 9:16 video is 680 pt wide here: the controls stop at 612 pt.
-        #expect(portrait.videoControlsSpan(aspectRatio: 9.0 / 16) == (111, 612))
-
-        let landscape = ViewerChromeLayout(size: CGSize(width: 1210, height: 834),
-                                           safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
-                                           actionsOnTop: true, isPad: true)
-        #expect(landscape.filmstripMaxY == 806 && landscape.videoControlsMaxY == 735)
-        // A 9:16 video is 469 pt wide here: the controls keep 28 pt inside it.
-        let span = landscape.videoControlsSpan(aspectRatio: 9.0 / 16)
-        #expect(abs(span.width - 413.1) < 0.1 && abs(span.minX - 398.4) < 0.1)
+    @Test func coverReachesAboveTheFloatingControls() {
+        let layout = layout()
+        let controls = layout.floatingControls!
+        // The filmstrip and video controls sit above the bottom bar, so they decide the bottom.
+        #expect(controls.maxY <= layout.safeFrame.maxY)
+        #expect(layout.covered.bottom == layout.bounds.maxY - controls.minY)
+        #expect(layout.covered.bottom > layout.safeArea.bottom)
+        // The other edges are the safe area's.
+        #expect(layout.covered.top == layout.safeArea.top)
+        #expect(layout.covered.leading == layout.safeArea.leading)
+        #expect(layout.covered.trailing == layout.safeArea.trailing)
     }
 
-    @Test func nineBySixteenMediaIsBarelyCovered() {
-        // A 9:16 photo fitted to the portrait screen runs from 79.7 to 794.3 pt: the
-        // bands cover a strip at each end, as in Photos, and the media is not refitted.
-        let fittedHeight = 402 * 16.0 / 9
-        let top = (874 - fittedHeight) / 2
-        #expect(portrait.topBandHeight - top < 37)
-        #expect(top + fittedHeight - portrait.bottomBandMinY! < 7)
+    @Test func coverNeverLeavesTheSafeArea() {
+        // With no floating controls (chrome hidden), or empty ones, the bars still count.
+        for layout in [layout(controlsHeight: nil), layout(controlsHeight: 0)] {
+            #expect(layout.covered == layout.safeArea)
+        }
+        // Controls lower than the bottom bar's top (an odd measurement) do not shrink it.
+        var low = layout()
+        low.floatingControls = CGRect(x: 0, y: low.bounds.maxY - 10, width: 400, height: 10)
+        #expect(low.covered.bottom == low.safeArea.bottom)
+    }
+
+    @Test func coverGrowsWithTheControls() {
+        // A video adds its controls above the filmstrip: more of the bottom is covered.
+        let photo = layout(controlsHeight: 60)
+        let video = layout(controlsHeight: 140)
+        #expect(video.covered.bottom > photo.covered.bottom)
+        #expect(video.covered.top == photo.covered.top)
     }
 
     @Test func actionsMoveOnTopInLandscapeAndOnIPad() {
@@ -84,29 +77,5 @@ struct ViewerChromeLayoutTests {
         let disabled = ViewerAction(id: "copy", title: "Copy", systemImage: "doc.on.doc", isEnabled: { _ in false }) { _ in }
         #expect(ViewerMenuEntry.entries(for: [copy], item: item) != ViewerMenuEntry.entries(for: [disabled], item: item))
         #expect(ViewerMenuEntry.entries(for: [copy], item: nil).isEmpty)
-    }
-
-    /// The Info card on iPad, against Photos on an 11-inch iPad Air (820 × 1180 pt): x 425–800
-    /// and top 131 in portrait, x 785–1160 in landscape.
-    @Test func iPadInfoCardMatchesPhotos() {
-        let portrait = ViewerChromeLayout(size: CGSize(width: 820, height: 1180),
-                                          safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
-                                          actionsOnTop: true, isPad: true)
-        #expect(portrait.infoCardFrame.minX == 425 && portrait.infoCardFrame.maxX == 800)
-        #expect(portrait.infoCardFrame.minY == 131)
-        // It may grow down to 20 pt above the filmstrip (1122 here).
-        #expect(portrait.filmstripMinY == 1122 && portrait.infoCardFrame.maxY == 1102)
-
-        let landscape = ViewerChromeLayout(size: CGSize(width: 1180, height: 820),
-                                           safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
-                                           actionsOnTop: true, isPad: true)
-        #expect(landscape.infoCardFrame.minX == 785 && landscape.infoCardFrame.maxX == 1160)
-        #expect(landscape.infoCardFrame.minY == 131)
-
-        // A window narrower than the card and its margins gives it what is left.
-        let narrow = ViewerChromeLayout(size: CGSize(width: 400, height: 900),
-                                        safeArea: .init(top: 32, leading: 0, bottom: 20, trailing: 0),
-                                        actionsOnTop: true, isPad: true)
-        #expect(narrow.infoCardFrame.minX == 20 && narrow.infoCardFrame.width == 360)
     }
 }

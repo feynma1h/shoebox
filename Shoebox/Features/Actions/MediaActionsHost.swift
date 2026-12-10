@@ -248,13 +248,8 @@ private struct DeleteConfirmation: ViewModifier {
     }
 }
 
-/// The words of the single-item delete confirmation, shared by the SwiftUI dialog and
-/// the viewer's trash button (`DeletePopUpButton`).
+/// The words of the single-item delete confirmation.
 enum DeleteConfirmationText {
-    static func button(for item: MediaItem) -> String {
-        item.kind == .photo ? String(localized: "Delete Photo") : String(localized: "Delete Video")
-    }
-
     static func message(for item: MediaItem, library: Library) -> String {
         let drive = library.sources.first { $0.id == item.sourceID }?.name ?? String(localized: "the drive")
         return item.kind == .photo

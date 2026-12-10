@@ -40,7 +40,7 @@ struct PhotoPageView: View {
 
     private var loadKey: LoadKey {
         let longest = max(viewSize.width, viewSize.height) * displayScale
-        return LoadKey(pixelBucket: Int(longest / 32),
+        return LoadKey(pixelBucket: Int(longest / Metrics.Viewer.Pixels.decodeBucket),
                        wantsFullResolution: wantsFullResolution && isCurrent,
                        isReachable: library.status(of: item.sourceID) != .disconnected)
     }
@@ -109,8 +109,9 @@ struct PhotoPageView: View {
             isCurrent: isCurrent,
             analysis: analysis,
             showsLiveTextButton: ViewerImageAnalysisRules.showsLiveTextButton(
-                chromeVisible: model.chromeVisible, infoShown: model.showInfo || model.infoProgress > 0,
+                chromeVisible: model.chromeVisible, infoShown: model.showInfo,
                 isDismissing: model.dismissal.isActive),
+            chromeLayout: model.chromeLayout,
             viewerGestures: { [model] in model.analysisGestureContext },
             onSingleTap: { model.toggleChrome() },
             onZoomChange: { scale in zoomChanged(scale) }
@@ -130,8 +131,8 @@ struct PhotoPageView: View {
 
     private func zoomChanged(_ scale: CGFloat) {
         guard isCurrent else { return }
-        model.setZoomed(scale > 1.01)
-        if scale > 1.15, !wantsFullResolution { wantsFullResolution = true }
+        model.setZoomed(scale > ViewerMath.zoomedThreshold)
+        if scale > Metrics.Viewer.Math.fullResolutionZoom, !wantsFullResolution { wantsFullResolution = true }
     }
 }
 
@@ -185,8 +186,8 @@ struct VideoPageView: View {
 
     private struct FrameKey: Hashable {
         var mayAnalyze: Bool
-        /// Where the video stands, to the millisecond: a seek while paused is a new frame.
-        var time: Int
+        /// Where the video stands: a seek while paused is a new frame.
+        var time: Double
     }
 
     private var frameKey: FrameKey {
@@ -194,7 +195,7 @@ struct VideoPageView: View {
         let may = ViewerImageAnalysisRules.mayAnalyzeVideoFrame(
             isSupported: ViewerImageAnalyzer.isSupported, isCurrent: isCurrent, isPlaying: playback.isPlaying,
             isScrubbing: playback.isScrubbing, hasStarted: playback.hasStarted, failed: playback.failed)
-        return FrameKey(mayAnalyze: may, time: may ? Int((playback.currentTime * 1000).rounded()) : 0)
+        return FrameKey(mayAnalyze: may, time: may ? playback.currentTime : 0)
     }
 
     var body: some View {
@@ -259,7 +260,7 @@ struct VideoPageView: View {
             if isCurrent { model.startPlayback(for: item, url: url) }
             if poster == nil || posterEdit != loadKey.edit {
                 if DebugHooks.loadDelay > 0 { try? await Task.sleep(for: .seconds(DebugHooks.loadDelay)) }
-                let image = await library.thumbnail(for: item, maxPixelSize: 1600)
+                let image = await library.thumbnail(for: item, maxPixelSize: Metrics.Viewer.Pixels.videoPoster)
                 if !Task.isCancelled {
                     poster = image
                     posterEdit = loadKey.edit
@@ -286,9 +287,9 @@ extension VideoPageView {
                 analysis: frameAnalysis.analysis,
                 videoSize: frameAnalysis.size,
                 showsLiveTextButton: ViewerImageAnalysisRules.showsLiveTextButton(
-                    chromeVisible: model.chromeVisible, infoShown: model.showInfo || model.infoProgress > 0,
+                    chromeVisible: model.chromeVisible, infoShown: model.showInfo,
                     isDismissing: model.dismissal.isActive),
-                hasVideoTransport: true,
+                chromeLayout: model.chromeLayout,
                 viewerGestures: { [model] in model.analysisGestureContext },
                 onSingleTap: { model.toggleChrome() })
         }
@@ -313,7 +314,7 @@ private extension VideoPageView {
         model.releasePlayback()
         Task {
             // If the eject was refused after all, bring the player back.
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: Metrics.Viewer.Timing.ejectRetry)
             library.refreshAvailability()
             reloadToken += 1
         }
@@ -331,21 +332,16 @@ struct ViewerPlaceholder: View {
     @Environment(ViewerModel.self) private var model
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: kind == .unreadable ? "exclamationmark.triangle" : "externaldrive.badge.xmark")
-                .font(.system(size: 44, weight: .light))
-            Text(kind == .unreadable ? "Can’t Open This File" : "Drive Not Connected")
-                .font(.title3.weight(.semibold))
+        ContentUnavailableView {
+            Label(kind == .unreadable ? "Can’t Open This File" : "Drive Not Connected",
+                  systemImage: kind == .unreadable ? "exclamationmark.triangle" : "externaldrive.badge.xmark")
+        } description: {
             Text(kind == .unreadable
                  ? "“\(filename)” is damaged or in a format that can’t be displayed."
                  : "Reconnect the drive that holds “\(filename)” to view it.")
-                .font(.callout)
-                .multilineTextAlignment(.center)
         }
         // Mid-grey reads on both the light (chrome shown) and black (immersive) backdrops.
         .foregroundStyle(Color.gray)
-        .padding(32)
-        .frame(maxWidth: 420)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .contentShape(Rectangle())
         .onTapGesture { model.toggleChrome() }
