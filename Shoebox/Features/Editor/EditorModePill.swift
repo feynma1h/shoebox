@@ -2,7 +2,8 @@ import SwiftUI
 
 /// The iPad's mode switch, as Photos for iPad's: one glass capsule beside the picture's leading
 /// edge, with a button for each mode, its icon over its name. The chosen mode is drawn in the
-/// primary style, the others in the secondary one.
+/// primary style with a small yellow marker beside its icon, the others in the secondary style.
+/// The current tool's and filter's names stay with their controls in the column, as in Photos.
 ///
 /// It takes only the room its content needs: every button is as wide as the widest one and has
 /// the system's default padding above and below it, so the whole capsule can be tapped, and the
@@ -22,8 +23,14 @@ struct EditorModePill<Mode: Hashable & Identifiable>: View {
                     withAnimation(.snappy) { mode = item }
                 } label: {
                     VStack {
-                        Image(systemName: symbol(item))
-                            .imageScale(.large)
+                        // Photos' small yellow marker beside the chosen icon, at the system's
+                        // spacing; a hidden one on the other side keeps the icon centred.
+                        HStack {
+                            marker.opacity(isChosen ? 1 : 0)
+                            Image(systemName: symbol(item))
+                                .imageScale(.large)
+                            marker.hidden()
+                        }
                         Text(title(item))
                             .font(.caption)
                             .lineLimit(1)
@@ -40,5 +47,13 @@ struct EditorModePill<Mode: Hashable & Identifiable>: View {
         .padding()
         .fixedSize()
         .glassEffect(.regular, in: .capsule)
+    }
+
+    private var marker: some View {
+        Image(systemName: "arrowtriangle.right.fill")
+            .imageScale(.small)
+            .font(.caption2)
+            .foregroundStyle(.yellow)
+            .accessibilityHidden(true)
     }
 }
