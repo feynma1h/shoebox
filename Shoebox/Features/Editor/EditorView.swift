@@ -385,7 +385,8 @@ enum EditorLayout {
     /// the top bar and the controls (`controlsHeight` tall, above the bottom safe area).
     static func padBottomInsets(safeArea: EdgeInsets, controlsHeight: CGFloat,
                                 expanded: Bool) -> (normal: EdgeInsets, crop: EdgeInsets) {
-        let bottom = safeArea.bottom + controlsHeight
+        // As on iPhone, the picture's area reaches under the top of the panel.
+        let bottom = safeArea.bottom + controlsHeight - phonePanelOverlap
         let normal = expanded ? EdgeInsets()
             : EdgeInsets(top: safeArea.top + phoneInsets.top, leading: safeArea.leading + phoneInsets.leading,
                          bottom: bottom + phoneInsets.bottom, trailing: safeArea.trailing + phoneInsets.trailing)
@@ -407,10 +408,11 @@ enum EditorLayout {
 
     /// Side layout, measured from the screen's edges as in Photos: the picture centred on
     /// the screen in Adjust, Filters and the Video tab, larger in Crop (where the aspect
-    /// row sits below it), and over nearly the whole screen when expanded.
+    /// row sits below it), and edge to edge when expanded (Photos then lays it under the
+    /// status bar, the top bar and the controls, which float over it).
     static let sideInsets = EdgeInsets(top: 157, leading: 165, bottom: 157, trailing: 165)
     static let sideCropInsets = EdgeInsets(top: 97, leading: 140, bottom: 128, trailing: 140)
-    static let sideExpandedInsets = EdgeInsets(top: 76, leading: 20, bottom: 20, trailing: 20)
+    static let sideExpandedInsets = EdgeInsets()
     static func sideInsets(expanded: Bool) -> EdgeInsets { expanded ? sideExpandedInsets : sideInsets }
     /// The mode rail's distance from the leading edge.
     static let sideRailInset: CGFloat = 27

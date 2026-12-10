@@ -974,12 +974,14 @@ struct EditorSideLayoutTests {
         }
     }
 
-    @Test func expandingGrowsThePictureAndKeepsItClearOfTheTopBar() {
+    @Test func expandingTakesThePictureEdgeToEdgeAsPhotosDoes() {
+        // Photos, full-width iPad, expanded 9:16 video: the whole height, x 77 … 756.
         let size = CGSize(width: 1080, height: 1920)
         let normal = layout(size, cropping: false, in: portrait).cropRect
         let expanded = layout(size, cropping: false, in: portrait, expanded: true).cropRect
         #expect(expanded.height > normal.height && expanded.width > normal.width)
-        #expect(expanded.minY >= 76)
+        #expect(expanded.minY == 0 && expanded.maxY == portrait.maxY)
+        #expect(abs(expanded.minX - 77) <= 2 && abs(expanded.maxX - 756) <= 2)
     }
 
     @Test func narrowIPadWindowsGetThePhoneTopBar() {
@@ -992,8 +994,8 @@ struct EditorSideLayoutTests {
     @Test func padBottomLayoutPlacesThePictureLikeThePhoneLayoutAndExpandsToTheEdges() {
         let safe = EdgeInsets(top: 74, leading: 0, bottom: 20, trailing: 0)
         let insets = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: false)
-        #expect(insets.normal == EdgeInsets(top: 86, leading: 0, bottom: 272, trailing: 0))
-        #expect(insets.crop == EdgeInsets(top: 146, leading: 28, bottom: 284, trailing: 28))
+        #expect(insets.normal == EdgeInsets(top: 74, leading: 0, bottom: 233, trailing: 0))
+        #expect(insets.crop == EdgeInsets(top: 146, leading: 28, bottom: 233, trailing: 28))
         let expanded = EditorLayout.padBottomInsets(safeArea: safe, controlsHeight: 240, expanded: true)
         #expect(expanded.normal == EdgeInsets())
         #expect(expanded.crop == insets.crop)
