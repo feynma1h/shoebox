@@ -2,7 +2,8 @@
 // Generates a fake "external drive" folder of test media, entirely offline.
 // Usage: swift scripts/make-sample-media.swift <output-dir> [photoCount]
 // Produces dated JPEG/PNG/HEIC photos (with EXIF capture dates spread over ~3 years,
-// portrait + landscape + panorama) in nested folders, plus a few short H.264 videos.
+// portrait + landscape + panorama) in nested folders, plus a few short H.264 videos (the
+// landscape clip and MVI_0001 with a quiet tone, so mute can be tried; the portrait clip silent).
 
 import AVFoundation
 import CoreGraphics
@@ -87,7 +88,38 @@ try? "not media".write(to: out.appendingPathComponent("notes.txt"), atomically: 
 try? "junk".write(to: out.appendingPathComponent(".hidden.jpg"), atomically: true, encoding: .utf8)
 try? "corrupt".write(to: out.appendingPathComponent("Scans/broken.jpg"), atomically: true, encoding: .utf8)
 
-func makeVideo(_ url: URL, seconds: Int, width: Int, height: Int, hue: CGFloat, date: Date) {
+/// A quiet sine tone as LPCM sample buffers, so a video has sound to mute.
+let audioRate = 44_100
+let audioFormat: CMAudioFormatDescription = {
+    var asbd = AudioStreamBasicDescription(mSampleRate: Float64(audioRate), mFormatID: kAudioFormatLinearPCM,
+                                           mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+                                           mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2,
+                                           mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0)
+    var format: CMAudioFormatDescription?
+    CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0,
+                                   magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+    return format!
+}()
+
+func toneBuffer(start: Int, count: Int, pitch: Double) -> CMSampleBuffer {
+    var samples = [Int16](repeating: 0, count: count)
+    for i in 0..<count {
+        samples[i] = Int16(sin(2 * .pi * pitch * Double(start + i) / Double(audioRate)) * 4000)
+    }
+    var block: CMBlockBuffer?
+    let bytes = count * 2
+    CMBlockBufferCreateWithMemoryBlock(allocator: nil, memoryBlock: nil, blockLength: bytes, blockAllocator: nil,
+                                       customBlockSource: nil, offsetToData: 0, dataLength: bytes, flags: 0, blockBufferOut: &block)
+    samples.withUnsafeBytes { CMBlockBufferReplaceDataBytes(with: $0.baseAddress!, blockBuffer: block!, offsetIntoDestination: 0, dataLength: bytes) }
+    var buffer: CMSampleBuffer?
+    CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: nil, dataBuffer: block!, formatDescription: audioFormat,
+                                                         sampleCount: count, presentationTimeStamp: CMTime(value: CMTimeValue(start), timescale: CMTimeScale(audioRate)),
+                                                         packetDescriptions: nil, sampleBufferOut: &buffer)
+    return buffer!
+}
+
+/// `pitch` adds a tone of that frequency (Hz) as a sound track; nil writes a silent video.
+func makeVideo(_ url: URL, seconds: Int, width: Int, height: Int, hue: CGFloat, date: Date, pitch: Double? = nil) {
     try? fm.removeItem(at: url)
     let writer = try! AVAssetWriter(outputURL: url, fileType: .mov)
     let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: width, AVVideoHeightKey: height])
@@ -96,9 +128,27 @@ func makeVideo(_ url: URL, seconds: Int, width: Int, height: Int, hue: CGFloat, 
     meta.keySpace = .common; meta.key = AVMetadataKey.commonKeyCreationDate as NSString
     meta.value = ISO8601DateFormatter().string(from: date) as NSString
     writer.metadata = [meta]
-    writer.add(input); writer.startWriting(); writer.startSession(atSourceTime: .zero)
+    // Written as fast as the loop goes, sound and picture in turn: neither input then waits
+    // for the other to catch up.
+    input.expectsMediaDataInRealTime = true
+    writer.add(input)
+    let audio = pitch.map { _ in
+        AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1,
+                                                               AVSampleRateKey: audioRate, AVEncoderBitRateKey: 64_000])
+    }
+    if let audio {
+        audio.expectsMediaDataInRealTime = true
+        writer.add(audio)
+    }
+    writer.startWriting(); writer.startSession(atSourceTime: .zero)
     let fps = 15
+    let samplesPerFrame = audioRate / fps
     for frame in 0..<(seconds * fps) {
+        // The sound for this frame's time, interleaved with the picture.
+        if let audio, let pitch {
+            while !audio.isReadyForMoreMediaData { usleep(2000) }
+            audio.append(toneBuffer(start: frame * samplesPerFrame, count: samplesPerFrame, pitch: pitch))
+        }
         while !input.isReadyForMoreMediaData { usleep(2000) }
         var pb: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, adaptor.pixelBufferPool!, &pb)
@@ -110,6 +160,7 @@ func makeVideo(_ url: URL, seconds: Int, width: Int, height: Int, hue: CGFloat, 
         adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(frame), timescale: CMTimeScale(fps)))
     }
     input.markAsFinished()
+    audio?.markAsFinished()
     let done = DispatchSemaphore(value: 0)
     writer.finishWriting { done.signal() }
     done.wait()
@@ -117,7 +168,7 @@ func makeVideo(_ url: URL, seconds: Int, width: Int, height: Int, hue: CGFloat, 
 }
 
 try! fm.createDirectory(at: out.appendingPathComponent("Videos"), withIntermediateDirectories: true)
-makeVideo(out.appendingPathComponent("Videos/clip_landscape.mov"), seconds: 6, width: 1280, height: 720, hue: 0.1, date: now.addingTimeInterval(-86400 * 2))
+makeVideo(out.appendingPathComponent("Videos/clip_landscape.mov"), seconds: 6, width: 1280, height: 720, hue: 0.1, date: now.addingTimeInterval(-86400 * 2), pitch: 440)
 makeVideo(out.appendingPathComponent("Videos/clip_portrait.mov"), seconds: 4, width: 720, height: 1280, hue: 0.6, date: now.addingTimeInterval(-86400 * 40))
-makeVideo(out.appendingPathComponent("Trips/Japan 2024/MVI_0001.mov"), seconds: 3, width: 640, height: 480, hue: 0.85, date: now.addingTimeInterval(-86400 * 200))
+makeVideo(out.appendingPathComponent("Trips/Japan 2024/MVI_0001.mov"), seconds: 3, width: 640, height: 480, hue: 0.85, date: now.addingTimeInterval(-86400 * 200), pitch: 660)
 print("Wrote sample media to \(out.path)")
