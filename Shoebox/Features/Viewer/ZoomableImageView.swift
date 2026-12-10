@@ -18,6 +18,8 @@ struct ZoomableImageView: UIViewRepresentable {
     var analysis: ImageAnalysis?
     /// Whether the Live Text button may show (it hides with the chrome and under the info).
     var showsLiveTextButton = false
+    /// Where the viewer's controls are, for the Live Text button to keep clear of them.
+    var chromeLayout: ViewerChromeLayout?
     /// What the viewer's own gestures are doing, read when a press could start a lift.
     var viewerGestures: () -> ViewerAnalysisGestureContext = { ViewerAnalysisGestureContext() }
     var onSingleTap: () -> Void
@@ -32,6 +34,7 @@ struct ZoomableImageView: UIViewRepresentable {
         if !isCurrent { view.resetZoom() }
         let layer = view.analysisLayer
         layer.viewerGestures = viewerGestures
+        layer.chromeLayout = chromeLayout
         layer.setAnalysis(isCurrent ? analysis : nil)
         layer.setLiveTextButtonVisible(showsLiveTextButton)
         #if DEBUG
@@ -138,7 +141,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
             imageView.image = UIImage(cgImage: newImage)
             let newSize = CGSize(width: newImage.width, height: newImage.height)
             let aspectChanged = bitmapSize.height == 0
-                || abs(newSize.width / newSize.height - bitmapSize.width / bitmapSize.height) > 0.01
+                || abs(newSize.width / newSize.height - bitmapSize.width / bitmapSize.height) > Metrics.Viewer.Math.aspectTolerance
             bitmapSize = newSize
             if aspectChanged { relayout(resettingZoom: true) }
         }
@@ -183,7 +186,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
         laidOutBoundsSize = bounds.size
         updateMaximumZoom()
 
-        if !resettingZoom, previousZoom > 1.01 {
+        if !resettingZoom, previousZoom > ViewerMath.zoomedThreshold {
             zoomScale = min(previousZoom, maximumZoomScale)
             contentOffset = ViewerMath.clampedOffset(anchor: anchor, contentSize: contentSize, bounds: bounds.size)
         } else {
@@ -236,9 +239,9 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
     }
 
     /// Returns to the fitted size quickly, alongside the flight into the grid cell.
-    func zoomOutForDismissal(duration: TimeInterval) {
+    func zoomOutForDismissal() {
         guard zoomScale != 1 else { return }
-        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+        UIView.animate(.snappy) {
             self.isAdjusting = true
             self.zoomScale = 1
             self.contentOffset = .zero
@@ -284,7 +287,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate {
 
     private func toggleZoom(at point: CGPoint) {
         guard !isFrozen else { return }
-        if zoomScale > 1.01 {
+        if zoomScale > ViewerMath.zoomedThreshold {
             setZoomScale(1, animated: true)
         } else {
             let target = ViewerMath.doubleTapZoom(fittedSize: imageView.bounds.size, container: bounds.size, maximum: maximumZoomScale)
@@ -421,7 +424,7 @@ final class ZoomingScrollView: NSScrollView {
         borderType = .noBorder
         allowsMagnification = true
         minMagnification = 1
-        maxMagnification = 4
+        maxMagnification = Metrics.Viewer.Math.minimumMaximumZoom
         automaticallyAdjustsContentInsets = false
         documentView = imageView
     }
@@ -435,7 +438,7 @@ final class ZoomingScrollView: NSScrollView {
             imageView.image = newImage
             let newSize = CGSize(width: newImage.width, height: newImage.height)
             let aspectChanged = bitmapSize.height == 0
-                || abs(newSize.width / newSize.height - bitmapSize.width / bitmapSize.height) > 0.01
+                || abs(newSize.width / newSize.height - bitmapSize.width / bitmapSize.height) > Metrics.Viewer.Math.aspectTolerance
             bitmapSize = newSize
             if aspectChanged {
                 magnification = 1
@@ -482,7 +485,7 @@ final class ZoomingScrollView: NSScrollView {
         let fitted = ViewerMath.fittedSize(content: bitmapSize, in: bounds.size)
         imageView.frame = CGRect(origin: .zero, size: fitted)
         updateMaximumZoom()
-        if previous > 1.01, oldSize.width > 0, oldSize.height > 0 {
+        if previous > ViewerMath.zoomedThreshold, oldSize.width > 0, oldSize.height > 0 {
             let center = CGPoint(x: visibleCenter.x / oldSize.width * fitted.width, y: visibleCenter.y / oldSize.height * fitted.height)
             setMagnification(min(previous, maxMagnification), centeredAt: center)
         }
@@ -498,14 +501,14 @@ final class ZoomingScrollView: NSScrollView {
 
     private func toggleZoom(at windowPoint: NSPoint) {
         let target: CGFloat
-        if magnification > 1.01 {
+        if magnification > ViewerMath.zoomedThreshold {
             target = 1
         } else {
             target = ViewerMath.doubleTapZoom(fittedSize: imageView.frame.size, container: bounds.size, maximum: maxMagnification)
         }
         let point = contentView.convert(windowPoint, from: nil)
+        // AppKit's default animation duration.
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.25
             context.allowsImplicitAnimation = true
             self.animator().setMagnification(target, centeredAt: point)
         } completionHandler: {
@@ -540,10 +543,10 @@ final class ZoomingScrollView: NSScrollView {
 
     /// Dragging pans a zoomed photo (scrolling does too, natively).
     override func mouseDragged(with event: NSEvent) {
-        guard magnification > 1.01, let dragOrigin else { return }
+        guard magnification > ViewerMath.zoomedThreshold, let dragOrigin else { return }
         let dx = event.locationInWindow.x - dragOrigin.window.x
         let dy = event.locationInWindow.y - dragOrigin.window.y
-        if !didDrag, abs(dx) < 3, abs(dy) < 3 { return }
+        if !didDrag, abs(dx) < Metrics.Viewer.Gesture.clickSlop, abs(dy) < Metrics.Viewer.Gesture.clickSlop { return }
         didDrag = true
         // Window points to document points; the clip view clamps to the photo's edges.
         var origin = dragOrigin.clip

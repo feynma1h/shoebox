@@ -105,7 +105,9 @@ private nonisolated struct DismissClip: Shape {
     var rect: CGRect?
 
     func path(in bounds: CGRect) -> Path {
-        Path(rect ?? bounds.insetBy(dx: -4000, dy: -4000))
+        // Off a flight, the clip reaches a whole screen past every edge: nothing that is
+        // still on screen is cut.
+        Path(rect ?? bounds.insetBy(dx: -bounds.width, dy: -bounds.height))
     }
 }
 
@@ -124,15 +126,19 @@ extension EnvironmentValues {
 }
 
 extension ViewerModel {
-    /// The flight into the cell and the return of a cancelled drag: critically damped,
-    /// about two tenths of a second, carrying on at the speed the finger left with.
-    static let releaseSpring = Spring(duration: 0.2 * DebugHooks.slowFactor, bounce: 0)
+    /// The flight into the cell and the return of a cancelled drag: the system's smooth
+    /// spring (no bounce), carrying on at the speed the finger left with.
+    static var releaseSpring: Spring {
+        let smooth = Spring.smooth
+        return Spring(duration: smooth.duration * DebugHooks.slowFactor, bounce: smooth.bounce)
+    }
 
     func beginDismissDrag(grab: CGPoint, mediaRect: CGRect?, visibleRect: CGRect?) {
         guard !dismissal.isLeaving else { return }
         // Grabbed again while still springing back from a cancelled drag: ease into
-        // the finger's position instead of snapping to it.
-        blendDragUntil = Date.now < settledAt ? Date.now.addingTimeInterval(0.15) : .distantPast
+        // the finger's position, until the spring-back would have settled, instead of
+        // snapping to it.
+        blendDragUntil = Date.now < settledAt ? settledAt : .distantPast
         dismissal.phase = .dragging
         dismissal.grab = grab
         dismissal.mediaRect = mediaRect
@@ -146,7 +152,7 @@ extension ViewerModel {
     func updateDismissDrag(translation: CGSize) {
         guard dismissal.phase == .dragging else { return }
         if Date.now < blendDragUntil {
-            withAnimation(.interactiveSpring(response: 0.12, dampingFraction: 1)) { dismissal.translation = translation }
+            withAnimation(.interactiveSpring) { dismissal.translation = translation }
         } else {
             dismissal.translation = translation
         }
@@ -185,14 +191,15 @@ extension ViewerModel {
             remove()
         }
         // Whatever happens to the animation (app suspended, view torn down), the viewer
-        // must not be left half-dismissed over the grid.
+        // must not be left half-dismissed over the grid: twice the time the spring takes
+        // to settle is plenty.
         Task {
-            try? await Task.sleep(for: .milliseconds(Int(700 * DebugHooks.slowFactor)))
+            try? await Task.sleep(for: .seconds(Self.releaseSpring.settlingDuration * 2))
             finish()
         }
 
         guard !reduceMotion, let cell, ViewerMath.isFlightTarget(cell, in: stage) else {
-            withAnimation(.easeOut(duration: 0.2 * DebugHooks.slowFactor), completionCriteria: .logicallyComplete) {
+            withAnimation(.spring(Self.releaseSpring), completionCriteria: .logicallyComplete) {
                 dismissal.phase = .fading
                 dismissal.flightProgress = 1
             } completion: {

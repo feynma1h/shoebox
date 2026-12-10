@@ -3,6 +3,9 @@ import Foundation
 
 /// Pure geometry / indexing helpers for the viewer. No UI, no isolation: unit-tested.
 nonisolated enum ViewerMath {
+    private typealias M = Metrics.Viewer.Math
+    private typealias G = Metrics.Viewer.Gesture
+
     // MARK: Index windowing
 
     /// Indices within `radius` of `index`, clamped to `0..<count`.
@@ -46,7 +49,7 @@ nonisolated enum ViewerMath {
     static func fitPixelTarget(imageSize: CGSize, viewSize: CGSize, displayScale: CGFloat) -> Int {
         let fitted = fittedSize(content: imageSize, in: viewSize)
         let longest = max(fitted.width, fitted.height) * max(displayScale, 1)
-        return max(256, Int(longest.rounded(.up)))
+        return max(Metrics.Viewer.Pixels.minimumDecode, Int(longest.rounded(.up)))
     }
 
     /// Longest side to decode at for "full resolution", keeping the bitmap under `maxPixels`.
@@ -66,31 +69,35 @@ nonisolated enum ViewerMath {
     static func decodeTarget(currentLongSide: Int, desiredLongSide: Int, fullLongSide: Int?) -> Int? {
         let target = min(desiredLongSide, fullLongSide ?? desiredLongSide)
         guard target > 0 else { return nil }
-        if Double(currentLongSide) < Double(target) * 0.9 { return target } // need more detail
-        if Double(currentLongSide) > Double(desiredLongSide) * 1.5 { return target } // release memory
+        if Double(currentLongSide) < Double(target) * M.decodeShortfall { return target } // need more detail
+        if Double(currentLongSide) > Double(desiredLongSide) * M.decodeExcess { return target } // release memory
         return nil
     }
 
     // MARK: Zoom (zoom scale 1 == aspect-fit)
 
+    /// Past this zoom scale a photo counts as zoomed in.
+    static let zoomedThreshold = 1 + M.zoomTolerance
+
     /// Largest useful zoom: twice past the point where one image pixel covers one screen pixel.
     static func maximumZoom(fullPixelSize: CGSize, fittedSize: CGSize, displayScale: CGFloat) -> CGFloat {
         let fittedLongest = max(fittedSize.width, fittedSize.height) * max(displayScale, 1)
-        guard fittedLongest > 0 else { return 4 }
+        guard fittedLongest > 0 else { return M.minimumMaximumZoom }
         let native = max(fullPixelSize.width, fullPixelSize.height) / fittedLongest
-        return min(max(native * 2, 4), 64)
+        return min(max(native * 2, M.minimumMaximumZoom), M.maximumZoom)
     }
 
-    /// Zoom scale for a double-tap from the fitted state: fill the view, but at least 2.5x.
+    /// Zoom scale for a double-tap from the fitted state: fill the view, but at least a set minimum.
     static func doubleTapZoom(fittedSize: CGSize, container: CGSize, maximum: CGFloat) -> CGFloat {
         guard fittedSize.width > 0, fittedSize.height > 0 else { return 1 }
         let fill = max(container.width / fittedSize.width, container.height / fittedSize.height)
-        return min(max(fill, 2.5), max(maximum, 1))
+        return min(max(fill, M.doubleTapMinimumZoom), max(maximum, 1))
     }
 
     /// Rect (in unzoomed content coordinates) that, zoomed to fill `container`, yields `scale` centred on `center`.
     static func zoomRect(center: CGPoint, scale: CGFloat, container: CGSize) -> CGRect {
-        let size = CGSize(width: container.width / max(scale, 0.01), height: container.height / max(scale, 0.01))
+        let scale = max(scale, M.zoomTolerance)
+        let size = CGSize(width: container.width / scale, height: container.height / scale)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
     }
 
@@ -102,42 +109,47 @@ nonisolated enum ViewerMath {
         return CGPoint(x: axis(anchor.x, contentSize.width, bounds.width), y: axis(anchor.y, contentSize.height, bounds.height))
     }
 
-    // MARK: Swipe-down dismissal (curves measured against Photos)
+    // MARK: Swipe-down dismissal (curves first measured against Photos)
 
     /// Hermite ease between 0 and 1, clamped outside.
     static func smoothstep(_ x: CGFloat) -> CGFloat {
         let t = min(max(x, 0), 1)
-        return t * t * (3 - 2 * t)
+        return t * t * (3 - 2 * t) // literal-ok: the smoothstep polynomial itself
     }
 
-    /// Scale of the media `translationY` points into a downward drag: 0.95 after 100 pt,
-    /// 0.75 after 350 pt, levelling off towards 0.6. The same in points on every screen.
+    /// Scale of the media `translationY` points into a downward drag: it shrinks smoothly,
+    /// levelling off at `1 - dismissScaleDrop`. The same in points on every screen.
     /// Horizontal travel and upward travel do not scale.
     static func dismissScale(translationY: CGFloat) -> CGFloat {
         let travel = max(translationY, 0)
-        return 1 - 0.40 * travel * travel / (travel * travel + 265 * 265)
+        let half = M.dismissScaleHalfTravel
+        return 1 - M.dismissScaleDrop * travel * travel / (travel * travel + half * half)
     }
 
-    /// Opacity of the viewer's background over the grid: opaque for the first 15 pt,
-    /// clear by 390 pt. Vertical distance only, the same in both directions.
+    /// Opacity of the viewer's background over the grid: opaque at first, then fading out
+    /// along a smooth curve. Vertical distance only, the same in both directions.
     static func dismissBackgroundOpacity(translationY: CGFloat) -> CGFloat {
-        1 - smoothstep((translationY - 15) / 375)
+        1 - smoothstep((translationY - M.dismissFadeStart) / M.dismissFadeLength)
     }
 
-    /// Opacity of the top and bottom bars: gone 100 pt into the drag.
+    /// Opacity of the floating controls (video controls, filmstrip), gone a short way
+    /// into the drag.
     static func dismissBarOpacity(translationY: CGFloat) -> CGFloat {
-        min(max(1 - translationY / 100, 0), 1)
+        min(max(1 - translationY / M.dismissBarFadeLength, 0), 1)
     }
 
-    /// Opacity of the filmstrip. On an iPhone it is the first thing to go, 20 pt into
-    /// the drag; on an iPad it fades together with the bars.
+    /// Opacity of the filmstrip. On an iPhone it is the first thing to go; on an iPad it
+    /// fades together with the other controls.
     static func dismissFilmstripOpacity(translationY: CGFloat, fadesWithBars: Bool) -> CGFloat {
-        fadesWithBars ? dismissBarOpacity(translationY: translationY) : min(max(1 - translationY / 20, 0), 1)
+        fadesWithBars
+            ? dismissBarOpacity(translationY: translationY)
+            : min(max(1 - translationY / M.dismissFilmstripFadeLength, 0), 1)
     }
 
     /// How far the media moves for a finger translation: 1:1 vertically, damped sideways.
     static func dismissOffset(translation: CGSize) -> CGSize {
-        CGSize(width: translation.width / (1 + abs(translation.width) / 240), height: translation.height)
+        CGSize(width: translation.width / (1 + abs(translation.width) / M.dismissSidewaysDamping),
+               height: translation.height)
     }
 
     /// Scale about the centre of the container, and the offset of that centre.
@@ -172,7 +184,7 @@ nonisolated enum ViewerMath {
     /// A reversal only counts once it exceeds `hysteresis`, so the wobble of a finger
     /// at rest does not flip the outcome. Distance and speed play no part.
     struct DismissDirection: Equatable, Sendable {
-        static let hysteresis: CGFloat = 4
+        static let hysteresis = Metrics.Viewer.Gesture.dismissReversal
 
         /// A dismiss drag always starts downward.
         private(set) var isDownward = true
@@ -246,116 +258,33 @@ nonisolated enum ViewerMath {
         let lengthSquared = dx * dx + dy * dy
         guard lengthSquared > 1 else { return 0 }
         // Bounded so a hard flick away from the cell cannot throw the media far off first.
-        return min(max((velocity.x * dx + velocity.y * dy) / lengthSquared, -10), 30)
+        let range = M.springVelocityRange
+        return min(max((velocity.x * dx + velocity.y * dy) / lengthSquared, range.lowerBound), range.upperBound)
     }
 
-    /// Whether the cell is on screen enough to fly into: at least half of it inside `bounds`.
+    /// Whether the cell is on screen enough to fly into: enough of it inside `bounds`.
     static func isFlightTarget(_ cell: CGRect, in bounds: CGRect) -> Bool {
         guard cell.width > 1, cell.height > 1 else { return false }
         let shown = cell.intersection(bounds)
         guard !shown.isNull else { return false }
-        return shown.width * shown.height >= cell.width * cell.height * 0.5
+        return shown.width * shown.height >= cell.width * cell.height * M.flightTargetShare
     }
 
-    // MARK: Swipe up for info beside the media (iPad, landscape iPhone)
+    // MARK: Swipe up for info
 
     /// How far the media follows a vertical drag that reveals (upward) or hides (downward)
-    /// the info panel beside it. It resists, so the drag reads as a pull rather than a move.
+    /// the info. It resists, so the drag reads as a pull rather than a move.
     static func infoDragOffset(translationY: CGFloat, revealing: Bool) -> CGFloat {
         let travel = revealing ? min(translationY, 0) : max(translationY, 0)
-        return max(min(travel * 0.4, 80), -80)
+        let limit = G.infoDragLimit
+        return max(min(travel * G.infoDragResistance, limit), -limit)
     }
 
-    /// Whether a finished drag should reveal (upward) or hide (downward) the info panel.
+    /// Whether a finished drag should reveal (upward) or hide (downward) the info.
     static func shouldToggleInfo(translationY: CGFloat, velocityY: CGFloat, revealing: Bool) -> Bool {
         let distance = revealing ? -translationY : translationY
         let speed = revealing ? -velocityY : velocityY
-        return distance > 70 || (distance > 20 && speed > 600)
-    }
-
-    // MARK: Info stacked under the media (portrait iPhone)
-    //
-    // One progress value, 0 with the info put away and 1 with it shown, drives the media's
-    // frame, the panel's position and the chrome's fade. A drag moves it 1:1 with the finger:
-    // `travel` points of finger movement take it from one end to the other.
-
-    /// Finger travel between info hidden and info shown: the distance the top of the
-    /// panel moves, from the bottom of the screen to just under the media.
-    static func infoTravel(container: CGSize, mediaHeight: CGFloat) -> CGFloat {
-        max(container.height - mediaHeight, 1)
-    }
-
-    /// Progress for a drag that began at `start` and has moved `translationY` points
-    /// (upward is negative and reveals). Clamped to 0...1.
-    static func infoProgress(start: CGFloat, translationY: CGFloat, travel: CGFloat) -> CGFloat {
-        min(max(start - translationY / max(travel, 1), 0), 1)
-    }
-
-    /// Where a released drag would come to rest if it coasted on, as UIScrollView's
-    /// normal deceleration would carry it (about half a second of the release velocity).
-    static func infoProjectedProgress(progress: CGFloat, velocityY: CGFloat, travel: CGFloat) -> CGFloat {
-        let rate: CGFloat = 0.998
-        let coast = velocityY / 1000 * rate / (1 - rate)
-        return progress - coast / max(travel, 1)
-    }
-
-    /// The velocity to act on at release. UIKit can report the speed of the last movement
-    /// even after the finger rested before lifting; a finger that has not moved for
-    /// `restInterval` seconds is let go at rest.
-    static func releaseVelocity(reported: CGFloat, sinceLastMove: TimeInterval, restInterval: TimeInterval = 0.08) -> CGFloat {
-        sinceLastMove > restInterval ? 0 : reported
-    }
-
-    /// Whether a released drag settles with the info shown: the side the projected
-    /// position is on.
-    static func infoSettlesShown(progress: CGFloat, velocityY: CGFloat, travel: CGFloat) -> Bool {
-        infoProjectedProgress(progress: progress, velocityY: velocityY, travel: travel) >= 0.5
-    }
-
-    /// Initial velocity for the spring that settles the progress from `progress` to
-    /// `target`, carrying on at the finger's speed: progress per second as a fraction of
-    /// the distance left (SwiftUI's convention for `initialVelocity`).
-    static func infoSpringVelocity(progress: CGFloat, target: CGFloat, velocityY: CGFloat, travel: CGFloat) -> CGFloat {
-        let remaining = target - progress
-        guard abs(remaining) > 0.001 else { return 0 }
-        let perSecond = -velocityY / max(travel, 1)
-        // Bounded so a flick that ends right next to the target does not overshoot wildly.
-        return min(max(perSecond / remaining, -10), 30)
-    }
-
-    /// The media's resting frame with the info shown: the full width, `mediaHeight` tall,
-    /// at the top of the screen (aspect-filled into it, so it is cropped).
-    static func infoMediaBand(container: CGSize, mediaHeight: CGFloat) -> CGRect {
-        CGRect(x: 0, y: 0, width: container.width, height: mediaHeight)
-    }
-
-    /// Pose and clip of the media at `progress`: its fitted frame on the full stage at 0,
-    /// aspect-filling the top band at 1, in a straight line in between.
-    /// - Parameters:
-    ///   - media: the media's aspect-fitted frame on the full stage.
-    ///   - container: the stage.
-    ///   - mediaHeight: the band's height with the info shown.
-    static func infoRevealPose(media: CGRect, container: CGSize, mediaHeight: CGFloat,
-                               progress: CGFloat) -> (pose: DismissPose, clip: CGRect) {
-        let band = infoMediaBand(container: container, mediaHeight: mediaHeight)
-        let frame = interpolate(media, band, progress)
-        let clipHeight = container.height + (mediaHeight - container.height) * progress
-        let clip = CGRect(x: 0, y: 0, width: container.width, height: max(clipHeight, 0))
-        return (fillPose(media: media, filling: frame, container: container), clip)
-    }
-
-    /// Top of the panel at `progress`: off the bottom of the screen at 0, just under the
-    /// media at 1. It moves with the finger.
-    static func infoPanelTop(container: CGSize, mediaHeight: CGFloat, progress: CGFloat) -> CGFloat {
-        container.height + (mediaHeight - container.height) * progress
-    }
-
-    /// Height of the media above the info panel when the two are stacked (iPhone portrait):
-    /// what the item needs at full width, kept between 25% and 48% of the screen.
-    static func infoMediaHeight(container: CGSize, aspectRatio: CGFloat?) -> CGFloat {
-        guard container.width > 0, container.height > 0 else { return 0 }
-        let natural = aspectRatio.flatMap { $0 > 0 ? container.width / $0 : nil } ?? container.height * 0.4
-        return (min(max(natural, container.height * 0.25), container.height * 0.48)).rounded()
+        return distance > G.infoToggleDistance || (distance > G.infoFlickDistance && speed > G.infoFlickSpeed)
     }
 
     // MARK: Filmstrip
