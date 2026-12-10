@@ -182,7 +182,18 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   visibility to `.detailOnly`, in the same animation). `EditorHandoffBlend` works out both ends of
   the move in every frame, so the photo stays put in the window while the canvas itself moves.
   Closing runs the same move backwards and gives the sidebar back as it was before the viewer
-  returns. The dark appearance is set on the window (`EditorDarkWindow`) and given back after.
+  returns. The full-size picture is decoded only once the move has ended. The editor reports
+  that it is open (`MacEditorIsOpen` preference), and `RootView` is the window appearance's only
+  owner: its `preferredColorScheme` is dark while editing and otherwise the system's own scheme,
+  named outright (`SystemAppearance`; with nil, SwiftUI's views stayed dark). Nothing sets
+  `NSWindow.appearance` by hand: with two owners the window turned light after the app went to the
+  background and came back. The editor draws its black page itself (`EditorStyle.background`).
+  While editing, `RootView` also removes the sidebar button (`.toolbar(removing: .sidebarToggle)`
+  on the sidebar column, the only place it takes effect), and the sidebar starts shown on the Mac
+  (`.all`), so a window closed while editing does not come back collapsed with its button in the
+  toolbar's overflow menu. The sidebar's own toolbar items exist only while its column shows
+  (`SidebarView(isColumnShown:)`); the Mac has no + there at all, since at the window's smallest
+  the sidebar's part of the bar has room only for its button.
 - `EditorScaffold` lays both editors out by size class. Compact: the picture over `EditorPanel`
   (name, row, ruler) with the mode picker in the bottom bar. Regular on iPad: the picture and a slim
   column beside it, `EditorPanel(axis: .vertical)`, whose `EditorColumnLayout` is exactly as wide as
@@ -198,12 +209,22 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   own); the filter grid; Crop's aspect pickers and Straighten) or, in the Video tab,
   `MacVideoSidebar`. Mac values show as −1.00…1.00 with two decimals (`EditorMacValue`); iPhone
   and iPad keep −100…100. Standard sliders fill from their neutral value
-  (`Slider(value:in:neutralValue:)`). The Mac toolbar has `EditorMacTools` (Rotate `rotate.left` ⌘R,
-  Auto Enhance `wand.and.stars`, Flip in Crop), then in the middle Revert to Original (only once
-  there is an edit; clears every edit in the editor, one Undo step; Done then removes the stored
-  recipe) beside the segmented mode switch, ••• as `ellipsis.circle`, and Cancel and Done as words
-  in the regular glass style at the large size. Toolbar items holding a segmented picker hide the
-  bar's shared glass (`.sharedBackgroundVisibility(.hidden)`), or two outlines show.
+  (`Slider(value:in:neutralValue:)`). The Mac toolbar (`EditorToolbar`), as Photos for Mac's: at
+  the leading end Revert to Original (only once there is an edit; clears every edit in the editor,
+  one Undo step; Done then removes the stored recipe), a glass button at the large size in an item
+  of its own, then the segmented mode switch; at the trailing end one capsule holding Info (the
+  viewer's Info card over the picture, ⌘I) and `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto
+  Enhance `wand.and.stars`; mute in a video's Video tab), ••• as `ellipsis.circle` (Save as Copy),
+  and Done on its own after a fixed spacer, a word in the regular glass style at the large size.
+  There is no Cancel button and no Flip (Crop's sidebar has it): Esc closes, asking first when
+  there are changes (`EditorCancelShortcut`). The mode switch is the toolbar item itself, on the
+  bar's shared glass, with no `.fixedSize()`: the bar then draws the track and sizes the segments
+  as it does its own (61×36 pt here), and the selected pill fills its segment. Inside an HStack or
+  a `GlassEffectContainer` the same picker loses the bar's sizing (57×28, no track, the pill
+  hugging its title), so Revert is a separate item: the bar moves the switch along as Revert
+  comes and goes, in one step, and the two never overlap. Buttons that draw their own glass
+  (Revert, Done) hide the bar's glass behind them (`.sharedBackgroundVisibility(.hidden)`), or two
+  outlines show. Every item fits the window at its smallest, so none falls into the overflow menu.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.
 - Adjust's sliders: `EditAdjustment.dial` are Photos' iPhone/iPad sliders (the dial). The Mac adds
