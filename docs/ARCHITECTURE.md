@@ -159,8 +159,12 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   Mac's does. Nothing fades: each viewer page records its frame in the window (`editorHandoff(id:)`,
   the only editor code in the viewer, on `ViewerPage`), the editor first draws the viewer's cached
   picture (`EditorModel.placeholder`) fitted in that frame (`isAtHandoff`), exactly where the viewer
-  had it, and once its canvas is laid out moves it to its place as the sidebar slides in. Closing
-  runs the same move backwards before the viewer returns.
+  had it, and once its canvas is laid out moves it to its place as the sidebar slides in and the
+  library's sidebar goes (`EditorLibrarySidebar` sets `RootView`'s `librarySidebar` column
+  visibility to `.detailOnly`, in the same animation). `EditorHandoffBlend` works out both ends of
+  the move in every frame, so the photo stays put in the window while the canvas itself moves.
+  Closing runs the same move backwards and gives the sidebar back as it was before the viewer
+  returns. The dark appearance is set on the window (`EditorDarkWindow`) and given back after.
 - `EditorScaffold` lays both editors out by size class. Compact: the picture over `EditorPanel`
   (name, row, ruler) with the mode picker in the bottom bar. Regular on iPad: the picture and a slim
   column beside it, `EditorPanel(axis: .vertical)`, whose `EditorColumnLayout` is exactly as wide as
@@ -169,13 +173,18 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   width in all of them and the picture never moves when the tab changes; a long name shrinks to fit.
   Regular on the Mac: the system inspector holding `MacEditorSidebar`, a plain `List` with the list's
   own separators between groups and no boxes (Adjust's groups as `DisclosureGroup` rows: symbol and
-  name, then Revert once the group changed, Auto where it has one and the on/off checkmark; inside,
-  the summary slider and Options with small sliders, which have no checkmarks of their own; the
-  filter grid; Crop's aspect pickers and Straighten) or, in the Video tab, `MacVideoSidebar`. Sliders
-  fill from their neutral value (`Slider(value:in:neutralValue:)`). The Mac toolbar has
-  `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto Enhance `wand.and.stars`, Flip in Crop), the
-  segmented mode picker, `EditorRevertButton` (clears every edit in the editor, one Undo step; Done
-  then removes the stored recipe) and ••• as `ellipsis.circle`. Toolbar items holding a segmented picker hide the
+  name, then Revert once the group changed, AUTO in an outlined capsule where it has one and the
+  on/off checkmark; inside, the summary slider and, under Options, Photos for Mac's bars
+  (`EditorBarSlider`: name and value inside one rounded bar, a marker at neutral and a lighter fill
+  to the value, dragged anywhere, double-click resets, VoiceOver adjusts; no checkmarks of their
+  own); the filter grid; Crop's aspect pickers and Straighten) or, in the Video tab,
+  `MacVideoSidebar`. Mac values show as −1.00…1.00 with two decimals (`EditorMacValue`); iPhone
+  and iPad keep −100…100. Standard sliders fill from their neutral value
+  (`Slider(value:in:neutralValue:)`). The Mac toolbar has `EditorMacTools` (Rotate `rotate.left` ⌘R,
+  Auto Enhance `wand.and.stars`, Flip in Crop), then in the middle Revert to Original (only once
+  there is an edit; clears every edit in the editor, one Undo step; Done then removes the stored
+  recipe) beside the segmented mode switch, ••• as `ellipsis.circle`, and Cancel and Done as words
+  in the regular glass style at the large size. Toolbar items holding a segmented picker hide the
   bar's shared glass (`.sharedBackgroundVisibility(.hidden)`), or two outlines show.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.

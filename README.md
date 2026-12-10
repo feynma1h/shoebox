@@ -40,10 +40,12 @@ Shoebox remembers it and reconnects when the drive comes back.
   the editor opens in the viewer's window, as in Photos for Mac: the picture on the left, a sidebar
   on the right with Adjust's groups (Light, Color, Black & White, White Balance, Definition, Noise
   Reduction, Sharpen, Vignette), each a row with Revert (once it changed), Auto where it makes
-  sense and an on/off checkmark, a summary slider and its own sliders under Options; Rotate and
-  Auto Enhance in the toolbar beside the Adjust / Filters / Crop switch, then Revert to Original
-  and Done. The editor is dark on black, and the photo moves from where the viewer showed it to its
-  place beside the sidebar without a jump. Hold M to see the original.
+  sense and an on/off checkmark, a summary slider and its own sliders under Options, drawn as
+  Photos for Mac's bars with values from −1.00 to 1.00; Rotate and Auto Enhance in the toolbar,
+  Revert to Original (once there is an edit) beside the Adjust / Filters / Crop switch, and Done.
+  The editor is dark on black, the library's sidebar goes while editing, and the photo moves from
+  where the viewer showed it to its place beside the sidebar without a jump. Hold M to see the
+  original.
 - Swipe down on a photo or video to close the viewer, as in Photos: the media stays under your
   finger and shrinks a little while the viewer fades to reveal the grid behind, then flies back
   into its own (empty) cell when you let go, cropping to the square on the way. Moving back up
