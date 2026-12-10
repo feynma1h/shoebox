@@ -39,9 +39,11 @@ Shoebox remembers it and reconnects when the drive comes back.
   as the tools and the same width in every tab; narrower windows use the iPhone layout. On the Mac
   the editor opens in the viewer's window, as in Photos for Mac: the picture on the left, a sidebar
   on the right with Adjust's groups (Light, Color, Black & White, White Balance, Definition, Noise
-  Reduction, Sharpen, Vignette), each with a summary slider, an on/off checkmark, Auto where it
-  makes sense and its own sliders under Options; Rotate and Auto Enhance in the toolbar beside the
-  Adjust / Filters / Crop switch, then Revert to Original and Done. Hold M to see the original.
+  Reduction, Sharpen, Vignette), each a row with Revert (once it changed), Auto where it makes
+  sense and an on/off checkmark, a summary slider and its own sliders under Options; Rotate and
+  Auto Enhance in the toolbar beside the Adjust / Filters / Crop switch, then Revert to Original
+  and Done. The editor is dark on black, and the photo moves from where the viewer showed it to its
+  place beside the sidebar without a jump. Hold M to see the original.
 - Swipe down on a photo or video to close the viewer, as in Photos: the media stays under your
   finger and shrinks a little while the viewer fades to reveal the grid behind, then flies back
   into its own (empty) cell when you let go, cropping to the square on the way. Moving back up
@@ -116,7 +118,10 @@ opening transition keeps its rounded corners and dimming for most of a second mo
 begun before it has finished would drag those along). Opening the viewer zooms the whole viewer
 out of the cell, where Photos zooms only the photo. The Mac editor has no Curves, Levels, Selective
 Color, Retouch or Red-eye yet, and its Auto buttons and Black & White are approximations of
-Photos' own. In the video editor's Video tab the trim bar under the video makes the picture a
+Photos' own. Its Light, Color and Black & White summary sliders are plain sliders, where Photos
+shows a strip of previews of the photo; its group symbols are SF Symbols where Photos has its own
+artwork; and a video opens in the editor without the photo editor's move from the viewer. In the
+video editor's Video tab the trim bar under the video makes the picture a
 little shorter than in the other tabs. The iPad editor has no side-by-side compare
 (the compare button shows the original), perspective correction or Markup, and Crop's page is a
 fixed grey where Photos tints it from the picture. Years and Months sit on the plain background

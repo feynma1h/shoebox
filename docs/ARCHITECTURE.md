@@ -155,18 +155,27 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   `EditorStyle.cropBackground`, `CropMarks` are drawn in the text colour outside the box, and after a
   drag the crop refits the area.
 - Presentation: a full-screen cover on iPhone and iPad (`ViewerWithActions`); on the Mac the editor
-  takes the viewer's place in the window (no sheet), as Photos for Mac's does.
+  takes the viewer's place in the window (no sheet), in the dark appearance on black, as Photos for
+  Mac's does. Nothing fades: each viewer page records its frame in the window (`editorHandoff(id:)`,
+  the only editor code in the viewer, on `ViewerPage`), the editor first draws the viewer's cached
+  picture (`EditorModel.placeholder`) fitted in that frame (`isAtHandoff`), exactly where the viewer
+  had it, and once its canvas is laid out moves it to its place as the sidebar slides in. Closing
+  runs the same move backwards before the viewer returns.
 - `EditorScaffold` lays both editors out by size class. Compact: the picture over `EditorPanel`
   (name, row, ruler) with the mode picker in the bottom bar. Regular on iPad: the picture and a slim
   column beside it, `EditorPanel(axis: .vertical)`, whose `EditorColumnLayout` is exactly as wide as
   the row and ruler side by side (scaled control size and default spacing, no width typed in). Every
   tab, the video editor's Video tab included, keeps the row's and ruler's room, so the column is one
   width in all of them and the picture never moves when the tab changes; a long name shrinks to fit.
-  Regular on the Mac: the system inspector holding `MacEditorSidebar` (Adjust's groups as a `Form` of
-  `DisclosureGroup`s with `Slider`s; the filter grid; Crop's aspect pickers and Straighten) or, in the
-  Video tab, `MacVideoSidebar`. The Mac toolbar has `EditorMacTools` (Rotate ⌘R, Auto Enhance, Flip
-  in Crop), the segmented mode picker and `EditorRevertButton` (clears every edit in the editor, one
-  Undo step; Done then removes the stored recipe). Toolbar items holding a segmented picker hide the
+  Regular on the Mac: the system inspector holding `MacEditorSidebar`, a plain `List` with the list's
+  own separators between groups and no boxes (Adjust's groups as `DisclosureGroup` rows: symbol and
+  name, then Revert once the group changed, Auto where it has one and the on/off checkmark; inside,
+  the summary slider and Options with small sliders, which have no checkmarks of their own; the
+  filter grid; Crop's aspect pickers and Straighten) or, in the Video tab, `MacVideoSidebar`. Sliders
+  fill from their neutral value (`Slider(value:in:neutralValue:)`). The Mac toolbar has
+  `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto Enhance `wand.and.stars`, Flip in Crop), the
+  segmented mode picker, `EditorRevertButton` (clears every edit in the editor, one Undo step; Done
+  then removes the stored recipe) and ••• as `ellipsis.circle`. Toolbar items holding a segmented picker hide the
   bar's shared glass (`.sharedBackgroundVisibility(.hidden)`), or two outlines show.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.
@@ -183,7 +192,7 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   their fingerprint (thumbnail cache keys).
 - Tapping the selected adjustment (or Auto) switches it off with its value kept
   (`EditRecipe.disabledAdjustments`, `autoDisabled`); the renderer reads `effective(_:)`. On the Mac
-  each set slider has a checkmark for the same. Filters have no such toggle (neither does Photos).
+  each group's checkmark switches all of its set sliders the same way. Filters have no such toggle (neither does Photos).
 - Undo / Redo: `EditHistory` per editing session. Each discrete action is a step; gestures (a dial,
   slider, crop or trim-handle drag, a scroll through the filters) are grouped with
   `beginChange()` / `endChange()`. ⌘Z / ⇧⌘Z on a Mac or iPad keyboard.
