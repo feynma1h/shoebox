@@ -233,7 +233,8 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   The picture takes whatever the pill and the column leave. In Crop on iPhone and iPad, Reset
   (`EditorResetPill`, a system rounded rectangle) is centred at the top of the crop area, the same
   place for every photo and crop, over the box when the box reaches it, as in Photos.
-  Regular on the Mac: the system inspector holding `MacEditorSidebar`, Photos for Mac's sidebar.
+  Regular on the Mac: the system inspector holding `MacEditorSidebar`, Photos for Mac's sidebar
+  (full height; see the toolbar paragraph below).
   Each panel (`MacSidebarPanel`) has its name in capitals (ADJUST, FILTERS, CROP, VIDEO) over its
   only fixed divider, then its tools in a scroll view. Not a `List`: a list row tracks a
   mouse-down itself before SwiftUI's gestures see it, so the bars lost the start of quick drags and
@@ -256,25 +257,50 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   the portrait / landscape switch beside their heading, each with an outline of its exact shape
   fitted into an SF Symbol's box at the row's text size (freeform dashed), named as it stands
   ("3:4" in portrait). The Video tab is `MacVideoSidebar`. Mac values show as −1.00…1.00 with two
-  decimals (`EditorMacValue`); iPhone and iPad keep −100…100. The Mac toolbar (`EditorToolbar`), as Photos for Mac's: at
-  the leading end Revert to Original (only once there is an edit; clears every edit in the editor,
-  one Undo step; Done then removes the stored recipe), a glass button at the large size in an item
-  of its own, then the segmented mode switch; at the trailing end one capsule holding ••• as
-  `ellipsis.circle` (Save as Copy; no menu indicator, which would give it a capsule of its own),
-  Info (the viewer's Info card over the picture, ⌘I) and `EditorMacTools` (Rotate `rotate.left`
-  ⌘R, Auto Enhance `wand.and.stars`; mute in a video's Video tab), then Done on its own after a
-  fixed spacer, a word in the regular glass style at the large size. Save as Copy is also File ▸
+  decimals (`EditorMacValue`); iPhone and iPad keep −100…100. AUTO is `.caption2` in a capsule half
+  a mark deep above and below.
+  The Mac's panel is an inspector running the window's full height, with its own part of the
+  window toolbar over it, as Photos for Mac's. AppKit gives an inspector that only when it belongs
+  to the window's split view (one inside the detail column, where the editor is, stays under the
+  window's single toolbar band), so `RootView` holds it (`editorPanelHost`) and the open editor
+  hands it its panel and the panel's toolbar items (`editorPanel`, through `EditorPanelSlot`). The
+  host draws the panel in a view whose only input is the slot: drawn again on every redraw of the
+  window's root, it built the panel's toolbar items afresh each time, the bar updated the root
+  again, and AppKit gave up after endless constraint passes. The panel's closure is called when the
+  host draws, so what it reads from the models keeps it current; the editor's own state it reads
+  (Save as Copy in progress) is passed as `refresh`, which hands the host a fresh panel. The
+  editor sets `isPresented` in its own animation, so the panel slides in as the photo moves from
+  the viewer and out as it moves back.
+  The Mac toolbar (`EditorToolbar`, in two parts, `EditorToolbarPart`), as Photos for Mac's. Over
+  the photo: Revert to Original at the leading edge (shown once there is an edit; clears every edit
+  in the editor, one Undo step; Done then removes the stored recipe), a glass button in an item of
+  its own, and the segmented mode switch centred (the principal placement). Until there is an edit
+  Revert is there but unseen, so the switch never moves and Revert's room can be measured. Over the
+  panel: one capsule holding ••• as `ellipsis.circle` (Save as Copy; no menu indicator, which
+  would give it a capsule of its own), Info (the viewer's Info card over the picture, ⌘I) and
+  `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto Enhance `wand.and.stars`; mute in a video's
+  Video tab), then a flexible `ToolbarSpacer` and Done on its own at the trailing edge, a word in
+  the regular glass style. Revert, Done and the viewer's Edit are at the extra-large control size,
+  which is the bar's own height for its items (36 pt here, as the switch and the capsule), so
+  every control at the top of the viewer and the editor is one height. Save as Copy is also File ▸
   Save as Copy (⇧⌘S, `EditorCommands`, through the `editorSaveCopy` focused value). There is no
-  Cancel button, no controls toggle (the sidebar always shows, as in Photos for Mac) and no Flip
-  (Crop's sidebar has it): Esc closes, asking first when there are changes
+  Cancel button, no controls toggle (the panel always shows, as in Photos for Mac) and no Flip
+  (Crop's panel has it): Esc closes, asking first when there are changes
   (`EditorCancelShortcut`). The mode switch is the toolbar item itself, on the
   bar's shared glass, with no `.fixedSize()`: the bar then draws the track and sizes the segments
   as it does its own (61×36 pt here), and the selected pill fills its segment. Inside an HStack or
   a `GlassEffectContainer` the same picker loses the bar's sizing (57×28, no track, the pill
-  hugging its title), so Revert is a separate item: the bar moves the switch along as Revert
-  comes and goes, in one step, and the two never overlap. Buttons that draw their own glass
-  (Revert, Done) hide the bar's glass behind them (`.sharedBackgroundVisibility(.hidden)`), or two
-  outlines show. Every item fits the window at its smallest, so none falls into the overflow menu.
+  hugging its title), so Revert is a separate item. Buttons that draw their own glass (Revert,
+  Done) hide the bar's glass behind them (`.sharedBackgroundVisibility(.hidden)`), or two
+  outlines show.
+  As in Photos for Mac, which grows its window when its editor opens (750 to 820 pt here) and keeps
+  that as the minimum while editing, the window can't be narrower than the photo's bar and the
+  panel need, and grows to that if it is (`EditorWindowMinimum`). The photo's side needs Revert's
+  trailing edge in the window plus the system spacing on each side of the centred switch
+  (`EditorPhotoBar`, measured from the real items, each keeping the most it has needed so the
+  minimum can't feed back into the measurement); the panel's width is measured in the host. It is
+  set on the window itself: a minimum width on the picture in SwiftUI fought the full-height
+  panel. The window's own minimum comes back when the editor closes.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.
 - Adjust's sliders: `EditAdjustment.dial` are Photos' iPhone/iPad sliders (the dial). The Mac adds

@@ -47,8 +47,10 @@ Shoebox remembers it and reconnects when the drive comes back.
   sense and an on/off checkmark; Light, Color and Black & White show a strip of previews across
   their range to drag along, and every slider is drawn as Photos for Mac's bar under a scale, with
   a blue line at the value and values from −1.00 to 1.00. Filters are a list of the photo with
-  each filter; Crop has Straighten, Flip and the aspect ratios as a list with their shapes; Rotate and Auto Enhance in the toolbar,
-  Revert to Original (once there is an edit) beside the Adjust / Filters / Crop switch, and Done.
+  each filter; Crop has Straighten, Flip and the aspect ratios as a list with their shapes. The panel runs the
+  window's full height with its own part of the toolbar: •••, Info, Rotate and Auto Enhance, then
+  Done. Over the photo only Revert to Original (once there is an edit) and the Adjust / Filters /
+  Crop switch, centred.
   The editor is dark on black, the library's sidebar goes while editing, and the photo moves from
   where the viewer showed it to its place beside the sidebar without a jump. Hold M to see the
   original.
