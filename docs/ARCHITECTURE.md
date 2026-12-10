@@ -128,6 +128,11 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   segment, so the selected pill fills it; left to the bar it stretched across landscape), and it
   draws its own track, so the bar's glass is hidden behind it. A macOS toolbar's segmented control
   draws no track, so there the bar's glass is its track and the segments share the bar's width.
+  Photos' control is roomier: equal segments of about 74 pt on iPhone in portrait, 93 pt in
+  landscape and 113 pt on iPad ("All Photos" there), against our 70 pt everywhere. On iOS 27.0 no
+  system option widens ours: `.controlSize(.extraLarge)` (or `.regular`), no `.fixedSize()`, a
+  flexible frame between flexible spacers, and the bar's glass behind it (a second ring) all
+  leave the same label-plus-padding segments, so the gap stays rather than a typed width.
   Years and Months are card views (`Grid/DateCardsView.swift`) built from `GridSnapshot.years` /
   `.months` (`DateCard`), derived off the main actor with the rest of the snapshot.
 - Two sorts: `grid.sort` for the Library (default Oldest First, opening at the newest end) and
