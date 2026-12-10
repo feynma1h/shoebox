@@ -119,6 +119,9 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             .pickerStyle(.segmented)
             .fixedSize()
         }
+        // The segmented control draws its own capsule; the bar's glass behind it would add a
+        // second outline around it.
+        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
             Menu {
