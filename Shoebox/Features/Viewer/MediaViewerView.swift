@@ -174,7 +174,7 @@ struct MediaViewerView: View {
             // The media stays inside the safe area: on the Mac that excludes the window
             // toolbar and the floating sidebar, which would otherwise cover part of it.
             // Nothing sits below it: a video brings the system player's own floating
-            // controls, and the arrow keys, the trackpad and the edge buttons page.
+            // controls, and the arrow keys and the trackpad page.
             ZStack {
                 if model.currentItem != nil {
                     ViewerPager(model: model, library: library, currentID: model.currentItem?.id,

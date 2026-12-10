@@ -427,15 +427,13 @@ private extension UIView {
 #elseif os(macOS)
 import AppKit
 
-/// On the Mac a single page is shown; arrow keys, hover buttons and a two-finger
-/// trackpad swipe move between items.
+/// On the Mac a single page is shown; the arrow keys and a two-finger trackpad swipe move
+/// between items (and VoiceOver's Next and Previous actions).
 struct ViewerPager: View {
     let model: ViewerModel
     let library: Library
     let currentID: MediaItem.ID?
     let itemsVersion: Int
-
-    @State private var isHovering = false
 
     var body: some View {
         ZStack {
@@ -444,32 +442,11 @@ struct ViewerPager: View {
                     .id(item.id)
                     .transition(.opacity)
             }
-            HStack {
-                edgeButton("chevron.left", label: "Previous", enabled: model.canStepBackward) { model.step(by: -1) }
-                Spacer()
-                edgeButton("chevron.right", label: "Next", enabled: model.canStepForward) { model.step(by: 1) }
-            }
-            .padding(.horizontal)
         }
         .animation(.default, value: currentID)
         .background(SwipeMonitor(isEnabled: !model.isZoomed) { model.step(by: $0) })
-        .onHover { isHovering = $0 }
-    }
-
-    private func edgeButton(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(label, systemImage: symbol)
-                .labelStyle(.iconOnly)
-                .fontWeight(.semibold)
-        }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .controlSize(.large)
-        .opacity(isHovering && enabled ? 1 : 0)
-        .animation(.default, value: isHovering)
-        .disabled(!enabled)
-        .help(label)
-        .accessibilityLabel(label)
+        .accessibilityAction(named: "Previous") { model.step(by: -1) }
+        .accessibilityAction(named: "Next") { model.step(by: 1) }
     }
 }
 
