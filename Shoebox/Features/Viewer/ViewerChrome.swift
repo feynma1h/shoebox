@@ -335,6 +335,7 @@ struct VideoTransportControls: View {
                                      options: ["play.fill", "pause.fill"])
                     }
                 }
+                .contentTransition(.symbolEffect(.replace))
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
 
@@ -364,7 +365,10 @@ struct VideoTransportControls: View {
                                      options: ["speaker.wave.2.fill", "speaker.slash.fill"])
                     }
                 }
-                // Swaps at once, as in Photos, whatever the transaction.
+                // Swaps at once, as in Photos. The glass button cross-fades a label that
+                // changes, below any transaction, so each state is its own button: the old one
+                // goes and the new one comes, with no animation.
+                .id(playback.isMuted || playback.hasNoSound)
                 .transaction { $0.animation = nil }
                 .buttonStyle(.glass)
                 .buttonBorderShape(.circle)
@@ -390,20 +394,20 @@ struct VideoTransportControls: View {
     }
 }
 
-/// One of a few symbols, in a slot as wide and tall as the largest of them: every option
-/// is laid out and only `shown` is visible, so swapping symbols never resizes the button
-/// (or the slider beside it).
+/// One of a few symbols, in a slot as wide and tall as the largest of them, so swapping
+/// symbols never resizes the button (or the slider beside it). Only `shown` is drawn: the
+/// others are laid out hidden behind it, so nothing cross-fades when it changes.
 private struct StableSymbol: View {
     let shown: String
     let options: [String]
 
     var body: some View {
+        // The hidden options size the slot; the shown symbol sits over them.
         ZStack {
-            ForEach(options, id: \.self) { name in
-                Image(systemName: name)
-                    .opacity(name == shown ? 1 : 0)
-            }
+            ForEach(options, id: \.self) { Image(systemName: $0) }
         }
+        .hidden()
+        .overlay { Image(systemName: shown) }
         .accessibilityHidden(true)
     }
 }
