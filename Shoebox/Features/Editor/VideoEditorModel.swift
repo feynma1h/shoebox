@@ -82,7 +82,7 @@ final class VideoEditorModel {
     /// Filters and Crop while paused, once the frame at the playhead is in.
     var showsFrame: Bool {
         guard tab != .video, !isPlaying, !isScrubbing, let frameTime else { return false }
-        return abs(frameTime - currentTime) < 0.001
+        return abs(frameTime - currentTime) < Metrics.Editor.Video.sameFrame
     }
 
     var tab: Tab = .video {
@@ -104,7 +104,7 @@ final class VideoEditorModel {
     @ObservationIgnored private var compositionTask: Task<Void, Never>?
     @ObservationIgnored private var frameTask: Task<Void, Never>?
 
-    static let frameCount = 12
+    static let frameCount = Metrics.Editor.Video.stripFrameCount
 
     init(item: MediaItem, store: EditStore = .shared) {
         self.item = item
@@ -156,7 +156,7 @@ final class VideoEditorModel {
         player.usesExternalPlaybackWhileExternalScreenIsActive = false
         player.audiovisualBackgroundPlaybackPolicy = .pauses
         #endif
-        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: Metrics.Editor.Video.playheadUpdatesPerSecond), queue: .main) { [weak self] time in
             MainActor.assumeIsolated { self?.tick(time) }
         }
         endObserver = NotificationCenter.default.addObserver(
@@ -197,7 +197,7 @@ final class VideoEditorModel {
     /// Plays the trimmed part, from its start when the playhead is outside it or at its end.
     func play() {
         guard let player, state == .ready else { return }
-        if currentTime < trim.start - 0.01 || currentTime >= trim.end - 0.05 { seek(to: trim.start) }
+        if currentTime < trim.start - Metrics.Editor.Video.endSlack || currentTime >= trim.end - Metrics.Editor.Video.endSlack { seek(to: trim.start) }
         isPlaying = true
         player.play()
     }
@@ -228,7 +228,7 @@ final class VideoEditorModel {
     private func seek(to seconds: Double) {
         let clamped = min(max(seconds, 0), duration)
         currentTime = clamped
-        player?.seek(to: CMTime(seconds: clamped, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        player?.seek(to: CMTime(seconds: clamped, preferredTimescale: Metrics.Editor.Video.timescale), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
     private func tick(_ time: CMTime) {
@@ -245,8 +245,8 @@ final class VideoEditorModel {
     private func applyTrimToPlayer() {
         guard let item = player?.currentItem else { return }
         let trim = trim
-        item.forwardPlaybackEndTime = trim.end >= duration - 0.01
-            ? .invalid : CMTime(seconds: trim.end, preferredTimescale: 600)
+        item.forwardPlaybackEndTime = trim.end >= duration - Metrics.Editor.Video.sameFrame
+            ? .invalid : CMTime(seconds: trim.end, preferredTimescale: Metrics.Editor.Video.timescale)
     }
 
     // MARK: Following the recipe
@@ -256,7 +256,7 @@ final class VideoEditorModel {
         if old.trim != new.trim { applyTrimToPlayer() }
         if old.isMuted != new.isMuted { player?.isMuted = new.isMuted }
         if VideoEditRendering.pictureRecipe(old) != VideoEditRendering.pictureRecipe(new) {
-            updateComposition(after: .milliseconds(150))
+            updateComposition(after: Metrics.Editor.Video.compositionDelay)
         }
     }
 
@@ -283,7 +283,7 @@ final class VideoEditorModel {
     private func refreshFrame() {
         guard let asset, state == .ready else { return }
         let time = currentTime
-        if let frameTime, abs(frameTime - time) < 0.001 { return }
+        if let frameTime, abs(frameTime - time) < Metrics.Editor.Video.sameFrame { return }
         frameTask?.cancel()
         frameTask = Task {
             guard let frame = await Self.frame(of: asset, at: time), !Task.isCancelled else { return }
@@ -362,24 +362,24 @@ final class VideoEditorModel {
     private static func frame(of asset: AVURLAsset, at seconds: Double) async -> CGImage? {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 2048, height: 2048)
+        generator.maximumSize = CGSize(width: Metrics.Editor.Pixels.videoFrame, height: Metrics.Editor.Pixels.videoFrame)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
-        return try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image
+        return try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: Metrics.Editor.Video.timescale)).image
     }
 
     @concurrent
     private static func frames(of url: URL, duration: Double, count: Int) async -> [CGImage] {
         let generator = AVAssetImageGenerator(asset: AVURLAsset.localOnly(url: url))
         generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: 240, height: 240)
-        let tolerance = CMTime(seconds: max(duration / Double(count) / 2, 0.05), preferredTimescale: 600)
+        generator.maximumSize = CGSize(width: Metrics.Editor.Pixels.trimStripFrame, height: Metrics.Editor.Pixels.trimStripFrame)
+        let tolerance = CMTime(seconds: max(duration / Double(count) / 2, Metrics.Editor.Video.stripFrameTolerance), preferredTimescale: Metrics.Editor.Video.timescale)
         generator.requestedTimeToleranceBefore = tolerance
         generator.requestedTimeToleranceAfter = tolerance
         var frames: [CGImage] = []
         for index in 0..<count {
             if Task.isCancelled { break }
-            let time = CMTime(seconds: duration * (Double(index) + 0.5) / Double(count), preferredTimescale: 600)
+            let time = CMTime(seconds: duration * (Double(index) + 0.5) / Double(count), preferredTimescale: Metrics.Editor.Video.timescale)
             if let image = try? await generator.image(at: time).image { frames.append(image) }
         }
         return frames

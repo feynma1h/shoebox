@@ -53,14 +53,8 @@ struct EditorCanvas: View {
         .modifier(HoldToCompare(model: model, isEnabled: model.mode != .crop))
         .overlay(alignment: .top) {
             if model.showsOriginal {
-                Text("ORIGINAL")
-                    .font(.caption.weight(.semibold))
-                    .tracking(1)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.black.opacity(0.55), in: Capsule())
-                    .foregroundStyle(.white)
-                    .padding(.top, 8)
+                EditorNamePill(title: String(localized: "Original"), fill: .frosted)
+                    .padding(.top)
                     .allowsHitTesting(false)
             }
         }
@@ -129,7 +123,8 @@ private struct HoldToCompare: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .gesture(LongPressGesture(minimumDuration: 60, maximumDistance: 40)
+            // A press that never completes: it only reports that the finger is down.
+            .gesture(LongPressGesture(minimumDuration: .infinity)
                 .updating($isPressing) { pressing, state, _ in state = pressing },
                      isEnabled: isEnabled)
             .onChange(of: isPressing) { _, pressing in model.showsOriginal = pressing }
@@ -150,12 +145,10 @@ struct CropOverlay: View {
     @State private var dragStart: EditCropRect?
     /// Zooms the canvas to fit the new crop a moment after a drag ends.
     @State private var settle: Task<Void, Never>?
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.editorResetInTopBar) private var resetInTopBar
+    @ScaledMetric(relativeTo: .body) private var mark = Metrics.Editor.Scaled.mark
 
     private var crop: EditCropRect { model.recipe.crop ?? .full }
-    /// From the top of the crop box to the top of the Reset pill.
-    private static let resetInset: CGFloat = 5
+    private static let grab = Metrics.Editor.Gesture.handleGrab
 
     var body: some View {
         let rect = cropRect
@@ -166,29 +159,31 @@ struct CropOverlay: View {
 
             if dragStart != nil {
                 Path { path in
-                    for third in 1...2 {
-                        let x = rect.minX + rect.width * CGFloat(third) / 3
-                        let y = rect.minY + rect.height * CGFloat(third) / 3
+                    let divisions = Metrics.Editor.Math.cropGridDivisions
+                    for line in 1..<divisions {
+                        let x = rect.minX + rect.width * CGFloat(line) / CGFloat(divisions)
+                        let y = rect.minY + rect.height * CGFloat(line) / CGFloat(divisions)
                         path.move(to: CGPoint(x: x, y: rect.minY))
                         path.addLine(to: CGPoint(x: x, y: rect.maxY))
                         path.move(to: CGPoint(x: rect.minX, y: y))
                         path.addLine(to: CGPoint(x: rect.maxX, y: y))
                     }
                 }
-                .stroke(.white.opacity(0.6), lineWidth: 0.5)
+                .stroke(.white.secondary, lineWidth: 0.5)
                 .allowsHitTesting(false)
             }
 
             // The outline and marks in the text colour, as Photos draws them on its grey
-            // Crop page (black in light mode, white in dark).
+            // Crop page (black in light mode, white in dark). The marks are half a handle's
+            // grab long, so they show where to take hold.
             Rectangle()
-                .stroke(EditorStyle.ink(colorScheme), lineWidth: 1)
+                .stroke(.primary, lineWidth: 1)
                 .frame(width: rect.width, height: rect.height)
                 .position(x: rect.midX, y: rect.midY)
                 .allowsHitTesting(false)
 
-            CropMarks(rect: rect)
-                .fill(EditorStyle.ink(colorScheme))
+            CropMarks(rect: rect, thickness: mark, length: Self.grab / 2)
+                .fill(.primary)
                 .allowsHitTesting(false)
 
             if isActive {
@@ -196,10 +191,16 @@ struct CropOverlay: View {
             }
 
             #if os(iOS)
-            if isActive, EditorLayout.showsResetInCrop, !resetInTopBar, model.hasGeometryChanges, !model.isDraggingCrop {
-                EditorResetPill { withAnimation(.snappy) { model.resetGeometry() } }
-                    .fixedSize()
-                    .position(x: rect.midX, y: rect.minY + Self.resetInset + 13.25)
+            // Reset just inside the top of the box. (The Mac has it in the sidebar.)
+            if isActive, model.hasGeometryChanges, !model.isDraggingCrop {
+                Color.clear
+                    .frame(width: rect.width, height: rect.height)
+                    .overlay(alignment: .top) {
+                        EditorResetPill { withAnimation(.snappy) { model.resetGeometry() } }
+                            .fixedSize()
+                            .padding(.top, mark)
+                    }
+                    .offset(x: rect.minX, y: rect.minY)
                     .transition(.opacity)
             }
             #endif
@@ -226,7 +227,7 @@ struct CropOverlay: View {
     ]
 
     private func hitZone(for handle: EditGeometry.Handle, in rect: CGRect) -> CGRect {
-        let grab: CGFloat = 44
+        let grab = Self.grab
         let half = grab / 2
         switch handle {
         case .move: return rect.insetBy(dx: half, dy: half)
@@ -249,7 +250,7 @@ struct CropOverlay: View {
                     settle?.cancel()
                     if model.cropAnchor == nil { model.cropAnchor = crop }
                     model.beginChange()
-                    withAnimation(.easeInOut(duration: 0.2)) { model.isDraggingCrop = true }
+                    withAnimation(.snappy) { model.isDraggingCrop = true }
                 }
                 guard let start = dragStart, imageRect.width > 0, imageRect.height > 0 else { return }
                 let translation = CGSize(width: value.translation.width / imageRect.width,
@@ -265,14 +266,14 @@ struct CropOverlay: View {
             .onEnded { _ in
                 guard dragStart != nil else { return }
                 dragStart = nil
-                withAnimation(.easeInOut(duration: 0.3)) { model.isDraggingCrop = false }
+                withAnimation(.snappy) { model.isDraggingCrop = false }
                 if model.recipe.crop?.isFull == true { model.recipe.crop = nil }
                 model.endChange()
-                // As in Photos: a second later the canvas zooms to fit the new crop.
+                // As in Photos: a moment later the canvas zooms to fit the new crop.
                 settle = Task {
-                    try? await Task.sleep(for: .seconds(1))
+                    try? await Task.sleep(for: Metrics.Editor.Gesture.cropSettleDelay)
                     guard !Task.isCancelled else { return }
-                    withAnimation(.smooth(duration: 0.45)) { model.cropAnchor = nil }
+                    withAnimation(.smooth) { model.cropAnchor = nil }
                 }
             }
     }
@@ -317,14 +318,13 @@ private nonisolated struct CropDimming: Shape {
 }
 
 /// The thick marks around the crop box: an L at each corner and a short bar at the middle
-/// of each side. They sit just outside the box (their outer edges flush with it), so they
-/// never cover the picture. Animatable so they move with the zoom into Crop.
+/// of each side, `length` long and `thickness` thick. They sit just outside the box (their
+/// outer edges flush with it), so they never cover the picture. Animatable so they move with
+/// the zoom into Crop.
 nonisolated struct CropMarks: Shape {
     var rect: CGRect
-
-    static let armLength: CGFloat = 20
-    static let edgeLength: CGFloat = 25
-    static let thickness: CGFloat = 3
+    var thickness: CGFloat
+    var length: CGFloat
 
     var animatableData: CGRect.AnimatableData {
         get { rect.animatableData }
@@ -334,8 +334,8 @@ nonisolated struct CropMarks: Shape {
     func path(in _: CGRect) -> Path {
         var path = Path()
         guard rect.width > 0, rect.height > 0 else { return path }
-        let t = Self.thickness
-        let arm = Self.armLength
+        let t = thickness
+        let arm = length
         // Corners: each arm runs from the outer corner along the side, outside the box.
         let corners: [(CGPoint, CGFloat, CGFloat)] = [
             (CGPoint(x: rect.minX, y: rect.minY), 1, 1),
@@ -346,20 +346,21 @@ nonisolated struct CropMarks: Shape {
         for (point, dx, dy) in corners {
             let outer = CGPoint(x: point.x - dx * t, y: point.y - dy * t)
             // `arm` long in all, counted from the outer corner.
-            let horizontalArm = min(arm - t, rect.width / 3)
-            let verticalArm = min(arm - t, rect.height / 3)
+            let divisions = CGFloat(Metrics.Editor.Math.cropGridDivisions)
+            let horizontalArm = min(arm - t, rect.width / divisions)
+            let verticalArm = min(arm - t, rect.height / divisions)
             // Along the top or bottom.
             path.addRect(Self.rect(from: outer, to: CGPoint(x: point.x + dx * horizontalArm, y: point.y)))
             // Along the left or right side.
             path.addRect(Self.rect(from: outer, to: CGPoint(x: point.x, y: point.y + dy * verticalArm)))
         }
         // Middle of each side, if there is room between the corner arms.
-        let horizontal = min(Self.edgeLength, max(rect.width - 2 * arm, 0))
+        let horizontal = min(length, max(rect.width - 2 * arm, 0))
         if horizontal > 0 {
             path.addRect(CGRect(x: rect.midX - horizontal / 2, y: rect.minY - t, width: horizontal, height: t))
             path.addRect(CGRect(x: rect.midX - horizontal / 2, y: rect.maxY, width: horizontal, height: t))
         }
-        let vertical = min(Self.edgeLength, max(rect.height - 2 * arm, 0))
+        let vertical = min(length, max(rect.height - 2 * arm, 0))
         if vertical > 0 {
             path.addRect(CGRect(x: rect.minX - t, y: rect.midY - vertical / 2, width: t, height: vertical))
             path.addRect(CGRect(x: rect.maxX, y: rect.midY - vertical / 2, width: t, height: vertical))
@@ -375,7 +376,8 @@ nonisolated struct CropMarks: Shape {
 extension EditCropRect {
     /// Whether `other` lies inside this rectangle (allowing for rounding).
     func contains(_ other: EditCropRect) -> Bool {
-        let slack = 1e-6
+        // Half the digits of a Double: well above rounding, well below anything visible.
+        let slack = Double.ulpOfOne.squareRoot()
         return other.minX >= minX - slack && other.minY >= minY - slack
             && other.maxX <= maxX + slack && other.maxY <= maxY + slack
     }

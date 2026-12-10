@@ -179,7 +179,7 @@ final class EditorModel {
         }
         original = decoded.image
         state = .ready
-        thumbnailSource = await Self.downscaled(decoded.image, longSide: 220)
+        thumbnailSource = await Self.downscaled(decoded.image, longSide: Metrics.Editor.Pixels.filterThumbnailSource)
         scheduleRender()
         if mode == .filters { refreshFilterThumbnails() }
     }
@@ -189,7 +189,7 @@ final class EditorModel {
     func load(frame: CGImage) async {
         original = frame
         if case .loading = state { state = .ready }
-        thumbnailSource = await Self.downscaled(frame, longSide: 220)
+        thumbnailSource = await Self.downscaled(frame, longSide: Metrics.Editor.Pixels.filterThumbnailSource)
         scheduleRender()
         if mode == .filters { refreshFilterThumbnails() }
     }
@@ -311,7 +311,8 @@ final class EditorModel {
         beginChange()
         defer { endChange() }
         // Flip is applied after the rotation, so on a mirrored image the turn goes the other way.
-        recipe.quarterTurns = (recipe.quarterTurns + (recipe.isFlipped ? 3 : 1)) % 4
+        let turn = EditRecipe.quarterTurnsPerTurn
+        recipe.quarterTurns = (recipe.quarterTurns + (recipe.isFlipped ? turn - 1 : 1)) % turn
         if let crop = recipe.crop { recipe.crop = EditGeometry.rotatedLeft(crop) }
         if recipe.cropAspect.hasOrientation { recipe.cropPortrait.toggle() }
     }
