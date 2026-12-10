@@ -36,6 +36,11 @@ struct BrowserSettingsTests {
         #expect(GridGrouping.months.finer == .all)
     }
 
+    @Test func groupingSegmentsShareTheWidestLabelsWidth() {
+        #expect(EqualWidthHStack.segmentWidth([40, 51, 15]) == 51)
+        #expect(EqualWidthHStack.segmentWidth([]) == 0)
+    }
+
     @Test func zoomLevelsGrowFromTheDefaultCell() {
         let cell = Metrics.Library.Scaled.gridCell
         #expect(GridZoom.target(level: GridZoom.defaultLevel, defaultCell: cell) == cell)
