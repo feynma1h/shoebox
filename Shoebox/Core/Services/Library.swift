@@ -9,13 +9,13 @@ nonisolated struct LibraryStorage: Sendable {
     var indexDirectory: URL
     /// Encoded thumbnails (Caches: the system may purge it under disk pressure).
     var thumbnailDirectory: URL
-    var thumbnailDiskLimit: Int64 = 2 << 30
+    var thumbnailDiskLimit: Int64 = Metrics.Pixels.thumbnailDiskLimit
     /// The source list: drive / folder names and their bookmarks. A file in a
     /// directory excluded from backups (rather than UserDefaults, which is
     /// part of every device, iCloud and Time Machine backup).
     var sourcesFile: URL
 
-    init(indexDirectory: URL, thumbnailDirectory: URL, thumbnailDiskLimit: Int64 = 2 << 30, sourcesFile: URL? = nil) {
+    init(indexDirectory: URL, thumbnailDirectory: URL, thumbnailDiskLimit: Int64 = Metrics.Pixels.thumbnailDiskLimit, sourcesFile: URL? = nil) {
         self.indexDirectory = indexDirectory
         self.thumbnailDirectory = thumbnailDirectory
         self.thumbnailDiskLimit = thumbnailDiskLimit

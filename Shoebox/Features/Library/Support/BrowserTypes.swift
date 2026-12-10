@@ -94,15 +94,13 @@ nonisolated enum GridMetrics {
 }
 
 nonisolated enum ThumbnailTier {
-    static let all = [256, 512, 1024]
+    static let all = Metrics.Pixels.thumbnailTiers
 
     /// Pixel size to request for a square cell of `points`: points x display
     /// scale, rounded up to a cache-friendly tier.
     static func pixelSize(points: CGFloat, scale: CGFloat) -> Int {
         let pixels = points * scale
-        if pixels <= 256 { return 256 }
-        if pixels <= 512 { return 512 }
-        return 1024
+        return all.first { CGFloat($0) >= pixels } ?? all[all.count - 1]
     }
 }
 

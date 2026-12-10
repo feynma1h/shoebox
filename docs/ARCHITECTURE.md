@@ -185,7 +185,23 @@ To run on a device, create it with your team:
 DEVELOPMENT_TEAM = XXXXXXXXXX
 ```
 
+## Sizes and other numbers
+
+Views hold no numbers. For every size, gap, limit, threshold, timing or colour take the first
+that works: a system component or default; a value worked out from something else (a measured
+size, the safe area, the size class, a fraction of the container); `@ScaledMetric` for custom
+drawn parts; and only then a constant in `Shoebox/Core/Design/Metrics*.swift`, one file per area,
+each with a comment saying why it cannot be a default. `0`, `1`, `2` and `0.5` are allowed for
+counting, halving and centring. `scripts/check-literals.sh` enforces this over `Shoebox/Features`
+and `Shoebox/App` (a few non-layout files are listed in it with their reason); a line that truly
+needs a number ends in `// literal-ok: <why>`.
+
 ## Build / test
+
+```
+scripts/check-literals.sh
+```
+
 
 ```
 xcodebuild -project Shoebox.xcodeproj -scheme Shoebox -destination 'platform=macOS' build

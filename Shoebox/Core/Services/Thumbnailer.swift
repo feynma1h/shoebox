@@ -41,7 +41,7 @@ nonisolated struct ThumbnailRequest: Sendable {
 /// Produces thumbnails off the main actor with bounded concurrency, request
 /// de-duplication and a memory + disk cache.
 actor Thumbnailer {
-    nonisolated static let tiers = [256, 512, 1024]
+    nonisolated static let tiers = Metrics.Pixels.thumbnailTiers
 
     nonisolated struct Statistics: Sendable, Equatable {
         /// Thumbnails decoded from the original media file.
@@ -225,7 +225,7 @@ nonisolated enum ThumbnailRenderer {
                     return photo(at: request.url, maxPixelSize: request.renderSize, preferEmbedded: preferEmbedded)
                 }
                 // Edited: decode enough of the original that the cropped result still fills the tier.
-                let size = min(EditImageIO.sourceDecodeSize(outputLongSide: request.renderSize, recipe: edit), 4096)
+                let size = min(EditImageIO.sourceDecodeSize(outputLongSide: request.renderSize, recipe: edit), Metrics.Pixels.editedThumbnailDecodeCap)
                 guard let original = photo(at: request.url, maxPixelSize: size, preferEmbedded: preferEmbedded),
                       !cancellation.isCancelled else { return nil }
                 return EditRenderer.render(original, recipe: edit)
@@ -314,8 +314,8 @@ nonisolated enum ThumbnailRenderer {
 /// annotated Sendable in the SDK, and the CGImages it holds are immutable.
 nonisolated final class ThumbnailMemoryCache: @unchecked Sendable {
     static var defaultByteLimit: Int {
-        // 1/16 of RAM, clamped: ~128 MB on a 2 GB-class phone budget up to 512 MB on a Mac.
-        Int(min(max(ProcessInfo.processInfo.physicalMemory / 16, 96 << 20), 512 << 20))
+        Int(min(max(ProcessInfo.processInfo.physicalMemory / Metrics.Pixels.thumbnailMemoryShareOfRAM,
+                    Metrics.Pixels.thumbnailMemoryFloor), Metrics.Pixels.thumbnailMemoryCeiling))
     }
 
     private let cache = NSCache<NSString, CGImage>()
