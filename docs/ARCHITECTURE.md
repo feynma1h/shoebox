@@ -130,17 +130,35 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
 - On iPhone and iPad the page subtitle shows the dates on screen once the page is scrolled away
   from the end it opened at (`VisibleDatesLabel`, `PageLargeTitle`).
 
-## Viewer chrome (iOS)
+## Viewer chrome
 
-- `ViewerChromeLayout` is the geometry of the bars, measured from Photos (iOS 27) and derived from
-  the safe area: solid bands in the page colour behind the top row and the bottom button row, with
-  a hairline, the filmstrip and video controls just above the bottom band. The media is never
-  re-fitted; the bands cover its edges. Landscape and iPad put every action in the top row.
+- iOS: the bars are system toolbars (`ViewerToolbar`: `.toolbar`, `ToolbarSpacer`,
+  `toolbarVisibility`). A portrait iPhone has a top and a bottom bar; landscape and iPad put every
+  action in the top bar. The filmstrip and video controls (`ViewerFloatingControls`) float over the
+  media at the bottom of the safe area. `ViewerChromeLayout` is built from the measured safe area
+  and floating controls, and the Live Text button keeps clear of it. The media keeps its
+  full-screen fit; the bars and controls cover its edges.
+- A tap shows or hides the chrome in one animation (`ViewerModel.toggleChrome`): the floating
+  controls are inserted and removed with a transition, so they stay put while the bars leave.
+- The video page wraps its player layer in a scroll view that does not scroll
+  (`ViewerVideoPlayerView`), as the photo sits in its zoom view, so the bars draw their scroll edge
+  effect over a video too.
 - The ⋯ menu gets plain `ViewerMenuEntry` values and is `.equatable()`, so library revisions,
-  playback and image loading do not rebuild it while it is open. The trash button is a
-  `DeletePopUpButton` (a one-item UIKit toolbar) so its confirmation grows out of it.
-- On a full-width iPad, Info is a card floating over the media (`ViewerInfoStyle.floating` in
-  `MediaViewerView`); a swipe down with it open closes the card, not the viewer.
+  playback and image loading do not rebuild it while it is open. The trash button asks in a
+  `.deleteConfirmation` grown from its toolbar button.
+- Info (`InfoPanelView`, one grouped `Form`): on a narrow, tall window (iPhone portrait,
+  `infoIsStacked`) it sits under the media, which moves up into a band as tall as its shape asks
+  (`ViewerMath.infoMediaHeight`, kept to `Metrics.Viewer.Math.infoMediaShare`). One progress value
+  (`ViewerModel.infoProgress`) drives the media (`InfoRevealEffect`), the panel and the chrome, and
+  follows the finger 1:1 on the media or on the panel (`InfoPanelDragBridge`). Elsewhere, and on
+  the Mac, it is a frosted card in the top-trailing corner of the safe area, over the media, as tall
+  as its content, starting from a scaled width; a swipe down with it open closes the card.
+- Mac: the window toolbar holds back, date, Info, Share and Edit; there is no bottom bar and no
+  filmstrip. A single click on the media does nothing; a double-click closes the viewer
+  (`ViewerDoubleClickMonitor`, which reads the window's events because VisionKit's views take the
+  clicks). Videos open paused in AVKit's `AVPlayerView` (`ViewerAVPlayerView`) with its floating
+  controls; sharing, Picture in Picture and AirPlay are off, and Shoebox's Live Text and right-click
+  menu sit between the picture and the controls.
 
 ## Editor
 
@@ -221,6 +239,7 @@ Environment variables, compiled out of release builds:
   The sandboxed Mac app can only read paths inside its own container this way
   (`~/Library/Containers/com.feynmath.shoebox/Data/tmp/...`).
 - `SHOEBOX_DEBUG_OPEN=<filename fragment>` — opens the viewer on the first matching item.
+- `SHOEBOX_DEBUG_INFO=1` — shows the info a moment after the viewer opens, as the Info button does.
 - `SHOEBOX_DEBUG_TRACE=1` — prints the viewer's swipe-down dismissal and the grid's scrolling to
   standard output (`xcrun simctl launch --console-pty …` shows it), for scripted checks.
 - `SHOEBOX_DEBUG_SCAN_DELAY=<seconds>` — the scanner pauses that long on every media file, as a

@@ -27,12 +27,14 @@ Shoebox remembers it and reconnects when the drive comes back.
   default to Newest First and open at the top.
 - Sidebar of drives with their folder trees; folder pages with cover tiles. A folder's cover is the
   first item its page shows, in the folder sort.
-- Full-screen viewer: swipe / arrow keys to page, pinch / double-tap to zoom, filmstrip scrubber.
-  The date and time sit above the media as in Photos ("Today", "Wednesday", "30 October", "5 March 2023").
-  On iPhone and iPad the bars sit on solid bands in the page colour with a hairline, as Photos draws
-  them with Reduce Transparency on; the media keeps its full-screen fit and the bands cover its
-  edges. In landscape and on iPad every action is in the top row. The ⋯ menu holds Copy and
-  Duplicate; the trash button's confirmation grows out of the button.
+- Full-screen viewer: swipe / arrow keys to page, pinch to zoom (and double-tap on iPhone and
+  iPad), filmstrip scrubber on iPhone and iPad. The date and time sit above the media as in Photos
+  ("Today", "Wednesday", "30 October", "5 March 2023"). The bars are the system's toolbars; the
+  media keeps its full-screen fit and the bars cover its edges. A tap hides or shows the bars and
+  the controls together. In landscape and on iPad every action is in the top bar. The ⋯ menu holds
+  Copy and Duplicate; the trash button's confirmation grows out of the button.
+- On the Mac a single click on the media does nothing and a double-click goes back to the grid;
+  pinch on the trackpad to zoom.
 - Edit a photo or video (Adjust, Filters, Crop, and for videos trim and mute), non-destructively,
   with ✕ and ✓ as in Photos. Entering and leaving Crop is one continuous zoom; the crop box refits
   after a drag. On a full-width iPad the editor is laid out down the sides as in Photos (mode rail
@@ -42,13 +44,15 @@ Shoebox remembers it and reconnects when the drive comes back.
   into its own (empty) cell when you let go, cropping to the square on the way. Moving back up
   before letting go cancels. Videos keep playing through it. With Reduce Motion on, the viewer
   fades out instead. (iPhone and iPad; on the Mac the viewer closes with Esc or the back button.)
-- Videos start playing as soon as they are opened or paged onto, muted and looping; the speaker
-  button turns the sound on for the rest of the viewing session.
+- On iPhone and iPad videos start playing as soon as they are opened or paged onto, muted and
+  looping; the speaker button turns the sound on for the rest of the viewing session. On the Mac a
+  video opens paused in the system player, whose controls (play, scrubbing, volume) show while the
+  pointer is over it; Live Text and the right-click menu work on a paused frame.
 - Info: swipe up on a photo or video (or use the info button, ⌘I) for a Photos-style card with date,
   file name, camera, lens, size and exposure, plus drive, folder and GPS coordinates as text.
-  Swipe down on the media to put it away (a second swipe down closes the viewer). Under the media
-  on a portrait iPhone, a card floating over the media on a full-width iPad (as in Photos, it stays
-  open while paging), beside the media elsewhere.
+  Swipe down on the media to put it away (a second swipe down closes the viewer). On a portrait
+  iPhone it sits under the media, which moves up, and follows your finger; on iPad, the Mac and a
+  landscape iPhone it is a card floating over the media (as in Photos, it stays open while paging).
 - Share, Copy and Duplicate a photo or video, and Delete it, from the long-press (or right-click)
   menu, in Photos' order; on the Mac also Edit ▸ Copy (⌘C) and the Image menu (Duplicate ⌘D,
   Delete ⌫, Move to Recently Deleted ⌘⌫). Duplicate writes "Name copy.jpg" next to the original
@@ -102,9 +106,7 @@ Known gaps: animated GIFs show the first frame; HDR is not rendered as HDR; very
 capped (40 MP iOS / 80 MP Mac) at full zoom; on iOS an unplugged drive is only noticed on the next
 failed read or when the app returns to the foreground; ⌘+/⌘− on Mac zoom the grid even while the
 viewer is open; Live Photos appear as separate photo and video; places are shown as coordinates
-only (a place name or map would need the network); with the info up on a portrait iPhone the media is
-shown whole rather than cropped to fill as Photos does, and the panel follows the finger only loosely;
-a swipe down that starts on the viewer's bars (rather than on the media) does nothing, the viewer
+only (a place name or map would need the network); a swipe down that starts on the viewer's bars (rather than on the media) does nothing, the viewer
 cannot be closed with a swipe from the screen edge or a pinch, and a swipe down in the first second
 after opening is ignored (the viewer is full size after a quarter of a second, but the system's
 opening transition keeps its rounded corners and dimming for most of a second more, and a drag
