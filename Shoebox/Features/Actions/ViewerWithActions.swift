@@ -28,8 +28,13 @@ struct ViewerWithActions: View {
     }
 
     var body: some View {
-        MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
+        content
             .onChange(of: library.revision) { dropVanishedItems() }
+            #if DEBUG
+            .task {
+                if EditorDebugLaunch.editsInViewer { editing = items.first { $0.id == currentID } }
+            }
+            #endif
             #if os(iOS)
             .fullScreenCover(item: $editing) { item in
                 EditorView(item: item) { editing = nil }
@@ -40,12 +45,21 @@ struct ViewerWithActions: View {
                     .presentationDetents([.medium, .large])
                     .ignoresSafeArea()
             }
-            #else
-            .sheet(item: $editing) { item in
-                EditorView(item: item) { editing = nil }
-                    .environment(library)
-            }
             #endif
+    }
+
+    /// The viewer, or on the Mac the editor in its place (Photos for Mac edits in the window).
+    @ViewBuilder
+    private var content: some View {
+        #if os(macOS)
+        if let item = editing {
+            EditorView(item: item) { editing = nil }
+        } else {
+            MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
+        }
+        #else
+        MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
+        #endif
     }
 
     private var actions: ViewerActions {

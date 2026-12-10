@@ -93,8 +93,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let isSaving: Bool
     /// Whether the controls column shows beside the picture (wide windows only).
     @Binding var showsControls: Bool
-    /// The tab has a controls column to show or hide.
-    let hasControls: Bool
     let close: () -> Void
     let done: () -> Void
     @ViewBuilder let tools: Tools
@@ -129,7 +127,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             } label: {
                 Label("More", systemImage: isSaving ? "hourglass" : "ellipsis")
             }
-            if isRegular, hasControls {
+            if isRegular {
                 Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
                     withAnimation(.snappy) { showsControls.toggle() }
                 }
@@ -198,6 +196,66 @@ struct EditorUndoShortcuts: View {
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
+    }
+}
+
+/// The Mac's tools in the toolbar, in every tab, as in Photos for Mac: Rotate and Auto
+/// Enhance (and Flip in Crop). Undo and Redo are ⌘Z and ⇧⌘Z.
+struct EditorMacTools: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        Button("Rotate", systemImage: "rotate.left") { withAnimation(.snappy) { model.rotateLeft() } }
+            .keyboardShortcut("r", modifiers: .command)
+            .help("Rotate (⌘R)")
+            .disabled(model.state != .ready)
+        Toggle("Auto Enhance", systemImage: "wand.and.sparkles",
+               isOn: Binding(get: { model.recipe.isAutoActive }, set: { _ in model.toggle(.auto) }))
+            .toggleStyle(.button)
+            .help("Auto Enhance")
+            .disabled(model.state != .ready || model.isComputingAuto)
+        if model.mode == .crop {
+            Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.flip() }
+                .help("Flip")
+                .disabled(model.state != .ready)
+        }
+    }
+}
+
+/// The Mac's Revert to Original: removes every edit in the editor (Undo brings them back);
+/// Done then forgets the saved edit, as in Photos for Mac.
+struct EditorRevertButton: View {
+    @Bindable var model: EditorModel
+
+    var body: some View {
+        Button("Revert to Original") { withAnimation(.snappy) { model.clearEdits() } }
+            .disabled(model.state != .ready || !model.hasEdits)
+    }
+}
+
+extension View {
+    /// Holding M shows the original, as in Photos (a hardware keyboard on iPad, the Mac).
+    func editorHoldToShowOriginal(_ showsOriginal: Binding<Bool>) -> some View {
+        modifier(EditorOriginalKey(showsOriginal: showsOriginal))
+    }
+}
+
+/// Takes keyboard focus when the editor opens so M reaches it, whatever control is in use
+/// (keys a focused slider or field doesn't use come up to here).
+private struct EditorOriginalKey: ViewModifier {
+    @Binding var showsOriginal: Bool
+    @FocusState private var isFocused: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .focusable()
+            .focusEffectDisabled()
+            .focused($isFocused)
+            .onAppear { isFocused = true }
+            .onKeyPress(keys: ["m"], phases: [.down, .repeat, .up]) { press in
+                showsOriginal = press.phase != .up
+                return .handled
+            }
     }
 }
 
@@ -277,6 +335,10 @@ struct EditorDoneButton: View {
         Button("Done", systemImage: "checkmark", role: .confirm, action: action)
             .keyboardShortcut(.defaultAction)
             .tint(hasChanges ? .yellow : nil)
+            #if os(macOS)
+            // A word, as Photos for Mac's Done button is.
+            .labelStyle(.titleOnly)
+            #endif
     }
 }
 

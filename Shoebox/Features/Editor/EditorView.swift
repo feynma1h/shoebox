@@ -1,23 +1,19 @@
 import SwiftUI
 
-/// Full-screen, non-destructive editor in the manner of Photos' Edit: for photos
-/// Adjust, Filters and Crop, for videos the trim. Done stores the recipe (see
-/// `EditStore`); the file on the drive is never touched. Present it full screen (a page
-/// sheet on the Mac); `onClose` is called after Done, Cancel or Revert.
+/// Non-destructive editor in the manner of Photos' Edit: for photos Adjust, Filters and
+/// Crop, for videos also the trim. Done stores the recipe (see `EditStore`); the file on the
+/// drive is never touched. Present it full screen on iPhone and iPad; on the Mac it takes the
+/// viewer's place in the window, as Photos for Mac's editor does. `onClose` is called after
+/// Done, Cancel or (on iPhone and iPad) Revert.
 struct EditorView: View {
     let item: MediaItem
     let onClose: () -> Void
 
     var body: some View {
-        Group {
-            switch item.kind {
-            case .photo: PhotoEditorView(item: item, onClose: onClose)
-            case .video: VideoEditorView(item: item, onClose: onClose)
-            }
+        switch item.kind {
+        case .photo: PhotoEditorView(item: item, onClose: onClose)
+        case .video: VideoEditorView(item: item, onClose: onClose)
         }
-        #if os(macOS)
-        .presentationSizing(.page)
-        #endif
     }
 }
 
@@ -120,11 +116,11 @@ private struct PhotoEditorView: View {
                     .disabled(model.state != .ready)
                 #else
                 tools(axis: .vertical)
-                    .padding()
                 #endif
             } bottom: {
                 EmptyView()
             }
+            .editorHoldToShowOriginal($model.showsOriginal)
             .background {
                 EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
             }
@@ -154,7 +150,10 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, hasControls: true, close: onClose, done: done) {
+                      showsControls: $showsControls, close: onClose, done: done) {
+            #if os(macOS)
+            EditorMacTools(model: model)
+            #else
             // Crop's rotate and flip take Undo / Redo's place (⌘Z still works).
             if model.mode == .crop {
                 EditorCropTools(model: model)
@@ -162,18 +161,26 @@ private struct PhotoEditorView: View {
                 EditorUndoButtons(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
                     .disabled(model.state != .ready)
             }
+            #endif
         } trailing: {
+            #if os(macOS)
+            // The aspect ratios are in the sidebar.
+            EditorRevertButton(model: model)
+            #else
             if model.mode == .crop {
                 EditorAspectMenu(model: model)
             }
+            #endif
         } more: {
             Button("Save as Copy", systemImage: "plus.square.on.square", action: saveCopy)
                 .disabled(!canSaveCopy)
+            #if os(iOS)
             if model.canRevert {
                 Button("Revert to Original", systemImage: "arrow.uturn.backward", role: .destructive) {
                     confirmingRevert = true
                 }
             }
+            #endif
         }
     }
 }
