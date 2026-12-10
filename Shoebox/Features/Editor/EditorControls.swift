@@ -532,10 +532,11 @@ struct CropStraightenControls: View {
 // MARK: - Mac sidebar
 
 #if os(macOS)
-/// Photos for Mac style: the tools of the current mode in a sidebar. Adjust is a list of
-/// collapsible groups (Light, Color, Black & White, White Balance, …), each with its summary
-/// slider, a checkmark that switches the whole group off, an Auto button where one makes
-/// sense, and its own sliders under Options.
+/// Photos for Mac style: the tools of the current mode in a plain list beside the picture.
+/// Adjust is a list of collapsible groups (Light, Color, Black & White, White Balance, …), one
+/// row each, separated by the list's own separators: the group's line (name, then Revert once
+/// something in it changed, Auto where it makes sense, and a checkmark that switches the
+/// whole group off), its summary slider, and its own sliders under Options.
 struct MacEditorSidebar: View {
     @Bindable var model: EditorModel
     @State private var expanded: Set<EditAdjustment.Group> = [.light, .color]
@@ -552,53 +553,54 @@ struct MacEditorSidebar: View {
     }
 
     var body: some View {
-        Form {
+        List {
             switch model.mode {
             case .adjust: adjust
             case .filters: filters
             case .crop: crop
             }
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
     }
 
     @ViewBuilder
     private var adjust: some View {
         // Auto Enhance itself is in the toolbar; its strength shows here once applied.
         if model.recipe.auto != nil {
-            Section("Auto Enhance") {
-                SliderRow(title: "Strength", value: Binding(get: { model.recipe.autoIntensity },
+            SliderRow(title: "Auto Enhance", value: Binding(get: { model.recipe.autoIntensity },
                                                             set: { model.recipe.autoIntensity = $0 }),
-                          range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, alwaysSwitchable: true,
-                          onToggle: { model.toggle(.auto) }, onEditingChanged: editing)
-            }
+                      range: 0...1, neutral: 1, isOn: !model.recipe.autoDisabled, onEditingChanged: editing)
+                .listRowSeparator(.visible)
         }
         ForEach(EditAdjustment.Group.allCases) { group in
-            Section {
-                DisclosureGroup(isExpanded: member(group, of: $expanded)) {
+            DisclosureGroup(isExpanded: member(group, of: $expanded)) {
+                // Separators only between the groups.
+                Group {
                     if let summary = group.summary {
-                        // Named by the group's line, whose checkmark switches it too.
-                        slider(summary, switchable: false, showsTitle: false)
+                        // Named by the group's line.
+                        slider(summary, style: .summary)
                         if !group.options.isEmpty {
                             DisclosureGroup("Options", isExpanded: member(group, of: $showsOptions)) {
-                                ForEach(group.options) { slider($0) }
+                                ForEach(group.options) { slider($0, style: .option) }
+                                    .listRowSeparator(.hidden)
                             }
                         }
                     } else {
-                        ForEach(group.options) { slider($0) }
+                        ForEach(group.options) { slider($0, style: .option) }
                     }
-                } label: {
-                    MacAdjustGroupHeader(model: model, group: group)
                 }
+                .listRowSeparator(.hidden)
+            } label: {
+                MacAdjustGroupHeader(model: model, group: group)
             }
+            .listRowSeparator(.visible)
         }
     }
 
-    private func slider(_ adjustment: EditAdjustment, switchable: Bool = true, showsTitle: Bool = true) -> some View {
-        SliderRow(title: adjustment.title, showsTitle: showsTitle,
+    private func slider(_ adjustment: EditAdjustment, style: SliderRow.Style) -> some View {
+        SliderRow(title: adjustment.title, style: style,
                   value: Binding(get: { model.recipe[adjustment] }, set: { model.recipe[adjustment] = $0 }),
-                  range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment),
-                  onToggle: switchable ? { model.toggle(.adjustment(adjustment)) } : nil, onEditingChanged: editing)
+                  range: adjustment.range, neutral: 0, isOn: model.recipe.isEnabled(adjustment), onEditingChanged: editing)
     }
 
     /// Whether `group` is in `set`, as a binding for a disclosure group.
@@ -616,60 +618,66 @@ struct MacEditorSidebar: View {
 
     @ViewBuilder
     private var filters: some View {
-        Section {
-            FilterGrid(model: model)
-        }
+        FilterGrid(model: model)
+            .listRowSeparator(.visible)
         if model.recipe.filter != .original {
-            Section {
-                SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
-                          onEditingChanged: editing)
-            }
+            SliderRow(title: "Intensity", value: $model.recipe.filterIntensity, range: 0...1, neutral: 1,
+                      onEditingChanged: editing)
+                .listRowSeparator(.visible)
         }
     }
 
     @ViewBuilder
     private var crop: some View {
-        Section {
-            EditorAspectPickers(model: model)
-        }
-        Section {
-            SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
-                      scale: 1, unit: "°", onEditingChanged: editing)
-            // Rotate and Flip are in the toolbar.
-            Button("Reset Crop and Straighten") { model.resetGeometry() }
-                .disabled(!model.hasGeometryChanges)
-        }
+        EditorAspectPickers(model: model)
+            .listRowSeparator(.visible)
+        SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
+                  scale: 1, unit: "°", onEditingChanged: editing)
+            .listRowSeparator(.visible)
+        // Rotate and Flip are in the toolbar.
+        Button("Reset Crop and Straighten") { model.resetGeometry() }
+            .disabled(!model.hasGeometryChanges)
+            .listRowSeparator(.visible)
     }
 }
 
-/// An Adjust group's line: its checkmark (all of the group's sliders on or off), its name,
-/// and its Auto button.
+/// An Adjust group's line, as in Photos for Mac: its symbol and name, then Revert (once
+/// something in the group changed), Auto (where the group has one) and the checkmark that
+/// switches all of the group's sliders off or back on.
 private struct MacAdjustGroupHeader: View {
     @Bindable var model: EditorModel
     let group: EditAdjustment.Group
 
     var body: some View {
-        let canToggle = model.canToggle(group)
-        let isOn = canToggle && !model.isOff(group)
+        let isChanged = model.canToggle(group)
+        let isOn = isChanged && !model.isOff(group)
         HStack {
-            Button { model.toggle(group) } label: {
-                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isOn ? Color.accentColor : .secondary)
-            }
-            .buttonStyle(.plain)
-            .disabled(!canToggle)
-            .accessibilityLabel(!canToggle ? "\(group.title) Not Set" : isOn ? "Switch \(group.title) Off" : "Switch \(group.title) On")
-            .help(isOn ? "Switch the group off (its values are kept)" : "Switch the group on")
-            Text(group.title)
+            Label(group.title, systemImage: group.symbol)
                 .font(.headline)
-                .foregroundStyle(canToggle && !isOn ? .secondary : .primary)
+                .foregroundStyle(isChanged && !isOn ? .secondary : .primary)
             Spacer()
+            if isChanged {
+                Button("Revert \(group.title)", systemImage: "arrow.uturn.backward") {
+                    withAnimation(.snappy) { model.revert(group) }
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help("Revert \(group.title)")
+            }
             if group.hasAuto {
                 Button("Auto") { model.applyAuto(group) }
                     .controlSize(.small)
                     .disabled(model.autoGroupsInProgress.contains(group) || model.state != .ready)
                     .help("Set \(group.title) from this photo")
             }
+            Button { model.toggle(group) } label: {
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(isOn ? Color.accentColor : .secondary)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!isChanged)
+            .accessibilityLabel(!isChanged ? "\(group.title) Not Set" : isOn ? "Switch \(group.title) Off" : "Switch \(group.title) On")
+            .help(isOn ? "Switch the group off (its values are kept)" : "Switch the group on")
         }
     }
 }
@@ -680,14 +688,14 @@ struct MacVideoSidebar: View {
     @Bindable var model: VideoEditorModel
 
     var body: some View {
-        Form {
-            Section("Video") {
-                Toggle("Sound", isOn: Binding(get: { !model.isMuted }, set: { if $0 == model.isMuted { model.toggleMute() } }))
-                LabeledContent("Length", value: ViewerFormat.duration(model.trim.length.rounded()))
-                    .monospacedDigit()
-            }
+        List {
+            Toggle("Sound", isOn: Binding(get: { !model.isMuted }, set: { if $0 == model.isMuted { model.toggleMute() } }))
+                .listRowSeparator(.visible)
+            LabeledContent("Length", value: ViewerFormat.duration(model.trim.length.rounded()))
+                .monospacedDigit()
+                .listRowSeparator(.visible)
         }
-        .formStyle(.grouped)
+        .listStyle(.plain)
         .disabled(model.state != .ready)
     }
 }
@@ -713,41 +721,35 @@ private struct FilterGrid: View {
     }
 }
 
+/// One slider of the Mac sidebar: its name and value over the slider, or (a group's summary)
+/// the slider and its value on one line. The slider's fill grows from its neutral value both
+/// ways, as Photos' does.
 private struct SliderRow: View {
+    enum Style {
+        /// Name and value over a slider of the regular size.
+        case standard
+        /// A group's summary, named by the group's line: the slider and its value.
+        case summary
+        /// A slider under a group's Options: as `standard`, at the small size.
+        case option
+    }
+
     let title: String
-    /// Off for a group's summary slider, which its group's line names (VoiceOver still reads it).
-    var showsTitle = true
+    var style = Style.standard
     @Binding var value: Double
     let range: ClosedRange<Double>
     let neutral: Double
     var scale = Metrics.Editor.Math.displayScale
     var unit = ""
-    /// Switched on (Photos for Mac's checkmark); only adjustments set away from
-    /// neutral can be switched off.
+    /// Switched off (with its group, or Auto Enhance in the toolbar): dimmed, value kept.
     var isOn = true
-    /// Switchable at any value (Auto's strength), not only away from neutral.
-    var alwaysSwitchable = false
-    var onToggle: (() -> Void)?
     var onEditingChanged: (Bool) -> Void = { _ in }
 
-    private var canToggle: Bool {
-        onToggle != nil && (alwaysSwitchable || editorDisplayed(value - neutral, scale: scale) != 0 || !isOn)
-    }
-
     var body: some View {
-        if showsTitle {
+        switch style {
+        case .standard, .option:
             VStack(alignment: .leading) {
                 HStack {
-                    if let onToggle {
-                        Button(action: onToggle) {
-                            Image(systemName: isOn && canToggle ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(isOn && canToggle ? Color.accentColor : .secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!canToggle)
-                        .accessibilityLabel(!canToggle ? "\(title) Not Set" : isOn ? "Switch \(title) Off" : "Switch \(title) On")
-                        .help(isOn ? "Switch off (the value is kept)" : "Switch on")
-                    }
                     Text(title)
                         .foregroundStyle(isOn ? .primary : .secondary)
                     Spacer()
@@ -758,9 +760,9 @@ private struct SliderRow: View {
                 .onTapGesture(count: 2) { value = neutral }
                 slider
             }
+            .controlSize(style == .option ? .small : .regular)
             .help("Double-click the name to reset")
-        } else {
-            // A summary slider: the slider and its value on one line.
+        case .summary:
             HStack {
                 slider
                 number
@@ -777,11 +779,20 @@ private struct SliderRow: View {
             .foregroundStyle(.secondary)
     }
 
+    /// The fill starts from the neutral value when it lies inside the range (−100…100 from 0);
+    /// otherwise from the low end, as a plain slider's does.
+    private var fillOrigin: Double? {
+        range.lowerBound < neutral && neutral < range.upperBound ? neutral : nil
+    }
+
     private var slider: some View {
-        Slider(value: $value, in: range, onEditingChanged: onEditingChanged)
-            .controlSize(.small)
-            .accessibilityLabel(title)
-            .disabled(!isOn)
+        Slider(value: $value, in: range, neutralValue: fillOrigin) {
+            Text(title)
+        } onEditingChanged: { editing in
+            onEditingChanged(editing)
+        }
+        .labelsHidden()
+        .disabled(!isOn)
     }
 }
 #endif

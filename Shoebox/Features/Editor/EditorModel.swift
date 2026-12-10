@@ -290,6 +290,13 @@ final class EditorModel {
         }
     }
 
+    /// The group's Revert: every slider of the group back to 0 (and on). One Undo step.
+    func revert(_ group: EditAdjustment.Group) {
+        change {
+            for adjustment in group.adjustments { recipe[adjustment] = 0 }
+        }
+    }
+
     /// The group's Auto button: sets its sliders from the photo's own averages.
     func applyAuto(_ group: EditAdjustment.Group) {
         guard group.hasAuto, let original, !autoGroupsInProgress.contains(group) else { return }

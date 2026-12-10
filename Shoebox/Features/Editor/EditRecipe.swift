@@ -142,6 +142,21 @@ nonisolated enum EditAdjustment: String, Codable, CaseIterable, Sendable, Identi
             }
         }
 
+        /// The group's symbol. Photos draws its own artwork for these; these SF Symbols are the
+        /// nearest public ones (the dial's symbols for the same sliders where there is one).
+        var symbol: String {
+            switch self {
+            case .light: "sun.max"
+            case .color: "paintpalette"
+            case .blackAndWhite: "circle.righthalf.filled"
+            case .whiteBalance: "thermometer.medium"
+            case .definition: EditAdjustment.definition.symbol
+            case .noiseReduction: EditAdjustment.noiseReduction.symbol
+            case .sharpen: EditAdjustment.sharpness.symbol
+            case .vignette: EditAdjustment.vignette.symbol
+            }
+        }
+
         /// The slider under the group's name; nil when the group shows its sliders directly.
         var summary: EditAdjustment? {
             switch self {
