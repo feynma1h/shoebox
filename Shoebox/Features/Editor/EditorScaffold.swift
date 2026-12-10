@@ -6,10 +6,12 @@ import SwiftUI
 ///   along the bottom (`panel`), with the mode picker in the bottom bar;
 /// - regular (full-width iPad, the Mac): the picture, with anything that belongs under it
 ///   (`bottom`, the Video tab's trim bar), and the tab's controls in a column beside it
-///   (`column`), always shown, as in Photos. On iPad the column is a slim strip as wide as
-///   its controls (`EditorPanel` lays every tab out to the same width, so changing tabs never
-///   moves the picture); on the Mac it is the inspector, a sidebar of grouped controls.
-struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: View {
+///   (`column`), always shown, as in Photos. On iPad the mode switch (`modes`) stands at the
+///   other side of the picture, as Photos for iPad's does, and the column is a slim strip as
+///   wide as its controls (`EditorPanel` lays every tab out to the same width, so changing tabs
+///   never moves the picture); on the Mac the column is the inspector, a sidebar of grouped
+///   controls, and the mode switch is in the toolbar.
+struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View, Modes: View>: View {
     let isRegular: Bool
     /// Whether the Mac's inspector shows: it slides in as the photo moves from the viewer to its
     /// place (see `PhotoEditorView`). On iPad the column always shows.
@@ -20,6 +22,8 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
     @ViewBuilder var panel: Panel
     @ViewBuilder var column: Column
     @ViewBuilder var bottom: Bottom
+    /// iPad's mode switch (`EditorModePill`), beside the picture's leading edge.
+    @ViewBuilder var modes: Modes
 
     private var page: some View { EditorStyle.page(cropping: cropping) }
 
@@ -64,6 +68,9 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
     #else
     private var regular: some View {
         HStack(spacing: 0) {
+            // Each side is as wide as its content; the picture takes the rest.
+            modes
+                .padding([.vertical, .leading])
             pictureAndBottom
             column
                 .padding([.vertical, .trailing])

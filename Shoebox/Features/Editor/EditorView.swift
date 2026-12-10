@@ -277,6 +277,9 @@ private struct PhotoEditorView: View {
                 #endif
             } bottom: {
                 EmptyView()
+            } modes: {
+                EditorModePill(modes: EditorModel.Mode.allCases, mode: $model.mode, symbol: \.symbol, title: \.title)
+                    .disabled(model.state != .ready)
             }
             .editorHoldToShowOriginal($model.showsOriginal)
             .background {

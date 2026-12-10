@@ -128,6 +128,8 @@ struct VideoEditorView: View {
                         .padding(.top)
                         .transition(.opacity)
                 }
+            } modes: {
+                EditorModePill(modes: VideoEditorModel.Tab.allCases, mode: $model.tab, symbol: \.symbol, title: \.title)
             }
             .editorHoldToShowOriginal(Binding(get: { editor.showsOriginal }, set: { editor.showsOriginal = $0 }))
             .background {

@@ -83,7 +83,8 @@ struct EditorResetPill: View {
 /// The editors' top bar, shared by the photo and video editors.
 ///
 /// iPhone and iPad: Cancel, then the tab's tools (Undo / Redo, mute in the Video tab, rotate and
-/// flip in Crop); the mode switch in the middle (in the bottom bar on narrow screens); then the
+/// flip in Crop); the tab's name in the middle, with the mode switch in the bottom bar on narrow
+/// screens (wide windows have `EditorModePill` beside the picture instead); then the
 /// tab's trailing tool, ••• and Done. The controls always show beside the picture in wide
 /// windows, as in Photos (no toggle).
 ///
@@ -154,11 +155,14 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItemGroup(placement: .topBarLeading) {
             tools
         }
-        ToolbarItem(placement: isRegular ? .principal : .bottomBar) {
-            modeSwitch
+        // In wide windows the mode switch is `EditorModePill`, beside the picture.
+        if !isRegular {
+            ToolbarItem(placement: .bottomBar) {
+                modeSwitch
+            }
+            // The segmented control draws its own capsule.
+            .sharedBackgroundVisibility(.hidden)
         }
-        // The segmented control draws its own capsule.
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
             moreMenu
