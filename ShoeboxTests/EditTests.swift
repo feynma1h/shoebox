@@ -1142,3 +1142,16 @@ struct EditorColumnWidthTests {
         #expect(short > 0)
     }
 }
+
+#if os(macOS)
+/// The Mac sidebar shows values as Photos for Mac does: −1.00…1.00 with two decimals.
+struct EditorMacValueTests {
+    @Test func valuesHaveTwoDecimalsAndNoNegativeZero() {
+        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(2))
+        #expect(EditorMacValue.text(-0.69) == (-0.69).formatted(format))
+        #expect(EditorMacValue.text(0.2) == 0.2.formatted(format))
+        #expect(EditorMacValue.text(-0.001) == 0.0.formatted(format))
+        #expect(EditorMacValue.text(0) == 0.0.formatted(format))
+    }
+}
+#endif

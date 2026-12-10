@@ -632,7 +632,7 @@ struct MacEditorSidebar: View {
         EditorAspectPickers(model: model)
             .listRowSeparator(.visible)
         SliderRow(title: "Straighten", value: $model.recipe.straighten, range: EditRecipe.straightenRange, neutral: 0,
-                  scale: 1, unit: "°", onEditingChanged: editing)
+                  format: { String(localized: "\(editorDisplayed($0, scale: 1))°") }, onEditingChanged: editing)
             .listRowSeparator(.visible)
         // Rotate and Flip are in the toolbar.
         Button("Reset Crop and Straighten") { model.resetGeometry() }
@@ -647,6 +647,7 @@ struct MacEditorSidebar: View {
 private struct MacAdjustGroupHeader: View {
     @Bindable var model: EditorModel
     let group: EditAdjustment.Group
+    @ScaledMetric(relativeTo: .caption) private var mark = Metrics.Editor.Scaled.mark
 
     var body: some View {
         let isChanged = model.canToggle(group)
@@ -665,10 +666,18 @@ private struct MacAdjustGroupHeader: View {
                 .help("Revert \(group.title)")
             }
             if group.hasAuto {
-                Button("Auto") { model.applyAuto(group) }
-                    .controlSize(.small)
-                    .disabled(model.autoGroupsInProgress.contains(group) || model.state != .ready)
-                    .help("Set \(group.title) from this photo")
+                // As Photos for Mac draws it: AUTO in a small outlined capsule.
+                Button { model.applyAuto(group) } label: {
+                    Text("Auto")
+                        .textCase(.uppercase)
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, mark)
+                        .padding(.vertical, mark / 2)
+                        .overlay(Capsule().strokeBorder(.secondary))
+                }
+                .buttonStyle(.plain)
+                .disabled(model.autoGroupsInProgress.contains(group) || model.state != .ready)
+                .help("Set \(group.title) from this photo")
             }
             Button { model.toggle(group) } label: {
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
@@ -721,16 +730,17 @@ private struct FilterGrid: View {
     }
 }
 
-/// One slider of the Mac sidebar: its name and value over the slider, or (a group's summary)
-/// the slider and its value on one line. The slider's fill grows from its neutral value both
-/// ways, as Photos' does.
+/// One slider of the Mac sidebar: its name and value over a standard slider (Auto Enhance,
+/// a filter's intensity, Straighten), a group's summary (the slider and its value on one
+/// line), or, under a group's Options, Photos for Mac's bar (`EditorBarSlider`). Values show
+/// as Photos for Mac shows them: −1.00…1.00 with two decimals.
 private struct SliderRow: View {
     enum Style {
-        /// Name and value over a slider of the regular size.
+        /// Name and value over a standard slider.
         case standard
         /// A group's summary, named by the group's line: the slider and its value.
         case summary
-        /// A slider under a group's Options: as `standard`, at the small size.
+        /// A slider under a group's Options: Photos for Mac's bar.
         case option
     }
 
@@ -739,15 +749,14 @@ private struct SliderRow: View {
     @Binding var value: Double
     let range: ClosedRange<Double>
     let neutral: Double
-    var scale = Metrics.Editor.Math.displayScale
-    var unit = ""
+    var format: (Double) -> String = EditorMacValue.text
     /// Switched off (with its group, or Auto Enhance in the toolbar): dimmed, value kept.
     var isOn = true
     var onEditingChanged: (Bool) -> Void = { _ in }
 
     var body: some View {
         switch style {
-        case .standard, .option:
+        case .standard:
             VStack(alignment: .leading) {
                 HStack {
                     Text(title)
@@ -760,7 +769,6 @@ private struct SliderRow: View {
                 .onTapGesture(count: 2) { value = neutral }
                 slider
             }
-            .controlSize(style == .option ? .small : .regular)
             .help("Double-click the name to reset")
         case .summary:
             HStack {
@@ -770,16 +778,19 @@ private struct SliderRow: View {
                     .onTapGesture(count: 2) { value = neutral }
             }
             .help("Double-click the value to reset")
+        case .option:
+            EditorBarSlider(title: title, value: $value, range: range, neutral: neutral, format: format, isOn: isOn,
+                            onEditingChanged: onEditingChanged)
         }
     }
 
     private var number: some View {
-        Text("\(editorDisplayed(value, scale: scale))\(unit)")
+        Text(format(value))
             .monospacedDigit()
             .foregroundStyle(.secondary)
     }
 
-    /// The fill starts from the neutral value when it lies inside the range (−100…100 from 0);
+    /// The fill starts from the neutral value when it lies inside the range (−1…1 from 0);
     /// otherwise from the low end, as a plain slider's does.
     private var fillOrigin: Double? {
         range.lowerBound < neutral && neutral < range.upperBound ? neutral : nil
@@ -793,6 +804,111 @@ private struct SliderRow: View {
         }
         .labelsHidden()
         .disabled(!isOn)
+    }
+}
+
+/// Values in the Mac sidebar, as Photos for Mac shows them.
+nonisolated enum EditorMacValue {
+    /// The stored value with two decimals: "-0.69", "0.00".
+    static func text(_ value: Double) -> String {
+        // No "-0.00" for a value that rounds to zero.
+        let shown = (value * Metrics.Editor.Math.displayScale).rounded() == 0 ? 0 : value
+        return shown.formatted(.number.precision(.fractionLength(2)))
+    }
+}
+
+/// Photos for Mac's adjustment slider under a group's Options: one rounded bar on a subtle
+/// fill, the name inside it on the left and the value on the right, a thin marker at the
+/// neutral point and a lighter fill from there to the value. No knob: a drag anywhere on the
+/// bar moves the value by how far it goes, a double-click resets it, and VoiceOver adjusts it.
+/// Its height comes from the text it holds; nothing in it is a typed size.
+struct EditorBarSlider: View {
+    let title: String
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var neutral: Double = 0
+    var format: (Double) -> String = EditorMacValue.text
+    var isOn = true
+    var onEditingChanged: (Bool) -> Void = { _ in }
+
+    @State private var width: CGFloat = 0
+    /// The value when the current drag began.
+    @State private var dragStart: Double?
+    @ScaledMetric(relativeTo: .callout) private var mark = Metrics.Editor.Scaled.mark
+    @Environment(\.displayScale) private var displayScale
+
+    private var span: Double { range.upperBound - range.lowerBound }
+
+    /// Where `value` lies along the bar, 0…1.
+    private func position(_ value: Double) -> Double {
+        span > 0 ? (value - range.lowerBound) / span : 0
+    }
+
+    private func clamped(_ value: Double) -> Double {
+        min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: mark, style: .continuous)
+        HStack {
+            Text(title)
+            Spacer()
+            Text(format(value))
+                .monospacedDigit()
+        }
+        .font(.callout)
+        .foregroundStyle(isOn ? .primary : .secondary)
+        .padding(.horizontal, 2 * mark)
+        .padding(.vertical, mark)
+        .background {
+            GeometryReader { geometry in
+                let neutralX = position(neutral) * geometry.size.width
+                let valueX = position(value) * geometry.size.width
+                let hairline = 1 / displayScale
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(.quaternary)
+                    Rectangle().fill(.tertiary)
+                        .frame(width: abs(valueX - neutralX))
+                        .offset(x: min(valueX, neutralX))
+                    Rectangle().fill(.secondary)
+                        .frame(width: hairline)
+                        .offset(x: neutralX - hairline / 2)
+                }
+            }
+            .clipShape(shape)
+        }
+        .contentShape(shape)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .gesture(
+            DragGesture()
+                .onChanged { drag in
+                    if dragStart == nil {
+                        dragStart = value
+                        onEditingChanged(true)
+                    }
+                    guard let start = dragStart, width > 0 else { return }
+                    value = clamped(start + drag.translation.width / width * span)
+                }
+                .onEnded { _ in
+                    dragStart = nil
+                    onEditingChanged(false)
+                }
+        )
+        .onTapGesture(count: 2) { value = neutral }
+        .disabled(!isOn)
+        .accessibilityElement()
+        .accessibilityLabel(title)
+        .accessibilityValue(format(value))
+        .accessibilityAdjustableAction { direction in
+            // A tick of the iPhone ruler per step.
+            let step = 1 / Metrics.Editor.Math.ticksPerUnit
+            switch direction {
+            case .increment: value = clamped(value + step)
+            case .decrement: value = clamped(value - step)
+            @unknown default: break
+            }
+        }
+        .help("Drag to change; double-click to reset")
     }
 }
 #endif
