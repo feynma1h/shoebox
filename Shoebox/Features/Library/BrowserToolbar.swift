@@ -152,6 +152,10 @@ struct BrowserToolbar: ToolbarContent {
                     .controlSize(.large)
                     .fixedSize()
                     .disabled(allItems.isEmpty)
+                    // A pushed page starts with no items, so Select starts disabled; the
+                    // prominent glass then kept its disabled look (a blank white capsule)
+                    // after the items arrived. A new button when that changes draws it afresh.
+                    .id(allItems.isEmpty)
             }
         }
         if horizontalSizeClass != .compact {
