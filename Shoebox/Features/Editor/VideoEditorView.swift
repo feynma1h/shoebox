@@ -100,6 +100,8 @@ struct VideoEditorView: View {
             .navigationTitle(model.tab.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
+            // On narrow screens the bar has no room for it, and the picker below names the tab.
+            .toolbar(removing: isRegular ? nil : .title)
             .statusBarHidden(!isRegular)
             #endif
         }
@@ -293,6 +295,7 @@ struct VideoInlineScrubber: View {
                    in: 0...max(trim.length, .ulpOfOne)) { editing in
                 if !editing { model.endScrub() }
             }
+            .tint(.primary)
             .accessibilityLabel("Playback")
             .accessibilityValue(Text("\(Self.clock(played)) of \(Self.clock(trim.length))"))
             Text(Self.clock(played))
@@ -319,6 +322,7 @@ struct VideoTrimBar: View {
     @Bindable var model: VideoEditorModel
     @State private var isDragging = false
     @ScaledMetric(relativeTo: .body) private var mark = Metrics.Editor.Scaled.mark
+    @ScaledMetric(relativeTo: .body) private var control = Metrics.Editor.Scaled.control
 
     /// The handles are drawn half as wide as they are to grab.
     private static let handleWidth = Metrics.Editor.Gesture.handleGrab / 2
@@ -332,8 +336,9 @@ struct VideoTrimBar: View {
             .labelStyle(.iconOnly)
             .font(.title2)
             .foregroundStyle(.white)
+            // As wide as a tool button.
+            .frame(width: control)
             .frame(maxHeight: .infinity)
-            .aspectRatio(1, contentMode: .fit)
             .contentShape(Rectangle())
             .buttonStyle(.plain)
             .keyboardShortcut(.space, modifiers: [])

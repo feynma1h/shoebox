@@ -132,6 +132,8 @@ private struct PhotoEditorView: View {
             .navigationTitle(model.mode.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
+            // On narrow screens the bar has no room for it, and the picker below names the tab.
+            .toolbar(removing: isRegular ? nil : .title)
             .statusBarHidden(!isRegular)
             #endif
         }

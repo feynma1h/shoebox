@@ -40,6 +40,10 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View>: V
             }
         }
         .background(EditorStyle.page(cropping: cropping).ignoresSafeArea())
+        // The controls and the marks on the picture grow with the reader's text size, but stop at
+        // the first accessibility size (as the bars around them do), so the picture keeps most of
+        // the screen.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 }
 

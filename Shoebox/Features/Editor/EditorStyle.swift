@@ -102,9 +102,13 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     @ViewBuilder let more: More
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
+        ToolbarItem(placement: Self.cancel) {
             EditorCancelButton(hasChanges: hasChanges, close: close)
         }
+        #if os(iOS)
+        // Cancel in a capsule of its own, the tools in the next.
+        ToolbarSpacer(.fixed, placement: Self.leading)
+        #endif
         ToolbarItemGroup(placement: Self.leading) {
             tools
         }
@@ -132,6 +136,15 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
+    }
+
+    /// Cancel at the leading end on iPhone and iPad (before the tools); where the system puts it on the Mac.
+    private static var cancel: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .cancellationAction
+        #endif
     }
 
     private static var leading: ToolbarItemPlacement {
@@ -288,6 +301,7 @@ struct EditorNamePill: View {
             .textCase(.uppercase)
             .font(.callout)
             .lineLimit(1)
+            .minimumScaleFactor(0.5)
             .foregroundStyle(.secondary)
             .padding(.horizontal, 2 * mark)
             .padding(.vertical, mark / 2)
