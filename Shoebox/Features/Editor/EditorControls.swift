@@ -88,12 +88,12 @@ struct AdjustToolDial: View {
 
     private var tool: EditorTool { model.selectedTool }
 
+    /// Photos: 26.3 pt from the bottom of the name pill to the top of the round buttons.
+    static let nameGap: CGFloat = 26.3
+
     var body: some View {
         VStack(spacing: 10) {
-            Text(tool.title.uppercased())
-                .font(.footnote.weight(.semibold))
-                .tracking(0.8)
-                .foregroundStyle(.secondary)
+            nameSlot
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 12) {
@@ -126,6 +126,23 @@ struct AdjustToolDial: View {
                 .opacity(rulerIsDimmed ? 0.35 : 1)
                 .disabled(rulerIsDimmed)
         }
+    }
+
+    /// The tool's name in Photos' pill. It keeps the height of the plain caption it replaced, so the
+    /// panel stays the same size, and rises from there to Photos' distance over the buttons, where it
+    /// may lie over the picture's lower edge as it does in Photos.
+    private var nameSlot: some View {
+        Text(verbatim: "A")
+            .font(.footnote.weight(.semibold))
+            .hidden()
+            .frame(maxWidth: .infinity)
+            .overlay(alignment: .bottom) {
+                EditorNamePill(title: tool.title, fill: .frosted)
+                    .fixedSize()
+                    // The caption sat 10 pt over the dial's frame, which has 2 pt above the buttons.
+                    .offset(y: -(Self.nameGap - 10 - 2))
+                    .animation(nil, value: tool)
+            }
     }
 
     /// Auto not applied yet, or the tool switched off: the ruler is greyed out.
@@ -415,10 +432,17 @@ struct CropBottomControls: View {
             }
         } else {
             VStack(spacing: 10) {
-                Text("STRAIGHTEN  \(Int(model.recipe.straighten.rounded()))°")
-                    .font(.footnote.weight(.semibold).monospacedDigit())
-                    .tracking(0.8)
-                    .foregroundStyle(.secondary)
+                // Photos names the tool in its frosted pill over the picture's edge; the pill keeps
+                // the plain caption's height so the panel stays the same size.
+                Text(verbatim: "A")
+                    .font(.footnote.weight(.semibold))
+                    .hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottom) {
+                        EditorNamePill(title: "Straighten  \(Int(model.recipe.straighten.rounded()))°", fill: .frosted)
+                            .monospacedDigit()
+                            .fixedSize()
+                    }
                 EditorRuler(value: $model.recipe.straighten, range: -45...45, pointsPerUnit: 6, tickStep: 1,
                             onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
             }

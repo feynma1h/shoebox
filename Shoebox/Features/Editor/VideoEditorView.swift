@@ -145,23 +145,26 @@ struct VideoEditorView: View {
         .accessibilityAction { model.togglePlay() }
     }
 
+    /// Photos on iPhone shows no caption over the trim bar, trimmed or not; the caption keeps its
+    /// room so the panel stays the same height.
     private var captionHidden: Bool {
         #if os(iOS)
-        EditorLayout.showsTitle && !model.isTrimmed
+        !EditorLayout.showsTitle || !model.isTrimmed
         #else
         false
         #endif
     }
 
-    /// Under the video in the Video tab: the trimmed length, then the trim bar.
+    /// Under the video in the Video tab: room for the trimmed length (shown on iPad only), then the trim bar.
     private var videoControls: some View {
         VStack(spacing: 10) {
-            // On iPad the top bar already names the tab; the length shows once trimmed.
+            // On iPad the top bar already names the tab; the length shows once trimmed. iPhone shows none.
             Text(model.isTrimmed ? "TRIMMED  \(ViewerFormat.duration(model.trim.length.rounded()))" : "VIDEO")
                 .font(.footnote.weight(.semibold).monospacedDigit())
                 .tracking(0.8)
                 .foregroundStyle(.secondary)
                 .opacity(captionHidden ? 0 : 1)
+                .accessibilityHidden(captionHidden)
             VideoTrimBar(model: model)
                 .disabled(model.state != .ready)
         }
