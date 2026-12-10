@@ -86,6 +86,8 @@ struct AvailableVolumesSection: View {
                             Button("Connect") { appState.presentFolderPicker(startingAt: volume.url) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
+                                // Its whole word: in a narrow sidebar the name gives way, not the button.
+                                .fixedSize()
                                 .help("Choose this volume in the folder picker to let Shoebox read it")
                         }
                         .selectionDisabled()
@@ -97,8 +99,13 @@ struct AvailableVolumesSection: View {
     }
 
     private var suggestions: [MountedVolume] {
-        // Reading `sources` keeps this in step with adds / removes.
-        let added = Set(library.sources.compactMap { library.rootURL(of: $0.id)?.standardizedFileURL.path })
+        // Reading `sources` keeps this in step with adds / removes, and each source's status
+        // with a drive coming back: its root is not observable, and it is set when the drive
+        // reconnects, after the mount that refreshed the volumes. Without the status, a drive
+        // already in Shoebox was offered again after it was unplugged and plugged back in.
+        let added = Set(library.sources.compactMap { source in
+            library.status(of: source.id) == .disconnected ? nil : library.rootURL(of: source.id)?.standardizedFileURL.path
+        })
         return monitor.volumes.filter { !added.contains($0.url.standardizedFileURL.path) }
     }
 }
