@@ -117,6 +117,31 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   `GridModel.reload` holds back new snapshots (`CellMenuPresence`), so a scan cannot shift
   the cells under an open menu.
 
+## Grid grouping, sorts and covers
+
+- `GridGrouping` is Years · Months · All (a stored `days` becomes `all` via `StorageKeys.migrate`).
+  Years and Months are card views (`Grid/DateCardsView.swift`) built from `GridSnapshot.years` /
+  `.months` (`DateCard`), derived off the main actor with the rest of the snapshot.
+- Two sorts: `grid.sort` for the Library (default Oldest First, opening at the newest end) and
+  `folders.sort` for folder pages (default Newest First, opening at the top).
+- A folder's cover is the first item its page shows (`FolderCoverRule`: the folder sort, and
+  whether subfolders are included). `FolderTree` keeps the first item in all four orders, for
+  everything below a folder and for its own files, up to date incrementally during scans.
+- On iPhone and iPad the page subtitle shows the dates on screen once the page is scrolled away
+  from the end it opened at (`VisibleDatesLabel`, `PageLargeTitle`).
+
+## Viewer chrome (iOS)
+
+- `ViewerChromeLayout` is the geometry of the bars, measured from Photos (iOS 27) and derived from
+  the safe area: solid bands in the page colour behind the top row and the bottom button row, with
+  a hairline, the filmstrip and video controls just above the bottom band. The media is never
+  re-fitted; the bands cover its edges. Landscape and iPad put every action in the top row.
+- The ⋯ menu gets plain `ViewerMenuEntry` values and is `.equatable()`, so library revisions,
+  playback and image loading do not rebuild it while it is open. The trash button is a
+  `DeletePopUpButton` (a one-item UIKit toolbar) so its confirmation grows out of it.
+- On a full-width iPad, Info is a card floating over the media (`ViewerInfoStyle.floating` in
+  `MediaViewerView`); a swipe down with it open closes the card, not the viewer.
+
 ## Editor
 
 - `EditorView(item:onClose:)` (`Shoebox/Features/Editor`) opens the photo editor (Adjust, Filters, Crop)
@@ -125,6 +150,13 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   renders the same recipe live. As in Photos, the Video tab has a mute button beside × and the other
   tabs the undo capsule (⌘Z / ⇧⌘Z work in all of them).
   Both follow the system appearance, as Photos' editor does (`EditorStyle`).
+- The canvas always shows the uncropped image; `EditorCanvasLayout` scales and clips it to the crop,
+  so changing mode only changes the insets and Crop is one continuous zoom. In Crop the page turns
+  `EditorStyle.cropBackground`, `CropMarks` are drawn in the text colour outside the box, and after a
+  drag the crop refits the area.
+- `EditorLayout.usesSideLayout(width:sizeClass:)` switches a full-width iPad to Photos' side layout
+  (`EditorModeRail` on the left, `EditorSideControls.swift` on the right); otherwise the iPhone
+  layout with the controls below the picture. The Mac keeps its own layout.
 - Edits are non-destructive `EditRecipe`s in `EditStore` (app storage, one JSON file per source).
   Fields added later decode with defaults and are only written when set, so older recipes keep
   their fingerprint (thumbnail cache keys).

@@ -16,13 +16,27 @@ Shoebox remembers it and reconnects when the drive comes back.
 
 ## What it does
 
-- Library grid of everything on your connected drives, grouped by Years / Months / Days / All,
-  with pinch (or ⌘+ / ⌘−) to change density, photo/video filter, and search by name or folder.
+- Library grid of everything on your connected drives, with Years · Months · All at the bottom as
+  in Photos. Years and Months are cards with a key photo; tapping a year opens Months there, a month
+  opens All there. In All: pinch (or ⌘+ / ⌘−) to change density, photo/video filter, and search by
+  name or folder. Once you scroll away from where a page opens, the line under its title shows the
+  dates on screen ("21 Jul – 30 Aug 2026"); the item count comes back at that end (iPhone and iPad).
 - Sort menu at the top right of every page: oldest or newest first (date taken), recently
-  modified, or by file name. The viewer pages in the same order, and the choice is remembered.
-- Sidebar of drives with their folder trees; folder pages with cover tiles.
+  modified, or by file name. The viewer pages in the same order. The Library and folders keep
+  their own choice: the Library defaults to Oldest First and opens at its newest end, folders
+  default to Newest First and open at the top.
+- Sidebar of drives with their folder trees; folder pages with cover tiles. A folder's cover is the
+  first item its page shows, in the folder sort.
 - Full-screen viewer: swipe / arrow keys to page, pinch / double-tap to zoom, filmstrip scrubber.
   The date and time sit above the media as in Photos ("Today", "Wednesday", "30 October", "5 March 2023").
+  On iPhone and iPad the bars sit on solid bands in the page colour with a hairline, as Photos draws
+  them with Reduce Transparency on; the media keeps its full-screen fit and the bands cover its
+  edges. In landscape and on iPad every action is in the top row. The ⋯ menu holds Copy and
+  Duplicate; the trash button's confirmation grows out of the button.
+- Edit a photo or video (Adjust, Filters, Crop, and for videos trim and mute), non-destructively,
+  with ✕ and ✓ as in Photos. Entering and leaving Crop is one continuous zoom; the crop box refits
+  after a drag. On a full-width iPad the editor is laid out down the sides as in Photos (mode rail
+  on the left, tools on the right); narrower windows use the iPhone layout.
 - Swipe down on a photo or video to close the viewer, as in Photos: the media stays under your
   finger and shrinks a little while the viewer fades to reveal the grid behind, then flies back
   into its own (empty) cell when you let go, cropping to the square on the way. Moving back up
@@ -33,7 +47,8 @@ Shoebox remembers it and reconnects when the drive comes back.
 - Info: swipe up on a photo or video (or use the info button, ⌘I) for a Photos-style card with date,
   file name, camera, lens, size and exposure, plus drive, folder and GPS coordinates as text.
   Swipe down on the media to put it away (a second swipe down closes the viewer). Under the media
-  on a portrait iPhone, beside it elsewhere.
+  on a portrait iPhone, a card floating over the media on a full-width iPad (as in Photos, it stays
+  open while paging), beside the media elsewhere.
 - Share, Copy and Duplicate a photo or video, and Delete it, from the long-press (or right-click)
   menu, in Photos' order; on the Mac also Edit ▸ Copy (⌘C) and the Image menu (Duplicate ⌘D,
   Delete ⌫, Move to Recently Deleted ⌘⌫). Duplicate writes "Name copy.jpg" next to the original
@@ -93,4 +108,10 @@ a swipe down that starts on the viewer's bars (rather than on the media) does no
 cannot be closed with a swipe from the screen edge or a pinch, and a swipe down in the first second
 after opening is ignored (the viewer is full size after a quarter of a second, but the system's
 opening transition keeps its rounded corners and dimming for most of a second more, and a drag
-begun before it has finished would drag those along).
+begun before it has finished would drag those along). Opening the viewer zooms the whole viewer
+out of the cell, where Photos zooms only the photo. The iPad editor has no side-by-side compare
+(the compare button shows the original), perspective correction or Markup, and Crop's page is a
+fixed grey where Photos tints it from the picture. Years and Months sit on the plain background
+rather than Photos' blurred wash, the Years · Months · All control is always shown, and the grid
+does not zoom out as far as Photos' densest level with month chips. Opening the viewer's ⋯ menu
+can lag by a few seconds while a drive is scanning (cause not yet found).
