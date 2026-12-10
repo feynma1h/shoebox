@@ -209,11 +209,14 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   (`SidebarView(isColumnShown:)`); the Mac has no + there at all, since at the window's smallest
   the sidebar's part of the bar has room only for its button.
 - `EditorScaffold` lays both editors out by size class. Compact: the picture over `EditorPanel`
-  (name, row, ruler) with the mode picker in the bottom bar. Regular on iPad, as Photos for iPad:
-  `EditorModePill` at the picture's leading side, the picture, and a slim column at its trailing
-  side, always shown (there is no button to hide it). The pill is one glass capsule of buttons, each
-  an icon over the mode's name, as wide as its widest button with the system's default padding; the
-  top bar then names the tab instead of holding the switch. The column is
+  (name, row, ruler) with `EditorModePill(axis: .horizontal)` in the bottom bar, as Photos for
+  iPhone's. Regular on iPad, as Photos for iPad: `EditorModePill(axis: .vertical)` at the picture's
+  leading side, the picture, and a slim column at its trailing side, always shown (there is no
+  button to hide it); the top bar names the tab. The pill is one glass capsule of buttons, each an
+  icon over the mode's name, sized to its content with the system's default padding and spacing;
+  the chosen mode is primary with a small yellow marker (above its icon on iPhone, beside it on
+  iPad, where `EditorMarkedIcon` places it in the capsule's padding so it takes no room). Only the
+  Mac keeps the segmented switch. The column is
   `EditorPanel(axis: .vertical)`, whose `EditorColumnLayout` is exactly as wide as
   the row and ruler side by side (scaled control size and default spacing, no width typed in). Every
   tab, the video editor's Video tab included, keeps the row's and ruler's room, so the column is one
