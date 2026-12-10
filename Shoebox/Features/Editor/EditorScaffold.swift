@@ -133,8 +133,7 @@ private struct EditorPanelHost: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.editorPanelSlot, slot)
-            .inspector(isPresented: Binding(get: { slot.isPresented && slot.content != nil },
-                                            set: { slot.isPresented = $0 })) {
+            .inspector(isPresented: Bindable(slot).isPresented) {
                 EditorPanelContent(slot: slot)
             }
     }
@@ -147,7 +146,14 @@ private struct EditorPanelContent: View {
     let slot: EditorPanelSlot
 
     var body: some View {
-        slot.content?()
+        Group {
+            if let content = slot.content {
+                content()
+            } else {
+                // Never empty: an empty inspector sent AppKit round its constraint passes for good.
+                Color.clear
+            }
+        }
             // As the scaffold's own controls.
             .dynamicTypeSize(...DynamicTypeSize.accessibility1)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in

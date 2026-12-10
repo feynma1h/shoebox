@@ -292,7 +292,7 @@ private struct PhotoEditorView: View {
                 #endif
             }
             .toolbar { toolbar(.photo) }
-            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
+            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(item: item.id, perform: saveCopy) : nil)
             .navigationTitle(model.mode.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
@@ -409,8 +409,15 @@ private struct EditorInfoCard: ViewModifier {
 
 /// The open editor's Save as Copy, for the menu bar; nil when there is nothing to save (no edit,
 /// a drive that can't be written to, a copy already being saved).
-struct EditorSaveCopyAction {
+///
+/// Equal for the same item: each redraw makes a new closure, and a focused value that never
+/// compares equal makes the window's toolbar take its items again on every pass. With the Mac
+/// editor's panel in the window's split view that never settled, and AppKit gave up.
+struct EditorSaveCopyAction: Equatable {
+    let item: MediaItem.ID
     let perform: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.item == rhs.item }
 }
 
 extension FocusedValues {
