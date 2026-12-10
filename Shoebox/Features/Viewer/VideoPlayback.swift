@@ -268,41 +268,14 @@ import UIKit
 struct PlayerLayerView: UIViewRepresentable {
     let player: AVPlayer
 
-    func makeUIView(context: Context) -> PlayerScrollView { PlayerScrollView() }
+    func makeUIView(context: Context) -> PlayerLayerHostView { PlayerLayerHostView() }
 
-    func updateUIView(_ view: PlayerScrollView, context: Context) {
-        if view.host.playerLayer.player !== player { view.host.playerLayer.player = player }
+    func updateUIView(_ view: PlayerLayerHostView, context: Context) {
+        if view.playerLayer.player !== player { view.playerLayer.player = player }
     }
 
-    static func dismantleUIView(_ view: PlayerScrollView, coordinator: ()) {
-        view.host.playerLayer.player = nil
-    }
-}
-
-/// The player inside a scroll view that does not scroll, as a photo sits inside its zoom
-/// view. The bars find the page's scroll view and draw their scroll edge effect over it,
-/// so the date and buttons read the same over a video as over a photo. Without one the
-/// title sits straight on the video's edge and the letterbox around it.
-final class PlayerScrollView: UIScrollView {
-    let host = PlayerLayerHostView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        contentInsetAdjustmentBehavior = .never
-        isScrollEnabled = false
-        isUserInteractionEnabled = false
-        showsVerticalScrollIndicator = false
-        showsHorizontalScrollIndicator = false
-        addSubview(host)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        host.frame = CGRect(origin: .zero, size: bounds.size)
-        contentSize = bounds.size
+    static func dismantleUIView(_ view: PlayerLayerHostView, coordinator: ()) {
+        view.playerLayer.player = nil
     }
 }
 

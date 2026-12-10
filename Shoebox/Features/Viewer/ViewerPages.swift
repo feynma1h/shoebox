@@ -75,8 +75,7 @@ struct PhotoPageView: View {
                 } else {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                        .onTapGesture { model.toggleChrome() }
+                        .viewerTaps(model)
                 }
             }
         }
@@ -123,7 +122,7 @@ struct PhotoPageView: View {
             isCurrent: isCurrent,
             analysis: analysis,
             menuActions: ViewerMediaMenu.make(item: item, library: library, actions: mediaActions),
-            onSingleTap: { model.toggleChrome() },
+            onDoubleClick: { model.close() },
             onZoomChange: { scale in zoomChanged(scale) }
         )
         #endif
@@ -194,7 +193,8 @@ struct VideoPageView: View {
         guard let playback else { return FrameKey(mayAnalyze: false, time: 0) }
         let may = ViewerImageAnalysisRules.mayAnalyzeVideoFrame(
             isSupported: ViewerImageAnalyzer.isSupported, isCurrent: isCurrent, isPlaying: playback.isPlaying,
-            isScrubbing: playback.isScrubbing, hasStarted: playback.hasStarted, failed: playback.failed)
+            isScrubbing: playback.isScrubbing, hasStarted: playback.hasStarted || Self.showsPausedFirstFrame,
+            failed: playback.failed)
         return FrameKey(mayAnalyze: may, time: may ? playback.currentTime : 0)
     }
 
@@ -211,19 +211,17 @@ struct VideoPageView: View {
                         .resizable()
                         .scaledToFit()
                 }
-                if let playback {
-                    PlayerLayerView(player: playback.player)
-                        .opacity(playback.hasStarted ? 1 : 0)
-                }
-                frameAnalysisOverlay
+                player
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        #if os(iOS)
         .contentShape(Rectangle())
         .onTapGesture {
             // The frame overlay takes its own taps (it knows which are for Live Text).
             if !frameOverlayTakesTaps { model.toggleChrome() }
         }
+        #endif
         .task(id: frameKey) {
             // Playing again, scrubbing, paging away: the frame's analysis goes at once.
             frameAnalysis = nil
@@ -271,17 +269,27 @@ struct VideoPageView: View {
 }
 
 extension VideoPageView {
-    private var frameOverlayTakesTaps: Bool {
-        #if os(iOS)
-        frameAnalysis != nil && playback != nil
+    /// The Mac opens a video paused on its first frame, with the system player's controls;
+    /// iOS plays it at once and shows the poster until the first frame is drawn.
+    fileprivate static var showsPausedFirstFrame: Bool {
+        #if os(macOS)
+        true
         #else
-        !isUnavailable && playback?.failed != true
+        false
         #endif
     }
 
+    #if os(iOS)
+    private var frameOverlayTakesTaps: Bool {
+        frameAnalysis != nil && playback != nil
+    }
+
     @ViewBuilder
-    private var frameAnalysisOverlay: some View {
-        #if os(iOS)
+    private var player: some View {
+        if let playback {
+            ViewerVideoPlayerView(player: playback.player)
+                .opacity(playback.hasStarted ? 1 : 0)
+        }
         if let frameAnalysis, playback != nil {
             VideoFrameAnalysisOverlay(
                 analysis: frameAnalysis.analysis,
@@ -293,15 +301,39 @@ extension VideoPageView {
                 viewerGestures: { [model] in model.analysisGestureContext },
                 onSingleTap: { model.toggleChrome() })
         }
-        #else
-        // Always there on the Mac: it carries the right-click menu, and Live Text once paused.
-        VideoFrameAnalysisOverlay(
-            analysis: frameAnalysis?.analysis,
-            videoSize: frameAnalysis?.size ?? poster.map { CGSize(width: $0.width, height: $0.height) } ?? .zero,
-            menuActions: ViewerMediaMenu.make(item: item, library: library, actions: mediaActions),
-            onSingleTap: { model.toggleChrome() })
-        #endif
     }
+    #else
+    /// Width over height, from the file's dimensions or else the poster; nil while unknown.
+    private var videoAspectRatio: CGFloat? {
+        if let width = item.pixelWidth, let height = item.pixelHeight, width > 0, height > 0 {
+            return CGFloat(width) / CGFloat(height)
+        }
+        let size = posterSize
+        return size.height > 0 ? size.width / size.height : nil
+    }
+
+    private var posterSize: CGSize {
+        poster.map { CGSize(width: $0.width, height: $0.height) } ?? .zero
+    }
+
+    /// The system player once there is one; until then the poster, with the same
+    /// double-click and right-click as the player's overlay.
+    @ViewBuilder
+    private var player: some View {
+        let menu = ViewerMediaMenu.make(item: item, library: library, actions: mediaActions)
+        if let playback {
+            ViewerVideoPlayerView(player: playback.player, analysis: frameAnalysis?.analysis,
+                                  videoSize: frameAnalysis?.size ?? posterSize,
+                                  menuActions: menu, onDoubleClick: { model.close() })
+                // As large as the video itself: the system player draws black bars around
+                // a letterboxed video, and its controls then sit on the picture.
+                .aspectRatio(videoAspectRatio, contentMode: .fit)
+        } else {
+            VideoFrameAnalysisOverlay(analysis: nil, videoSize: posterSize, menuActions: menu,
+                                      onDoubleClick: { model.close() })
+        }
+    }
+    #endif
 }
 
 #if os(macOS)
@@ -343,8 +375,21 @@ struct ViewerPlaceholder: View {
         // Mid-grey reads on both the light (chrome shown) and black (immersive) backdrops.
         .foregroundStyle(Color.gray)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .onTapGesture { model.toggleChrome() }
+        .viewerTaps(model)
         .accessibilityElement(children: .combine)
+    }
+}
+
+extension View {
+    /// What a tap or click on a page does where no richer view handles it: on iOS a tap
+    /// shows or hides the chrome; on the Mac a single click does nothing and a double-click
+    /// closes the viewer, as the back button does.
+    func viewerTaps(_ model: ViewerModel) -> some View {
+        contentShape(Rectangle())
+            #if os(iOS)
+            .onTapGesture { model.toggleChrome() }
+            #else
+            .onTapGesture(count: 2) { model.close() }
+            #endif
     }
 }

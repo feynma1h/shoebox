@@ -96,7 +96,10 @@ struct MediaViewerView: View {
                 if !model.setItems(remaining, preferredID: currentID) { closeWithNothingLeft() }
             }
             #endif
-            .onAppear { applyItems() }
+            .onAppear {
+                model.onClose = close
+                applyItems()
+            }
             .onDisappear { model.releasePlayback() }
             .onChange(of: itemsSignature) { applyItems() }
             .onChange(of: currentID) { _, new in model.show(id: new) }
@@ -152,20 +155,16 @@ struct MediaViewerView: View {
             #if os(macOS)
             // The media stays inside the safe area: on the Mac that excludes the window
             // toolbar and the floating sidebar, which would otherwise cover part of it.
-            VStack(spacing: 0) {
-                ZStack {
-                    if model.currentItem != nil {
-                        ViewerPager(model: model, library: library, currentID: model.currentItem?.id,
-                                    itemsVersion: model.itemsVersion)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-                if chromeShown {
-                    ViewerBottomBar(model: model)
-                        .transition(.opacity)
+            // Nothing sits below it: a video brings the system player's own floating
+            // controls, and the arrow keys, the trackpad and the edge buttons page.
+            ZStack {
+                if model.currentItem != nil {
+                    ViewerPager(model: model, library: library, currentID: model.currentItem?.id,
+                                itemsVersion: model.itemsVersion)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
             #else
             if let item = model.currentItem {
                 GeometryReader { proxy in

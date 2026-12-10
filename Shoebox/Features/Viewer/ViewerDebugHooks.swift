@@ -6,7 +6,7 @@ import AppKit
 /// `SHOEBOX_DEBUG_ACTIONS=<a>,<b>,…` replays real input events through the window, one a
 /// second, starting `SHOEBOX_DEBUG_ACTIONS_DELAY` (default 4) seconds after the viewer opens:
 /// `left` `right` `esc` `space` `info` (⌘I) are key presses; `click` / `dblclick` hit the
-/// photo, optionally at a fractional position (`dblclick@0.25:0.75`, origin top-left);
+/// photo or the video, optionally at a fractional position (`dblclick@0.25:0.75`, origin top-left);
 /// `drag` drags the photo 120 pt right and up; `wait` does nothing.
 enum ViewerDebugHooks {
     private static var didRun = false
@@ -24,7 +24,9 @@ enum ViewerDebugHooks {
     }
 
     private static func perform(_ action: String) {
-        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.canBecomeMain }) else { return }
+        // The window showing the viewer (state restoration may bring back others).
+        let candidates = NSApp.windows.filter { $0.isVisible && $0.contentView != nil && $0.canBecomeMain }
+        guard let window = candidates.first(where: { zoomView(in: $0.contentView?.superview) != nil }) ?? candidates.first else { return }
         window.makeKeyAndOrderFront(nil)
         let parts = action.split(separator: "@")
         switch parts.first.map(String.init) {
@@ -56,9 +58,12 @@ enum ViewerDebugHooks {
         }
     }
 
-    private static func zoomView(in view: NSView?) -> ZoomingScrollView? {
+    /// The photo's zoom view, or the video's player.
+    private static func zoomView(in view: NSView?) -> NSView? {
         guard let view else { return nil }
-        if let found = view as? ZoomingScrollView { return found }
+        // The page on screen, not a neighbour the pager keeps ready off to the side.
+        if view is ZoomingScrollView || view is ViewerAVPlayerView || view is VideoFrameAnalysisNSView,
+           !view.isHiddenOrHasHiddenAncestor, !view.visibleRect.isEmpty { return view }
         for subview in view.subviews {
             if let found = zoomView(in: subview) { return found }
         }
@@ -68,12 +73,15 @@ enum ViewerDebugHooks {
     private static func mouse(_ type: NSEvent.EventType, at point: NSPoint, count: Int, in window: NSWindow) {
         if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count, pressure: 1) {
-            window.sendEvent(event)
+            NSApp.sendEvent(event)
         }
     }
 
     private static func click(count: Int, at fraction: CGPoint, in window: NSWindow) {
-        guard let target = zoomView(in: window.contentView) else { return }
+        guard let target = zoomView(in: window.contentView?.superview) else {
+            DebugHooks.trace("debug click: no photo or video view in \(NSApp.windows.count) windows")
+            return
+        }
         let local = CGPoint(x: target.bounds.width * fraction.x, y: target.bounds.height * fraction.y)
         let point = target.convert(local, to: nil)
         for number in 1...count {
@@ -83,7 +91,7 @@ enum ViewerDebugHooks {
     }
 
     private static func drag(in window: NSWindow) {
-        guard let target = zoomView(in: window.contentView) else { return }
+        guard let target = zoomView(in: window.contentView?.superview) else { return }
         let start = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
         mouse(.leftMouseDown, at: start, count: 1, in: window)
         for step in 1...6 {
@@ -91,7 +99,7 @@ enum ViewerDebugHooks {
             if let event = NSEvent.mouseEvent(with: .leftMouseDragged, location: NSPoint(x: start.x + CGFloat(step) * 20, y: start.y + CGFloat(step) * 20),
                                               modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                               context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                target.mouseDragged(with: event)
+                (target as? ZoomingScrollView)?.mouseDragged(with: event)
             }
         }
         mouse(.leftMouseUp, at: NSPoint(x: start.x + 120, y: start.y + 120), count: 1, in: window)

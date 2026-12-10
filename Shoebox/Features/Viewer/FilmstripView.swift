@@ -1,5 +1,8 @@
 import SwiftUI
 
+#if os(iOS)
+// iPhone and iPad only: the Mac viewer has no filmstrip (arrow keys, trackpad swipes and
+// the edge buttons page there).
 /// Photos-style thumbnail scrubber. Only the handful of cells that fit on screen
 /// are ever built, positioned by hand around a fractional index, so the cost is
 /// the same for 100 items or 100,000.
@@ -158,3 +161,4 @@ private struct FilmstripCell: View {
         }
     }
 }
+#endif

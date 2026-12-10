@@ -335,13 +335,14 @@ struct ZoomableImageView: NSViewRepresentable {
     var analysis: ImageAnalysis?
     /// Shoebox's own items for the right-click menu.
     var menuActions: ViewerMediaMenu?
-    var onSingleTap: () -> Void
+    /// A double-click: the viewer closes, as its back button does.
+    var onDoubleClick: () -> Void
     var onZoomChange: (CGFloat) -> Void
 
     func makeNSView(context: Context) -> ZoomingScrollView { ZoomingScrollView() }
 
     func updateNSView(_ view: ZoomingScrollView, context: Context) {
-        view.onSingleTap = onSingleTap
+        view.onDoubleClick = onDoubleClick
         view.onZoomChange = onZoomChange
         view.display(image, fullPixelSize: fullPixelSize ?? CGSize(width: image.width, height: image.height))
         if !isCurrent { view.resetZoom() }
@@ -383,7 +384,7 @@ private final class ImageLayerView: NSView {
 }
 
 final class ZoomingScrollView: NSScrollView {
-    var onSingleTap: () -> Void = {}
+    var onDoubleClick: () -> Void = {}
     var onZoomChange: (CGFloat) -> Void = { _ in }
 
     private let imageView = ImageLayerView(frame: .zero)
@@ -391,7 +392,6 @@ final class ZoomingScrollView: NSScrollView {
     private var bitmapSize: CGSize = .zero
     private var fullPixelSize: CGSize = .zero
     private var laidOutSize: CGSize = .zero
-    private var pendingSingleClick: Task<Void, Never>?
     private var dragOrigin: (window: NSPoint, clip: NSPoint)?
     private var didDrag = false
     private var isMagnifying = false
@@ -557,21 +557,18 @@ final class ZoomingScrollView: NSScrollView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        // A single click does nothing; a double-click closes the viewer (`doubleClicks`).
+        // Zoom is the trackpad's: pinch, and a two-finger double tap (`smartMagnify`).
         dragOrigin = nil
-        pendingSingleClick?.cancel()
-        pendingSingleClick = nil
-        guard !didDrag, !overlayOwnsClick else { return }
-        if event.clickCount == 2 {
-            toggleZoom(at: event.locationInWindow)
-        } else if event.clickCount == 1 {
-            // Wait out the double-click interval so a double-click does not also toggle the chrome.
-            let delay = NSEvent.doubleClickInterval
-            pendingSingleClick = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                self?.onSingleTap()
-            }
-        }
+    }
+
+    private lazy var doubleClicks = ViewerDoubleClickMonitor(
+        view: self, ownedByLiveText: { [weak self] in self?.analysisController.ownsMouseDown(at: $0) ?? false },
+        action: { [weak self] in self?.onDoubleClick() })
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        doubleClicks.windowDidChange()
     }
 }
 #endif

@@ -453,14 +453,15 @@ final class AnalysisOverlayController: NSObject, ImageAnalysisOverlayViewDelegat
     #endif
 }
 
-/// Over a paused video on the Mac: clicks toggle the chrome (as the page's own tap
-/// does), a right-click shows the media menu, and the overlay brings Live Text and
-/// subject lifting to the frame. Draws nothing: the player layer still shows the frame.
+/// Over a video on the Mac, between the picture and the player's controls: a double-click
+/// closes the viewer (a single click does nothing), a right-click shows the media menu,
+/// and on a paused frame the overlay brings Live Text and subject lifting. Draws nothing:
+/// the player still shows the frame.
 final class VideoFrameAnalysisNSView: NSView {
     var videoSize: CGSize = .zero {
         didSet { if videoSize != oldValue { controller.contentGeometryDidChange() } }
     }
-    var onSingleTap: () -> Void = {}
+    var onDoubleClick: () -> Void = {}
     private(set) lazy var controller: AnalysisOverlayController = {
         let controller = AnalysisOverlayController(host: self)
         controller.contentRect = { [weak self] in
@@ -476,30 +477,69 @@ final class VideoFrameAnalysisNSView: NSView {
         controller.contentGeometryDidChange()
     }
 
-    private var overlayOwnsClick = false
+    /// Not on the system player's controls, which sit above this view.
+    private lazy var doubleClicks = ViewerDoubleClickMonitor(
+        view: self, ownedByLiveText: { [weak self] in self?.controller.ownsMouseDown(at: $0) ?? false },
+        action: { [weak self] in self?.onDoubleClick() })
 
-    override func mouseDown(with event: NSEvent) {
-        overlayOwnsClick = controller.ownsMouseDown(at: event.locationInWindow)
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        if event.clickCount == 1, !overlayOwnsClick { onSingleTap() }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        doubleClicks.windowDidChange()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? { controller.fallbackMenu() }
+}
+
+/// The Mac viewer's double-click, which closes it. VisionKit's views (and the system
+/// player's) take the clicks over the media before the view underneath sees them, so it is
+/// read from the window's events: a double-click that lands on `view` or inside it, and
+/// not on Live Text, where a double-click selects a word.
+@MainActor
+final class ViewerDoubleClickMonitor {
+    private weak var view: NSView?
+    private let ownedByLiveText: (NSPoint) -> Bool
+    private let action: () -> Void
+    private var monitor: Any?
+
+    init(view: NSView, ownedByLiveText: @escaping (NSPoint) -> Bool, action: @escaping () -> Void) {
+        self.view = view
+        self.ownedByLiveText = ownedByLiveText
+        self.action = action
+    }
+
+    /// Call from the view's `viewDidMoveToWindow`: listens only while the view is in a window.
+    func windowDidChange() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        guard view?.window != nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp) { [weak self] event in
+            self?.notice(event)
+            return event
+        }
+    }
+
+    private func notice(_ event: NSEvent) {
+        guard event.clickCount == 2, let view, let window = view.window, event.window === window,
+              let root = window.contentView?.superview,
+              let hit = root.hitTest(root.convert(event.locationInWindow, from: root.superview)),
+              hit === view || hit.isDescendant(of: view),
+              !ownedByLiveText(event.locationInWindow) else { return }
+        // After the event is handled: closing takes the view away.
+        DispatchQueue.main.async { [action] in action() }
+    }
 }
 
 struct VideoFrameAnalysisOverlay: NSViewRepresentable {
     let analysis: ImageAnalysis?
     let videoSize: CGSize
     var menuActions: ViewerMediaMenu
-    var onSingleTap: () -> Void
+    var onDoubleClick: () -> Void
 
     func makeNSView(context: Context) -> VideoFrameAnalysisNSView { VideoFrameAnalysisNSView() }
 
     func updateNSView(_ view: VideoFrameAnalysisNSView, context: Context) {
         view.videoSize = videoSize
-        view.onSingleTap = onSingleTap
+        view.onDoubleClick = onDoubleClick
         view.controller.menuActions = menuActions
         view.controller.setAnalysis(analysis)
     }

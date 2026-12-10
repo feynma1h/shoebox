@@ -32,9 +32,19 @@ final class ViewerModel {
 
     /// Player for the current item when it is a video. At most one exists.
     private(set) var playback: VideoPlayback?
-    /// Videos start silent, like Photos. Unmuting one keeps the following ones audible
-    /// for as long as this viewer stays open.
+    /// On iOS videos start silent, like Photos, and unmuting one keeps the following ones
+    /// audible for as long as this viewer stays open. On the Mac a video waits for the
+    /// user to press play, so it plays with its sound; the system player's own volume
+    /// control mutes it.
+    #if os(iOS)
     private(set) var videosMuted = true
+    #else
+    private(set) var videosMuted = false
+    #endif
+
+    /// Closes the viewer, as its back button does; set by the viewer. (The Mac's
+    /// double-click, from inside the pages.)
+    @ObservationIgnored var onClose: () -> Void = {}
 
     /// Evicts by itself under memory pressure; nothing here pins decoded bitmaps.
     @ObservationIgnored private let filmstripCache: NSCache<NSString, CGImage> = {
@@ -109,6 +119,8 @@ final class ViewerModel {
 
     // MARK: Chrome / zoom
 
+    func close() { onClose() }
+
     func toggleChrome() {
         // With the info open the bars stay up: they hold the Info button that puts it away.
         guard !showInfo else { return }
@@ -134,8 +146,10 @@ final class ViewerModel {
 
     // MARK: Video
 
-    /// Creates the player for the current item and starts it: a video plays as soon as it
-    /// is on screen (opened from the grid or paged onto), muted and looping, like Photos.
+    /// Creates the player for the current item. On iOS it starts at once: a video plays as
+    /// soon as it is on screen (opened from the grid or paged onto), muted and looping,
+    /// like Photos. On the Mac it waits, paused on its first frame, for the user to press
+    /// play in the system player's controls.
     /// Plays `item` if it is the current one. A player for it already running is kept,
     /// unless its edit has changed since (the editor's Done or Revert).
     func startPlayback(for item: MediaItem, url: URL) {
@@ -145,7 +159,9 @@ final class ViewerModel {
         playback?.teardown()
         let playback = VideoPlayback(item: item, url: url, muted: videosMuted, recipe: recipe)
         self.playback = playback
+        #if os(iOS)
         playback.play()
+        #endif
     }
 
     func toggleMuted() {

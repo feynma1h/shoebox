@@ -300,37 +300,8 @@ struct ViewerFloatingControls: View {
 }
 #endif
 
-#if os(macOS)
-/// Video transport, filmstrip and position, in a strip below the media, so a fitted photo
-/// is never partly covered. (On iOS `ViewerFloatingControls` floats these over the media.)
-struct ViewerBottomBar: View {
-    let model: ViewerModel
 
-    private var videoPlayback: VideoPlayback? {
-        guard model.currentItem?.kind == .video, let playback = model.playback, !playback.failed else { return nil }
-        return playback
-    }
-
-    var body: some View {
-        VStack {
-            if let playback = videoPlayback {
-                VideoTransportControls(playback: playback, onToggleMute: { model.toggleMuted() })
-                    .padding(.horizontal)
-            }
-            FilmstripView(model: model)
-                .dismissFade(.filmstrip(fadesWithBars: true), model.dismissal)
-            Text(ViewerFormat.position(index: model.index, count: model.count))
-                .font(.caption2)
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .accessibilityLabel("Item \(ViewerFormat.position(index: model.index, count: model.count))")
-        }
-        .padding(.vertical)
-        .background(.bar)
-    }
-}
-#endif
-
+#if os(iOS)
 /// The video controls: a glass play / pause button, the position on a system slider
 /// between the elapsed and remaining times, and a glass mute button. Deliberately the
 /// app's own controls: no AirPlay route picker, Picture in Picture or sharing can appear
@@ -390,9 +361,7 @@ struct VideoTransportControls: View {
             .labelStyle(.iconOnly)
             .fixedSize(horizontal: false, vertical: true)
         }
-        #if os(iOS)
         .controlSize(.large)
-        #endif
     }
 
     private var muteTitle: String {
@@ -426,6 +395,8 @@ private struct StableSymbol: View {
         .accessibilityHidden(true)
     }
 }
+
+#endif
 
 /// Keyboard control (Mac, and iPad with a hardware keyboard): ←/→ page, Esc closes,
 /// Space plays / pauses a video, ⌘I toggles the info.
