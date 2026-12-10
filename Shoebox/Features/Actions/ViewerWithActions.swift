@@ -89,7 +89,10 @@ struct ViewerWithActions: View {
         trash.confirmsDeletion = true
         return ViewerActions(leading: share, center: [edit], trailing: trash, menu: [copy, duplicate])
         #else
-        return ViewerActions(center: [edit])
+        // A word, as Photos for Mac's Edit button is.
+        var editAsText = edit
+        editAsText.showsTitleOnly = true
+        return ViewerActions(center: [editAsText])
         #endif
     }
 
