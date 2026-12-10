@@ -86,30 +86,32 @@ struct BrowserToolbar: ToolbarContent {
     @ToolbarContentBuilder
     private var browseItems: some ToolbarContent {
         #if os(iOS)
-        if horizontalSizeClass != .compact {
-            // iPad: Photos floats the control in the middle of the bottom edge.
-            ToolbarSpacer(.flexible, placement: .bottomBar)
+        // Photos centres the control in the bottom bar, between its neighbours.
+        ToolbarSpacer(.flexible, placement: .bottomBar)
+        ToolbarItem(placement: .bottomBar) {
+            // Our own control: the system one gives each segment only a narrow margin, with no
+            // option to widen it (see GroupingSwitch). The bar's glass behind it is its track.
+            GroupingSwitch(selection: $grouping, title: groupingTitle)
+                .fixedSize(horizontal: true, vertical: false)
+                // Years and Months need a chronological order.
+                .disabled(!sort.groupsByDate)
+                .help("Show years, months or all photos")
         }
-        #endif
-        ToolbarItem(placement: groupingPlacement) {
+        #else
+        ToolbarItem(placement: .principal) {
             Picker("Group By", selection: $grouping) {
                 ForEach(GridGrouping.allCases) { grouping in
                     Text(grouping.title).tag(grouping)
                 }
             }
             .pickerStyle(.segmented)
-            #if os(iOS)
-            // The large size gives each segment the system's full padding, so the selected
-            // segment's pill no longer hugs its word. Fixed, the control keeps that size: left
-            // to the bar it stretched across the whole width in landscape.
-            .controlSize(.large)
-            .fixedSize()
-            #endif
             // Years and Months need a chronological order.
             .disabled(!sort.groupsByDate)
             .help("Show years, months or all photos")
         }
-        .groupingBackground()
+        // No .sharedBackgroundVisibility(.hidden): a macOS toolbar's segmented control draws no
+        // track, so the bar's glass is its track, and the segments share the bar's width.
+        #endif
 
         #if os(iOS)
         if horizontalSizeClass == .compact {
@@ -170,15 +172,12 @@ struct BrowserToolbar: ToolbarContent {
         #endif
     }
 
-    private var groupingPlacement: ToolbarItemPlacement {
-        #if os(iOS)
-        // At the bottom, as in Photos, on iPhone and iPad alike: at the top it pushed
-        // the page title out of the bar.
-        .bottomBar
-        #else
-        .principal
-        #endif
+    #if os(iOS)
+    /// Photos calls the last one "All Photos" on iPad, where the bar has room, and "All" on iPhone.
+    private func groupingTitle(_ grouping: GridGrouping) -> LocalizedStringKey {
+        grouping == .all && horizontalSizeClass != .compact ? "All Photos" : grouping.title
     }
+    #endif
 
     private var sortMenu: some View {
         @Bindable var appState = appState
@@ -235,18 +234,5 @@ struct BrowserToolbar: ToolbarContent {
         let level = GridZoom.clamp(zoomLevel + delta)
         guard level != zoomLevel else { return }
         withAnimation(.snappy) { zoomLevel = level }
-    }
-}
-
-private extension ToolbarContent {
-    /// The Group By control's backing. On iPhone and iPad the segmented control draws its own
-    /// track, and the bar's glass behind it showed as a second ring. On the Mac it draws none in
-    /// a toolbar: the bar's glass is its track, and without it only the selected pill showed.
-    func groupingBackground() -> some ToolbarContent {
-        #if os(iOS)
-        sharedBackgroundVisibility(.hidden)
-        #else
-        self
-        #endif
     }
 }

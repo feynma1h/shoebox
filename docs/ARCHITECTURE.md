@@ -122,12 +122,21 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
 
 ## Grid grouping, sorts and covers
 
-- `GridGrouping` is Years · Months · All (a stored `days` becomes `all` via `StorageKeys.migrate`),
-  a segmented control at the bottom on iPhone and iPad and in the middle of the Mac toolbar. No
-  width is typed: on iPhone and iPad it is large and fixed in size (the large size pads each
-  segment, so the selected pill fills it; left to the bar it stretched across landscape), and it
-  draws its own track, so the bar's glass is hidden behind it. A macOS toolbar's segmented control
-  draws no track, so there the bar's glass is its track and the segments share the bar's width.
+- `GridGrouping` is Years · Months · All (a stored `days` becomes `all` via `StorageKeys.migrate`).
+  On the Mac it is the system segmented control in the middle of the toolbar: a macOS toolbar's
+  segmented control draws no track, so the bar's glass is its track and the segments share the
+  bar's width. On iPhone and iPad it is our own `GroupingSwitch`, centred in the bottom bar as in
+  Photos ("All Photos" on iPad, as there). The system segmented control gave each segment only
+  its label plus a narrow margin (70 pt here against Photos' 74 pt on iPhone in portrait, 93 pt in
+  landscape, 113 pt on iPad), and on iOS 27 no option widened it: `.controlSize`, `.fixedSize()`,
+  a flexible frame and the bar's glass all left it as it was. `GroupingSwitch` is one button per
+  segment, its label in the segmented control's `.subheadline` with the system's default
+  horizontal padding, all as wide as the widest label (`EqualWidthHStack`); a filled capsule
+  slides behind the chosen one (`matchedGeometryEffect`, `.snappy`). It sits on the bar's shared
+  glass, which is its track, so the bar sets the track's height and the inset around the pill. No
+  size is typed. VoiceOver and adjust gestures get the system segmented picker through
+  `accessibilityRepresentation`. Measured on iOS 27.0: segments 84 pt on iPhone (Photos 74 / 93),
+  101 pt on iPad (113); track height 48 pt on iPhone, 43 pt on iPad (Photos 47 / 44).
   Years and Months are card views (`Grid/DateCardsView.swift`) built from `GridSnapshot.years` /
   `.months` (`DateCard`), derived off the main actor with the rest of the snapshot.
 - Two sorts: `grid.sort` for the Library (default Oldest First, opening at the newest end) and
