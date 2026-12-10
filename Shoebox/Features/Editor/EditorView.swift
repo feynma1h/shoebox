@@ -7,12 +7,57 @@ import SwiftUI
 /// Done, Cancel or (on iPhone and iPad) Revert.
 struct EditorView: View {
     let item: MediaItem
+    /// The picture on screen when the editor opens (see `EditorModel.placeholder`).
+    var placeholder: CGImage? = nil
+    /// Where that picture's page was, in window coordinates (see `EditorModel.handoffFrame`).
+    var handoffFrame: CGRect? = nil
     let onClose: () -> Void
 
     var body: some View {
-        switch item.kind {
-        case .photo: PhotoEditorView(item: item, onClose: onClose)
-        case .video: VideoEditorView(item: item, onClose: onClose)
+        Group {
+            switch item.kind {
+            case .photo: PhotoEditorView(item: item, placeholder: placeholder, handoffFrame: handoffFrame, onClose: onClose)
+            case .video: VideoEditorView(item: item, onClose: onClose)
+            }
+        }
+        #if os(macOS)
+        // Photos for Mac edits in its dark appearance, whatever the system's.
+        .preferredColorScheme(.dark)
+        #endif
+    }
+}
+
+/// Where the Mac viewer's pages are on screen, so the editor can take the photo from exactly
+/// there and give it back (see `EditorModel.handoffFrame`). Not observed: reading it never
+/// redraws anything.
+@MainActor
+final class EditorHandoff {
+    private(set) var frames: [MediaItem.ID: CGRect] = [:]
+
+    fileprivate func record(_ frame: CGRect, for id: MediaItem.ID) { frames[id] = frame }
+}
+
+extension EnvironmentValues {
+    /// Set by the Mac viewer; its pages record where they are in it.
+    @Entry var editorHandoff: EditorHandoff? = nil
+}
+
+extension View {
+    /// A viewer page showing `id`: records its frame in the window for the editor.
+    func editorHandoff(id: MediaItem.ID) -> some View {
+        modifier(EditorHandoffRecorder(id: id))
+    }
+}
+
+private struct EditorHandoffRecorder: ViewModifier {
+    let id: MediaItem.ID
+    @Environment(\.editorHandoff) private var handoff
+
+    func body(content: Content) -> some View {
+        if let handoff {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { handoff.record($0, for: id) }
+        } else {
+            content
         }
     }
 }
@@ -27,8 +72,10 @@ private struct PhotoEditorView: View {
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
     @State private var saveCopyError: String?
-    /// The controls' column beside the picture (wide windows; the top bar hides it).
-    @State private var showsControls = true
+    /// The controls' column beside the picture (wide windows; the top bar hides it). Opened
+    /// from the Mac viewer it slides in as the photo moves to its place.
+    @State private var showsControls: Bool
+    @State private var isSettlingHandoff = false
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var isRegular: Bool { sizeClass == .regular }
@@ -36,10 +83,11 @@ private struct PhotoEditorView: View {
     private var isRegular: Bool { true }
     #endif
 
-    init(item: MediaItem, onClose: @escaping () -> Void) {
+    init(item: MediaItem, placeholder: CGImage?, handoffFrame: CGRect?, onClose: @escaping () -> Void) {
         self.item = item
         self.onClose = onClose
-        _model = State(initialValue: EditorModel(item: item))
+        _model = State(initialValue: EditorModel(item: item, placeholder: placeholder, handoffFrame: handoffFrame))
+        _showsControls = State(initialValue: handoffFrame == nil)
     }
 
     var body: some View {
@@ -53,7 +101,7 @@ private struct PhotoEditorView: View {
             .confirmationDialog("Revert to Original?", isPresented: $confirmingRevert, titleVisibility: .visible) {
                 Button("Revert to Original", role: .destructive) {
                     model.revertToOriginal()
-                    onClose()
+                    close()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
@@ -70,15 +118,39 @@ private struct PhotoEditorView: View {
     private var content: some View {
         switch model.state {
         case .notEditable(let reason):
-            EditorNotEditable(reason: reason, systemImage: "photo.badge.exclamationmark", close: onClose)
+            EditorNotEditable(reason: reason, systemImage: "photo.badge.exclamationmark", close: close)
         case .loading, .ready:
             editor
         }
     }
 
+    /// Opened from the Mac viewer: once the canvas is laid out in the window (its first layouts
+    /// are at a provisional size, elsewhere), the photo has been drawn where the viewer had it;
+    /// it then moves to its own place as the sidebar slides in.
+    private func settleHandoff(canvas: CGRect) {
+        guard model.isAtHandoff, !isSettlingHandoff, let page = model.handoffFrame, canvas.intersects(page) else { return }
+        isSettlingHandoff = true
+        Task { @MainActor in
+            withAnimation(.smooth) {
+                model.isAtHandoff = false
+                showsControls = true
+            }
+        }
+    }
+
+    /// Closes the editor. Opened from the Mac viewer, the photo first goes back to where the
+    /// viewer shows it, so the viewer takes over without a jump.
+    private func close() {
+        guard model.handoffFrame != nil, !model.isAtHandoff else { return onClose() }
+        withAnimation(.smooth) {
+            model.isAtHandoff = true
+            showsControls = false
+        } completion: { onClose() }
+    }
+
     private func done() {
         model.commit()
-        onClose()
+        close()
     }
 
     /// Save as Copy is possible once there is an edit to save and the drive can be written to.
@@ -96,7 +168,7 @@ private struct PhotoEditorView: View {
             defer { isSavingCopy = false }
             do {
                 try await library.saveEditedCopy(of: item, recipe: recipe)
-                onClose()
+                close()
             } catch {
                 saveCopyError = error.localizedDescription
             }
@@ -108,6 +180,7 @@ private struct PhotoEditorView: View {
             EditorScaffold(isRegular: isRegular, showsColumn: $showsControls,
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
             } panel: {
                 tools(axis: .horizontal)
             } column: {
@@ -150,7 +223,7 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, close: onClose, done: done) {
+                      showsControls: $showsControls, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else

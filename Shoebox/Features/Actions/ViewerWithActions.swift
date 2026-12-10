@@ -20,6 +20,9 @@ struct ViewerWithActions: View {
     #if os(iOS)
     @State private var sharing: SharedFile?
     #endif
+    #if os(macOS)
+    @State private var handoff = EditorHandoff()
+    #endif
 
     init(session: ViewerSession, currentID: Binding<MediaItem.ID>, onClose: @escaping () -> Void) {
         _currentID = currentID
@@ -32,7 +35,10 @@ struct ViewerWithActions: View {
             .onChange(of: library.revision) { dropVanishedItems() }
             #if DEBUG
             .task {
-                if EditorDebugLaunch.editsInViewer { editing = items.first { $0.id == currentID } }
+                guard EditorDebugLaunch.editsInViewer else { return }
+                // After a moment, as a click on Edit would, so the opening can be watched.
+                try? await Task.sleep(for: .seconds(EditorDebugLaunch.editInViewerDelay))
+                editing = items.first { $0.id == currentID }
             }
             #endif
             #if os(iOS)
@@ -49,14 +55,22 @@ struct ViewerWithActions: View {
     }
 
     /// The viewer, or on the Mac the editor in its place (Photos for Mac edits in the window).
+    /// Neither fades: the editor starts with the photo exactly where the viewer's page had it
+    /// (`EditorHandoff`) and moves it to its place as the sidebar slides in; only the bars change.
     @ViewBuilder
     private var content: some View {
         #if os(macOS)
-        if let item = editing {
-            EditorView(item: item) { editing = nil }
-        } else {
-            MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
+        Group {
+            if let item = editing {
+                EditorView(item: item, placeholder: Self.picture(of: item, in: library),
+                           handoffFrame: handoff.frames[item.id]) { editing = nil }
+                .transition(.identity)
+            } else {
+                MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
+                    .transition(.identity)
+            }
         }
+        .environment(\.editorHandoff, handoff)
         #else
         MediaViewerView(items: items, currentID: $currentID, actions: actions, onClose: onClose)
         #endif
@@ -95,6 +109,14 @@ struct ViewerWithActions: View {
         return ViewerActions(center: [editAsText])
         #endif
     }
+
+    #if os(macOS)
+    /// The largest decoded picture of `item` already in memory (edits applied), for the editor
+    /// to show while it decodes its own.
+    private static func picture(of item: MediaItem, in library: Library) -> CGImage? {
+        Metrics.Pixels.thumbnailTiers.reversed().lazy.compactMap { library.cachedThumbnail(for: item, maxPixelSize: $0) }.first
+    }
+    #endif
 
     /// Takes out items that are no longer in the library (deleted) or whose drive is gone.
     private func dropVanishedItems() {

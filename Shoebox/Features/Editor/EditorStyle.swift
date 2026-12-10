@@ -7,7 +7,8 @@ enum EditorStyle {
     /// Around the photo or video.
     static var background: Color {
         #if os(macOS)
-        Color(nsColor: .underPageBackgroundColor)
+        // As in Photos for Mac, which edits on black in its dark appearance.
+        Color.black
         #else
         Color(uiColor: .systemBackground)
         #endif

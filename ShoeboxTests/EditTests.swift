@@ -1096,6 +1096,29 @@ struct AdjustGroupModelTests {
         model.undo()
         #expect(model.recipe[.light] == 0.5)
     }
+    @Test func aGroupsRevertClearsOnlyThatGroupAsOneStep() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        model.recipe[.light] = 0.5
+        model.recipe[.exposure] = 0.2
+        model.recipe[.warmth] = 0.3
+        model.toggle(.light)
+        model.revert(.light)
+        #expect(!model.canToggle(.light))
+        #expect(model.recipe.disabledAdjustments.isEmpty)
+        #expect(model.recipe[.warmth] == 0.3)
+        model.undo()
+        #expect(model.recipe[.exposure] == 0.2 && model.isOff(.light))
+    }
+
+    @Test func theViewersPictureStandsInUntilTheEditorHasItsOwn() {
+        let picture = TestImage.quadrant()
+        let model = EditorModel(item: makeItem(), placeholder: picture, handoffFrame: CGRect(x: 1, y: 2, width: 3, height: 4))
+        #expect(model.displayed?.image === picture)
+        #expect(model.isAtHandoff)
+        #expect(!EditorModel(item: makeItem()).isAtHandoff)
+    }
 }
 
 /// The iPad column is as wide as its controls whatever the tab's name.

@@ -19,11 +19,24 @@ struct EditorCanvas: View {
                 // In Crop the box follows the recipe as it is dragged; the image stays put,
                 // fitted to the crop the drag began with, until the canvas settles.
                 let anchor = isCropping ? model.cropAnchor : nil
-                let layout = EditorCanvasLayout(
-                    imageSize: CGSize(width: displayed.image.width, height: displayed.image.height),
-                    crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, fitting: anchor,
-                    revealsWhole: anchor != nil,
-                    in: CGRect(origin: .zero, size: geometry.size), insets: isCropping ? cropInsets : insets)
+                let imageSize = CGSize(width: displayed.image.width, height: displayed.image.height)
+                let canvas = CGRect(origin: .zero, size: geometry.size)
+                // Opening from (or closing back to) the Mac viewer: the photo fitted in the
+                // viewer's page, exactly where the viewer draws it.
+                let handoff = model.isAtHandoff ? model.handoffFrame.map {
+                    $0.offsetBy(dx: -geometry.frame(in: .global).minX, dy: -geometry.frame(in: .global).minY)
+                } : nil
+                let layout = if let handoff {
+                    EditorCanvasLayout(imageSize: imageSize, crop: displayed.crop, in: handoff, insets: EdgeInsets())
+                } else {
+                    EditorCanvasLayout(
+                        imageSize: imageSize,
+                        crop: isCropping ? (model.recipe.crop ?? .full) : displayed.crop, fitting: anchor,
+                        revealsWhole: anchor != nil,
+                        in: canvas, insets: isCropping ? cropInsets : insets)
+                }
+                // The photo may reach past the canvas while it is at the viewer's place.
+                let clip = handoff.map { canvas.union($0) } ?? canvas
                 ZStack(alignment: .topLeading) {
                     Image(decorative: displayed.image, scale: 1)
                         .resizable()
@@ -42,7 +55,11 @@ struct EditorCanvas: View {
                                 area: layout.area, isActive: isCropping)
                 }
                 // While a handle is dragged the zoomed image reaches past the canvas.
-                .clipped()
+                .mask(alignment: .topLeading) {
+                    Rectangle()
+                        .frame(width: clip.width, height: clip.height)
+                        .offset(x: clip.minX, y: clip.minY)
+                }
             } else if model.state == .loading {
                 ProgressView()
                     .controlSize(.large)

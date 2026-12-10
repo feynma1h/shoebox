@@ -137,9 +137,23 @@ final class EditorModel {
     @ObservationIgnored private var thumbnailTask: Task<Void, Never>?
     @ObservationIgnored private var thumbnailSource: CGImage?
 
-    init(item: MediaItem, store: EditStore = .shared) {
+    /// The picture already on screen when the editor opened (the viewer's, edits applied),
+    /// shown until the editor's own render is ready so the photo doesn't blink or jump.
+    @ObservationIgnored let placeholder: CGImage?
+
+    /// Opened from the Mac viewer: where the viewer's page was, in window coordinates. The
+    /// canvas draws the photo fitted there first (`isAtHandoff`), exactly where the viewer had
+    /// it, then moves it to its place in the editor; closing moves it back.
+    @ObservationIgnored let handoffFrame: CGRect?
+    /// The photo is drawn at `handoffFrame` (opening, until the canvas first shows; closing).
+    var isAtHandoff: Bool
+
+    init(item: MediaItem, store: EditStore = .shared, placeholder: CGImage? = nil, handoffFrame: CGRect? = nil) {
         self.item = item
         self.store = store
+        self.placeholder = placeholder
+        self.handoffFrame = handoffFrame
+        self.isAtHandoff = handoffFrame != nil
         let saved = store.recipe(for: item)
         self.initialRecipe = saved ?? EditRecipe()
         self.hadSavedEdit = saved != nil
@@ -431,6 +445,8 @@ final class EditorModel {
     /// the photo is held, otherwise the rendered canvas.
     var displayed: (image: CGImage, crop: EditCropRect)? {
         if !showsOriginal, let preview { return (preview, previewCrop) }
+        // The placeholder already shows the edit (and its crop); the original would not.
+        if !showsOriginal, let placeholder { return (placeholder, .full) }
         return original.map { ($0, .full) }
     }
 

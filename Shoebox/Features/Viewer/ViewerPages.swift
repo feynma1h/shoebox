@@ -6,10 +6,14 @@ struct ViewerPage: View {
     let item: MediaItem
 
     var body: some View {
-        switch item.kind {
-        case .photo: PhotoPageView(item: item)
-        case .video: VideoPageView(item: item)
+        Group {
+            switch item.kind {
+            case .photo: PhotoPageView(item: item)
+            case .video: VideoPageView(item: item)
+            }
         }
+        // Records where the page is, so the Mac editor takes the photo from exactly here.
+        .editorHandoff(id: item.id)
     }
 }
 

@@ -18,9 +18,9 @@ import AppKit
 /// - `SHOEBOX_DEBUG_EDIT_TRIM=<start>,<end>` trims a video (seconds); `SHOEBOX_DEBUG_EDIT_MUTE=1`
 ///   removes its sound; `SHOEBOX_DEBUG_EDIT_MODE=video` is its Video tab.
 /// - `SHOEBOX_DEBUG_APPEARANCE=dark|light` (macOS) shows the app in that appearance.
-/// - `SHOEBOX_DEBUG_EDIT_IN_VIEWER=1` with `SHOEBOX_DEBUG_OPEN=<fragment>`: the viewer opens its
-///   editor on that item as its Edit button does (on the Mac, in the viewer's window), instead
-///   of `SHOEBOX_DEBUG_EDIT`'s separate presentation.
+/// - `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>` with `SHOEBOX_DEBUG_OPEN=<fragment>`: that long after
+///   the viewer shows, it opens its editor on that item as its Edit button does (on the Mac, in
+///   the viewer's window), instead of `SHOEBOX_DEBUG_EDIT`'s separate presentation.
 /// - `SHOEBOX_DEBUG_EDIT_GROUPS=all|<group>,<group>` (macOS, e.g. `blackAndWhite,vignette`) opens
 ///   those Adjust groups and their Options (the others closed).
 ///
@@ -35,6 +35,10 @@ enum EditorDebugLaunch {
 
     /// The viewer opens its editor as soon as it shows (see `SHOEBOX_DEBUG_EDIT_IN_VIEWER`).
     static var editsInViewer: Bool { environment["SHOEBOX_DEBUG_EDIT_IN_VIEWER"] != nil }
+
+    /// How long the viewer shows before its editor opens: `SHOEBOX_DEBUG_EDIT_IN_VIEWER=<seconds>`
+    /// (1 when not a number).
+    static var editInViewerDelay: Double { environment["SHOEBOX_DEBUG_EDIT_IN_VIEWER"].flatMap(Double.init) ?? 1 }
 
     /// The Adjust groups the Mac sidebar opens (see `SHOEBOX_DEBUG_EDIT_GROUPS`); nil for its own choice.
     static var openGroups: Set<EditAdjustment.Group>? {
