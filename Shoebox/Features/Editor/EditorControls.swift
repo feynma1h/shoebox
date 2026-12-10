@@ -140,6 +140,8 @@ struct AdjustToolDial: View {
     @State private var scrolledID: String?
 
     private var tool: EditorTool { model.selectedTool }
+    /// From the dial's frame to the ruler (the ruler's ticks end 32 pt below its top).
+    static let rulerSpacing: CGFloat = 63.5 - 32 - (ToolButton.size + 4) / 2
 
     var body: some View {
         VStack(spacing: 10) {
@@ -176,6 +178,8 @@ struct AdjustToolDial: View {
             EditorRuler(value: Binding(get: { model.value(of: tool) }, set: { model.setValue($0, for: tool) }),
                         range: tool.range, pointsPerUnit: 160, tickStep: 0.05,
                         onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
+                // Photos: the buttons' centre 63.5 pt above the bottom of the ruler's ticks.
+                .padding(.top, AdjustToolDial.rulerSpacing - 10)
                 .opacity(rulerIsDimmed ? 0.35 : 1)
                 .disabled(rulerIsDimmed)
         }
@@ -269,6 +273,9 @@ struct FilterStrip: View {
     static var height: CGFloat { tile + 2 * overhang }
     /// Photos: 34.5 pt from the bottom of the name to the top of the tiles.
     static let nameSpacing: CGFloat = 34.5 - overhang
+    /// Photos: 37.3 pt from the bottom of the tiles to the bottom of the ruler's ticks, which
+    /// end 32 pt below the ruler's top; the ruler's top reaches into the tiles' overhang.
+    static let rulerSpacing: CGFloat = 37.3 - 32 - overhang
 
     var body: some View {
         VStack(spacing: 10) {
@@ -318,6 +325,7 @@ struct FilterStrip: View {
 
             EditorRuler(value: $model.recipe.filterIntensity, range: 0...1, pointsPerUnit: 240, tickStep: 0.05, neutral: 1,
                         onEditingChanged: { $0 ? model.beginChange() : model.endChange() })
+                .padding(.top, Self.rulerSpacing - 10)
                 .opacity(model.recipe.filter == .original ? 0 : 1)
                 .disabled(model.recipe.filter == .original)
         }
