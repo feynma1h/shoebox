@@ -125,6 +125,7 @@ nonisolated final class MediaIndex {
         }
 
         var replaced: [MediaItem] = []                      // same date, other fields changed
+        var replacedOld: [MediaItem] = []                   // what each of `replaced` was
         var moved: [(old: MediaItem, new: MediaItem)] = []  // date changed
         var added: [MediaItem] = []
         var deleted: [MediaItem] = []
@@ -135,7 +136,10 @@ nonisolated final class MediaIndex {
             case (let old?, nil):
                 deleted.append(old)
             case (let old?, let new?) where old != new:
-                if old.date == new.date { replaced.append(new) } else { moved.append((old, new)) }
+                if old.date == new.date {
+                    replaced.append(new)
+                    replacedOld.append(old)
+                } else { moved.append((old, new)) }
             default:
                 break
             }
@@ -183,12 +187,15 @@ nonisolated final class MediaIndex {
             bucket.tree = nil
         } else if var tree = bucket.tree, let sorted = bucket.sorted {
             bucket.tree = nil
-            for item in replaced { tree.replace(item) }
             tree.insert(added)
-            var unseated = Set<String>()
+            var unseated = Set<FolderTree.Unseated>()
             var valid = true
             for change in moved where valid {
-                valid = tree.move(from: change.old, to: change.new, unseated: &unseated)
+                valid = tree.update(from: change.old, to: change.new, unseated: &unseated)
+            }
+            for (old, new) in zip(replacedOld, replaced) where valid {
+                // Same date, so the timeline holds; a cover may still change (modification date).
+                valid = tree.update(from: old, to: new, unseated: &unseated)
             }
             // Each unseated cover costs a (usually short) backwards walk over
             // the timeline; beyond a handful, building the tree afresh is cheaper.
@@ -252,7 +259,7 @@ nonisolated final class MediaIndex {
         return result
     }
 
-    func subfolders(of id: UUID, path: String) -> [FolderNode] {
+    func subfolders(of id: UUID, path: String, covers rule: FolderCoverRule = FolderCoverRule()) -> [FolderNode] {
         guard isVisible(id) else { return [] }
         if buckets[id]?.tree == nil {
             // Built in a separate statement: `sortedItems` mutates `buckets`
@@ -261,7 +268,7 @@ nonisolated final class MediaIndex {
             buckets[id]?.tree = tree
         }
         // Mutating access: the tree memoises the node list of each folder asked for.
-        return buckets[id]?.tree?.children(of: Self.normalized(path)) ?? []
+        return buckets[id]?.tree?.children(of: Self.normalized(path), covers: rule) ?? []
     }
 
     private func sortedItems(of id: UUID) -> [MediaItem] {
@@ -344,13 +351,94 @@ nonisolated final class MediaIndex {
     }
 }
 
+/// Which item stands for a folder on its tile: the one its page shows first.
+nonisolated struct FolderCoverRule: Hashable, Sendable {
+    /// The order folder pages open in.
+    var sort: MediaSort = .newestFirst
+    /// Whether a folder's page shows the items of its subfolders too. When it does not,
+    /// the cover is the first of the folder's own items (or, in a folder holding only
+    /// subfolders, the first of everything below it).
+    var includesSubfolders = true
+}
+
+/// The first item of a set of items in each order, kept as items come and go.
+nonisolated struct FolderCovers: Hashable, Sendable {
+    private var oldest: MediaItem?
+    private var newest: MediaItem?
+    private var modified: MediaItem?
+    private var named: MediaItem?
+
+    subscript(sort: MediaSort) -> MediaItem? {
+        get {
+            switch sort {
+            case .oldestFirst: oldest
+            case .newestFirst: newest
+            case .recentlyModified: modified
+            case .name: named
+            }
+        }
+        set {
+            switch sort {
+            case .oldestFirst: oldest = newValue
+            case .newestFirst: newest = newValue
+            case .recentlyModified: modified = newValue
+            case .name: named = newValue
+            }
+        }
+    }
+
+    var isEmpty: Bool { newest == nil }
+
+    /// Takes `item` wherever it comes first.
+    mutating func offer(_ item: MediaItem) {
+        for sort in MediaSort.allCases where self[sort].map({ sort.precedes(item, $0) }) ?? true {
+            self[sort] = item
+        }
+    }
+
+    mutating func merge(_ other: FolderCovers) {
+        for sort in MediaSort.allCases {
+            guard let candidate = other[sort] else { continue }
+            if self[sort].map({ sort.precedes(candidate, $0) }) ?? true { self[sort] = candidate }
+        }
+    }
+
+    /// An item changed from `old` to `new` (same id). Returns the orders whose first
+    /// item it was and may no longer be (look those up again), or nil if this set had
+    /// no items at all.
+    mutating func update(from old: MediaItem, to new: MediaItem) -> [MediaSort]? {
+        guard !isEmpty else { return nil }
+        var unseated: [MediaSort] = []
+        for sort in MediaSort.allCases {
+            guard let first = self[sort] else { continue }
+            if first.id == old.id {
+                // Moved further back in this order: something else may come first now.
+                if sort.precedes(old, new) { unseated.append(sort) }
+                self[sort] = new
+            } else if sort.precedes(new, first) {
+                self[sort] = new
+            }
+        }
+        return unseated
+    }
+}
+
 /// "Children of each folder" table for one source, maintained incrementally.
 nonisolated struct FolderTree: Sendable {
     private struct Tally {
         /// Media files in the folder and everything below it.
         var count = 0
-        /// The most recent of them.
-        var cover: MediaItem?
+        /// The first of them in each order.
+        var all = FolderCovers()
+        /// The first of the folder's own files (not its subfolders') in each order.
+        var direct = FolderCovers()
+    }
+
+    /// A cover to look up again: of a folder (its own files, or all below it) in one order.
+    struct Unseated: Hashable {
+        var path: String
+        var sort: MediaSort
+        var direct: Bool
     }
 
     private let sourceID: UUID
@@ -358,26 +446,27 @@ nonisolated struct FolderTree: Sendable {
     private var totals: [String: Tally] = [:]
     /// Parent path ("" = source root) → paths of its immediate child folders, in no particular order.
     private var childPaths: [String: [String]] = [:]
-    /// Parent path → finished nodes, sorted by name. Filled on demand and
+    /// Parent path → finished nodes per cover rule, sorted by name. Filled on demand and
     /// dropped per parent whenever one of its children changes.
-    private var nodes: [String: [FolderNode]] = [:]
+    private var nodes: [String: [FolderCoverRule: [FolderNode]]] = [:]
 
     init(sourceID: UUID, items: [MediaItem]) {
         self.sourceID = sourceID
         insert(items)
     }
 
-    /// Immediate child folders of `parent`, sorted by name.
-    mutating func children(of parent: String) -> [FolderNode] {
-        if let cached = nodes[parent] { return cached }
+    /// Immediate child folders of `parent`, sorted by name, with the covers `rule` picks.
+    mutating func children(of parent: String, covers rule: FolderCoverRule = FolderCoverRule()) -> [FolderNode] {
+        if let cached = nodes[parent]?[rule] { return cached }
         guard let paths = childPaths[parent] else { return [] }
         let built = paths
             .map { path in
                 let tally = totals[path] ?? Tally()
-                return FolderNode(sourceID: sourceID, path: path, itemCount: tally.count, cover: tally.cover)
+                let cover = rule.includesSubfolders ? tally.all[rule.sort] : (tally.direct[rule.sort] ?? tally.all[rule.sort])
+                return FolderNode(sourceID: sourceID, path: path, itemCount: tally.count, cover: cover)
             }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        nodes[parent] = built
+        nodes[parent, default: [:]][rule] = built
         return built
     }
 
@@ -385,14 +474,12 @@ nonisolated struct FolderTree: Sendable {
     mutating func insert(_ items: [MediaItem]) {
         guard !items.isEmpty else { return }
         // Pass 1: one hash lookup per item, grouping by containing folder.
-        var direct: [String: Tally] = [:]
+        var direct: [String: (count: Int, covers: FolderCovers)] = [:]
         for item in items {
             let folder = MediaIndex.folderPath(of: item.relativePath)
             guard !folder.isEmpty else { continue }
-            var tally = direct[folder] ?? Tally()
-            tally.count += 1
-            if tally.cover.map({ MediaIndex.precedes($0, item) }) ?? true { tally.cover = item }
-            direct[folder] = tally
+            direct[folder, default: (0, FolderCovers())].count += 1
+            direct[folder]?.covers.offer(item)
         }
         // Pass 2: roll each folder's tally up into its ancestors. There are far
         // fewer folders than items, so this is where the per-level work belongs.
@@ -408,9 +495,8 @@ nonisolated struct FolderTree: Sendable {
                     childPaths[parent, default: []].append(path)
                 }
                 total.count += tally.count
-                if let candidate = tally.cover, total.cover.map({ MediaIndex.precedes($0, candidate) }) ?? true {
-                    total.cover = candidate
-                }
+                total.all.merge(tally.covers)
+                if path == folder { total.direct.merge(tally.covers) }
                 totals[path] = total
                 nodes[parent] = nil
                 path = parent
@@ -418,60 +504,72 @@ nonisolated struct FolderTree: Sendable {
         }
     }
 
-    /// `item` changed without moving in time (same id, same date): only a
-    /// cover showing the old value needs refreshing.
-    mutating func replace(_ item: MediaItem) {
-        var path = MediaIndex.folderPath(of: item.relativePath)
-        while !path.isEmpty {
-            let parent = MediaIndex.folderPath(of: path)
-            if totals[path]?.cover?.id == item.id {
-                totals[path]?.cover = item
-                nodes[parent] = nil
-            }
-            path = parent
-        }
-    }
-
     /// Above this many unseated covers per batch, callers rebuild the tree instead.
     static let unseatedLimit = 32
 
-    /// An item's date changed. A folder whose cover it was, and which it may
-    /// no longer be the most recent item of, is added to `unseated`: follow up
-    /// with `findCovers`. Returns false if the tree does not know the item's
-    /// folder at all (it is out of step and must be rebuilt).
-    mutating func move(from old: MediaItem, to new: MediaItem, unseated: inout Set<String>) -> Bool {
-        var path = MediaIndex.folderPath(of: new.relativePath)
+    /// An item changed (same id): its date, modification date or anything else. A cover
+    /// it was, and that it may no longer be, is added to `unseated`: follow up with
+    /// `findCovers`. Returns false if the tree does not know the item's folder at all
+    /// (it is out of step and must be rebuilt).
+    mutating func update(from old: MediaItem, to new: MediaItem, unseated: inout Set<Unseated>) -> Bool {
+        let folder = MediaIndex.folderPath(of: new.relativePath)
+        var path = folder
         while !path.isEmpty {
             let parent = MediaIndex.folderPath(of: path)
-            guard let cover = totals[path]?.cover else { return false }
-            if cover.id == old.id {
-                // Moved later: still the most recent. Moved earlier: maybe not.
-                if MediaIndex.precedes(new, old) { unseated.insert(path) }
-                totals[path]?.cover = new
-                nodes[parent] = nil
-            } else if MediaIndex.precedes(cover, new) {
-                totals[path]?.cover = new
-                nodes[parent] = nil
+            guard var tally = totals[path], let lost = tally.all.update(from: old, to: new) else { return false }
+            for sort in lost { unseated.insert(Unseated(path: path, sort: sort, direct: false)) }
+            if path == folder {
+                guard let lost = tally.direct.update(from: old, to: new) else { return false }
+                for sort in lost { unseated.insert(Unseated(path: path, sort: sort, direct: true)) }
             }
+            totals[path] = tally
+            nodes[parent] = nil
             path = parent
         }
         return true
     }
 
-    /// Looks up the most recent item of each folder in `folders` again.
-    /// `sorted` is the source's complete, date-ascending item list.
-    mutating func findCovers(of folders: Set<String>, in sorted: [MediaItem]) {
-        var pending = folders.map { (path: $0, prefix: $0 + "/") }
-        var index = sorted.count
-        // Newest first: the walk ends at the oldest of the covers looked for.
-        while !pending.isEmpty, index > 0 {
-            index -= 1
-            let item = sorted[index]
-            pending.removeAll { folder in
-                guard item.relativePath.utf8.starts(with: folder.prefix.utf8) else { return false }
-                totals[folder.path]?.cover = item
-                nodes[MediaIndex.folderPath(of: folder.path)] = nil
-                return true
+    /// Looks up the covers in `unseated` again. `sorted` is the source's complete,
+    /// date-ascending item list.
+    mutating func findCovers(of unseated: Set<Unseated>, in sorted: [MediaItem]) {
+        guard !unseated.isEmpty else { return }
+        typealias Pending = (cover: Unseated, prefix: String)
+        func contains(_ pending: Pending, _ item: MediaItem) -> Bool {
+            pending.cover.direct
+                ? MediaIndex.folderPath(of: item.relativePath) == pending.cover.path
+                : item.relativePath.utf8.starts(with: pending.prefix.utf8)
+        }
+        func set(_ cover: Unseated, _ item: MediaItem?) {
+            if cover.direct { totals[cover.path]?.direct[cover.sort] = item } else { totals[cover.path]?.all[cover.sort] = item }
+            nodes[MediaIndex.folderPath(of: cover.path)] = nil
+        }
+        let bySort = Dictionary(grouping: unseated, by: \.sort)
+        for (sort, covers) in bySort {
+            var pending: [Pending] = covers.map { ($0, $0.path + "/") }
+            switch sort {
+            case .newestFirst, .oldestFirst:
+                // `sorted` is in date order: walk it from the right end; the walk ends at
+                // the last of the covers looked for.
+                let indices: [Int] = sort == .newestFirst ? Array(sorted.indices.reversed()) : Array(sorted.indices)
+                for index in indices {
+                    if pending.isEmpty { break }
+                    let item = sorted[index]
+                    pending.removeAll { entry in
+                        guard contains(entry, item) else { return false }
+                        set(entry.cover, item)
+                        return true
+                    }
+                }
+                for entry in pending { set(entry.cover, nil) }
+            case .recentlyModified, .name:
+                // Rare (a cover's modification date changed): one pass over everything.
+                var best = [MediaItem?](repeating: nil, count: pending.count)
+                for item in sorted {
+                    for (k, entry) in pending.enumerated() where contains(entry, item) {
+                        if best[k].map({ sort.precedes(item, $0) }) ?? true { best[k] = item }
+                    }
+                }
+                for (k, entry) in pending.enumerated() { set(entry.cover, best[k]) }
             }
         }
     }

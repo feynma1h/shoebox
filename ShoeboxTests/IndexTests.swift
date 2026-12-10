@@ -285,6 +285,12 @@ struct IndexTests {
             for folder in ["", "f0", "f3", "f199", "f3/s3"] {
                 #expect(index.subfolders(of: id, path: folder) == fresh.subfolders(of: id, path: folder), "\(label): folders of '\(folder)'")
             }
+            for sort in MediaSort.allCases {
+                for nested in [true, false] {
+                    let rule = FolderCoverRule(sort: sort, includesSubfolders: nested)
+                    #expect(index.subfolders(of: id, path: "", covers: rule) == fresh.subfolders(of: id, path: "", covers: rule), "\(label): \(rule)")
+                }
+            }
             let recursive = LibraryScope.folder(sourceID: id, path: "f3", recursive: true)
             #expect(index.items(in: recursive) == fresh.items(in: recursive), "\(label): folder scope")
         }

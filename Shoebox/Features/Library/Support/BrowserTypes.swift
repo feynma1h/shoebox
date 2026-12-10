@@ -45,11 +45,11 @@ nonisolated enum BrowseTarget: Hashable, Sendable {
     }
 }
 
-/// Date grouping of the grid, ordered like the Photos segmented control.
+/// The views of the bottom pill, ordered like the Photos segmented control: Years and
+/// Months show a card per year or month, All the grid of every item.
 nonisolated enum GridGrouping: String, CaseIterable, Identifiable, Sendable {
     case years
     case months
-    case days
     case all
 
     var id: String { rawValue }
@@ -58,16 +58,15 @@ nonisolated enum GridGrouping: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .years: "Years"
         case .months: "Months"
-        case .days: "Days"
         case .all: "All"
         }
     }
 
-    var calendarComponent: Calendar.Component? {
+    /// The next finer view: what tapping one of this view's cards opens.
+    var finer: GridGrouping? {
         switch self {
-        case .years: .year
-        case .months: .month
-        case .days: .day
+        case .years: .months
+        case .months: .all
         case .all: nil
         }
     }
@@ -109,8 +108,23 @@ nonisolated enum ThumbnailTier {
 
 nonisolated enum StorageKeys {
     static let grouping = "grid.grouping"
+    /// The Library page's order (default Oldest First, opening on the newest items).
     static let sort = "grid.sort"
+    /// The order every folder page shares (default Newest First, opening at the top).
+    static let folderSort = "folders.sort"
     static let includeSubfolders = "folders.includeSubfolders"
+
+    static let defaultLibrarySort = MediaSort.oldestFirst
+    static let defaultFolderSort = MediaSort.newestFirst
+
+    /// Brings settings written by earlier builds up to date. Cheap; run before the
+    /// browser reads them.
+    static func migrate(_ defaults: UserDefaults = .standard) {
+        // The Days view is gone (as in Photos); its grid is All.
+        if defaults.string(forKey: grouping) == "days" {
+            defaults.set(GridGrouping.all.rawValue, forKey: grouping)
+        }
+    }
 }
 
 extension EnvironmentValues {
@@ -147,7 +161,8 @@ extension MediaSort {
         }
     }
 
-    /// Whether a page in this order opens at its end, on the newest items, like the Photos library.
+    /// Whether the Library page in this order opens at its end, on the newest items, like the
+    /// Photos library. Folder pages always open at the top.
     var endsAtNewest: Bool { self == .oldestFirst }
 }
 

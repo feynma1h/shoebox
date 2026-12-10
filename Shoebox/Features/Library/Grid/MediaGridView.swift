@@ -15,6 +15,12 @@ struct MediaGridView: View {
     /// The selection in grid order, kept by the page.
     let selectedItems: [MediaItem]
     let onOpenFolder: (FolderNode) -> Void
+    /// Item to open scrolled to (its row at the top), if any: the month card tapped.
+    var initialItem: Int? = nil
+    /// The items on screen changed (by scrolling or zooming): the first and last visible
+    /// item, and whether the grid rests at the end it opens at (the newest end of the
+    /// Library, the top of a folder).
+    var onVisibleItems: (VisibleItems) -> Void = { _ in }
 
     @Environment(AppState.self) private var appState
     @Environment(\.displayScale) private var displayScale
@@ -29,6 +35,8 @@ struct MediaGridView: View {
     /// The viewer session whose opening has been dealt with (iOS).
     @State private var followedSession: UUID?
     @State private var scrollPosition = ScrollPosition()
+    @State private var foldersHeight: CGFloat = 0
+    @State private var lastVisible: VisibleItems?
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -42,6 +50,7 @@ struct MediaGridView: View {
                 LazyVStack(alignment: .leading, spacing: GridMetrics.spacing, pinnedViews: [.sectionHeaders]) {
                     if !folders.isEmpty {
                         FolderTilesView(folders: folders, onOpen: onOpenFolder)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { foldersHeight = $0 }
                     }
                     ForEach(layout.blocks) { block in
                         Section {
@@ -78,7 +87,12 @@ struct MediaGridView: View {
                 )
             } action: { old, new in
                 tracker.record(old: old, new: new)
+                reportVisibleItems(new, columns: columns, side: side)
                 DebugHooks.trace("grid scroll offset=\(new.offset) content=\(new.contentHeight) container=\(new.containerHeight) viewerOpen=\(appState.isViewerOpen)")
+            }
+            .onAppear {
+                guard let initialItem, let section = snapshot.sectionIndex(containing: initialItem) else { return }
+                proxy.scrollTo(layout.row(forItem: initialItem, sectionIndex: section), anchor: .top)
             }
             .simultaneousGesture(pinchGesture)
             #if os(iOS)
@@ -122,6 +136,27 @@ struct MediaGridView: View {
         #else
         geometry.containerSize.height - geometry.contentInsets.top - geometry.contentInsets.bottom
         #endif
+    }
+
+    /// Works out which items are on screen from the offset alone (rows are all the same
+    /// height), and tells the page when that changes.
+    private func reportVisibleItems(_ metrics: ScrollTracker.Metrics, columns: Int, side: CGFloat) {
+        let count = snapshot.items.count
+        guard count > 0, metrics.contentHeight > 0 else { return }
+        let header = folders.isEmpty ? 0 : foldersHeight + GridMetrics.spacing
+        let pitch = side + GridMetrics.spacing
+        let firstRow = Int(max(0, metrics.offset - header) / pitch)
+        let lastRow = Int(max(0, metrics.offset + metrics.containerHeight - header - 1) / pitch)
+        let first = min(count - 1, firstRow * columns)
+        let last = min(count - 1, max(first, (lastRow + 1) * columns - 1))
+        // Within a few points of the end the page opens at.
+        let atRest = startsAtNewest
+            ? metrics.offset + metrics.containerHeight >= metrics.contentHeight - 8
+            : metrics.offset <= 8
+        let visible = VisibleItems(range: first...last, isAtRest: atRest)
+        guard visible != lastVisible else { return }
+        lastVisible = visible
+        onVisibleItems(visible)
     }
 
     // MARK: Opening and selecting
@@ -348,6 +383,12 @@ struct MediaGridView: View {
             proxy.scrollTo(layout.row(forItem: target, sectionIndex: section))
         }
     }
+}
+
+/// What part of the grid is on screen.
+nonisolated struct VisibleItems: Equatable, Sendable {
+    var range: ClosedRange<Int>
+    var isAtRest: Bool
 }
 
 enum GridMoveDirection {
