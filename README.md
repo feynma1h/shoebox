@@ -37,8 +37,9 @@ Shoebox remembers it and reconnects when the drive comes back.
   pinch on the trackpad to zoom.
 - Edit a photo or video (Adjust, Filters, Crop, and for videos trim and mute), non-destructively,
   with ✕ and ✓ as in Photos. Entering and leaving Crop is one continuous zoom; the crop box refits
-  after a drag. On a full-width iPad the tools stand in a slim column beside the picture, as wide
-  as the tools and the same width in every tab; narrower windows use the iPhone layout. On the Mac
+  after a drag. On a full-width iPad, as in Photos for iPad, Adjust, Filters and Crop are a glass
+  pill at the picture's left and the tools stand in a slim column at its right, as wide as the
+  tools and the same width in every tab; narrower windows use the iPhone layout. On the Mac
   the editor opens in the viewer's window, as in Photos for Mac: the picture on the left, a sidebar
   on the right with Adjust's groups (Light, Color, Black & White, White Balance, Definition, Noise
   Reduction, Sharpen, Vignette), each a row with Revert (once it changed), Auto where it makes
