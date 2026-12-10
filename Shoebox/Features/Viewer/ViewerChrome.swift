@@ -77,8 +77,18 @@ struct ViewerToolbar: ToolbarContent {
     var actionsOnTop = false
     let onClose: () -> Void
 
+    /// The back button leads the top bar. (`.navigation` would put it after the other
+    /// top-bar items on iPad.)
+    private static var backPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .navigation
+        #endif
+    }
+
     var body: some ToolbarContent {
-        ToolbarItem(placement: .navigation) {
+        ToolbarItem(placement: Self.backPlacement) {
             Button("Back", systemImage: "chevron.backward", action: onClose)
                 #if os(macOS)
                 .help("Back to the grid (Esc)")
@@ -283,6 +293,9 @@ struct ViewerFloatingControls: View {
                 .dismissFade(.filmstrip(fadesWithBars: Self.filmstripFadesWithBars), model.dismissal)
         }
         .padding(.vertical)
+        // They grow with the text size as far as the system's toolbars do, so at the
+        // accessibility sizes they do not cover the media.
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 }
 #endif
