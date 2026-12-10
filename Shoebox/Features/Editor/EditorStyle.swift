@@ -80,10 +80,18 @@ struct EditorResetPill: View {
     }
 }
 
-/// The editors' top bar, shared by the photo and video editors on every platform: Cancel,
-/// then the tab's tools (Undo / Redo, mute in the Video tab, rotate and flip in Crop); the
-/// mode picker in the middle (in the bottom bar on narrow screens); then the tab's trailing
-/// tool, •••, the controls' toggle in wide windows, and Done.
+/// The editors' top bar, shared by the photo and video editors.
+///
+/// iPhone and iPad: Cancel, then the tab's tools (Undo / Redo, mute in the Video tab, rotate and
+/// flip in Crop); the mode switch in the middle (in the bottom bar on narrow screens); then the
+/// tab's trailing tool, •••, the controls' toggle in wide windows, and Done.
+///
+/// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
+/// the leading end; at the trailing end one capsule holding •••, Info and the tab's tools (Rotate
+/// and Auto Enhance, mute in the Video tab), then Done on its own. There is no Cancel: Esc
+/// discards the edits (`EditorCancelShortcut`), and the controls always show (no toggle, as in
+/// Photos for Mac). Save as Copy is in ••• and the File menu (`EditorCommands`). Every item fits
+/// the window at its smallest, so none falls into the bar's overflow menu.
 struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View, More: View>: ToolbarContent {
     let isRegular: Bool
     let modes: [Mode]
@@ -92,8 +100,10 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let hasChanges: Bool
     let canFinish: Bool
     let isSaving: Bool
-    /// Whether the controls column shows beside the picture (wide windows only).
+    /// Whether the controls column shows beside the picture (iPad's wide windows).
     @Binding var showsControls: Bool
+    /// Whether the Mac's Info card shows over the picture.
+    @Binding var showsInfo: Bool
     /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
     /// button) until there is an edit to revert.
     var revertToOriginal: (() -> Void)? = nil
@@ -104,41 +114,55 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     @ViewBuilder let more: More
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: Self.cancel) {
-            EditorCancelButton(hasChanges: hasChanges, close: close)
+        #if os(macOS)
+        if let revertToOriginal {
+            ToolbarItem(placement: .navigation) {
+                EditorRevertButton(action: revertToOriginal)
+            }
+            // The button draws its own glass; the bar's behind it would add a second outline.
+            .sharedBackgroundVisibility(.hidden)
         }
-        .editorOwnGlassOnMac()
-        #if os(iOS)
-        // Cancel in a capsule of its own, the tools in the next.
-        ToolbarSpacer(.fixed, placement: Self.leading)
-        #endif
-        ToolbarItemGroup(placement: Self.leading) {
+        // The switch is the item itself, on the bar's glass (no hand-made capsule around it): the
+        // bar then sizes its segments as it does its own, and the selected one's pill fills its
+        // segment instead of hugging the title. Revert is an item of its own, so the bar moves
+        // the switch along as it comes and goes, and the two never overlap.
+        ToolbarItem(placement: .navigation) {
+            modeSwitch
+        }
+        ToolbarItemGroup(placement: .primaryAction) {
+            moreMenu
+            Button("Info", systemImage: showsInfo ? "info.circle.fill" : "info.circle") {
+                withAnimation { showsInfo.toggle() }
+            }
+            .keyboardShortcut("i", modifiers: .command)
+            .help("Info (⌘I)")
+            .accessibilityValue(showsInfo ? "Shown" : "Hidden")
             tools
         }
-        ToolbarItem(placement: Self.modePlacement(isRegular: isRegular)) {
-            // One item: the bar keeps a single item in the middle. Revert to Original and the
-            // switch each draw their own capsule, side by side.
-            HStack {
-                if let revertToOriginal {
-                    EditorRevertButton(action: revertToOriginal)
-                }
-                Picker("Mode", selection: $mode.animation(.snappy)) {
-                    ForEach(modes) { Text(title($0)).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .fixedSize()
-            }
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+        ToolbarItem(placement: .primaryAction) {
+            EditorDoneButton(hasChanges: hasChanges, action: done)
+                .disabled(!canFinish)
         }
-        // The segmented control and Revert draw their own capsules; the bar's glass behind them
-        // would add a second outline.
+        // Done draws its own glass, in a capsule of its own.
+        .sharedBackgroundVisibility(.hidden)
+        #else
+        ToolbarItem(placement: .topBarLeading) {
+            EditorCancelButton(hasChanges: hasChanges, close: close)
+        }
+        // Cancel in a capsule of its own, the tools in the next.
+        ToolbarSpacer(.fixed, placement: .topBarLeading)
+        ToolbarItemGroup(placement: .topBarLeading) {
+            tools
+        }
+        ToolbarItem(placement: isRegular ? .principal : .bottomBar) {
+            modeSwitch
+        }
+        // The segmented control draws its own capsule.
         .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
-            Menu {
-                more
-            } label: {
-                Label("More", systemImage: isSaving ? "hourglass" : Self.moreSymbol)
-            }
+            moreMenu
             if isRegular {
                 Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
                     withAnimation(.snappy) { showsControls.toggle() }
@@ -149,7 +173,30 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
-        .editorOwnGlassOnMac()
+        #endif
+    }
+
+    private var modeSwitch: some View {
+        Picker("Mode", selection: $mode.animation(.snappy)) {
+            ForEach(modes) { Text(title($0)).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        #if os(iOS)
+        .fixedSize()
+        #endif
+    }
+
+    private var moreMenu: some View {
+        Menu {
+            more
+        } label: {
+            Label("More", systemImage: isSaving ? "hourglass" : Self.moreSymbol)
+        }
+        #if os(macOS)
+        // A button like its neighbours in the capsule, as Photos for Mac's •••; with the
+        // indicator the bar draws the menu in a capsule of its own.
+        .menuIndicator(.hidden)
+        #endif
     }
 
     /// ••• as each platform's Photos draws it.
@@ -160,30 +207,30 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         "ellipsis"
         #endif
     }
+}
 
-    /// Cancel at the leading end on iPhone and iPad (before the tools); where the system puts it on the Mac.
-    private static var cancel: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarLeading
-        #else
-        .cancellationAction
-        #endif
-    }
+/// The Mac's Esc: closes the editor, first asking when there are changes to lose. (Photos for
+/// Mac has no Cancel button.)
+struct EditorCancelShortcut: View {
+    let hasChanges: Bool
+    let close: () -> Void
 
-    private static var leading: ToolbarItemPlacement {
-        #if os(iOS)
-        .topBarLeading
-        #else
-        .navigation
-        #endif
-    }
+    @State private var confirmingDiscard = false
 
-    private static func modePlacement(isRegular: Bool) -> ToolbarItemPlacement {
-        #if os(iOS)
-        isRegular ? .principal : .bottomBar
-        #else
-        .principal
-        #endif
+    var body: some View {
+        Button("Cancel") {
+            if hasChanges { confirmingDiscard = true } else { close() }
+        }
+        .keyboardShortcut(.cancelAction)
+        .opacity(0)
+        .frame(width: 0, height: 0)
+        .accessibilityHidden(true)
+        .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive, action: close)
+            Button("Keep Editing", role: .cancel) {}
+        } message: {
+            Text("Are you sure you want to discard your changes?")
+        }
     }
 }
 
@@ -222,7 +269,7 @@ struct EditorUndoShortcuts: View {
 }
 
 /// The Mac's tools in the toolbar, in every tab, as in Photos for Mac: Rotate and Auto
-/// Enhance (and Flip in Crop). Undo and Redo are ⌘Z and ⇧⌘Z.
+/// Enhance, after Info. Flip is in Crop's sidebar; Undo and Redo are ⌘Z and ⇧⌘Z.
 struct EditorMacTools: View {
     @Bindable var model: EditorModel
 
@@ -236,11 +283,6 @@ struct EditorMacTools: View {
             .toggleStyle(.button)
             .help("Auto Enhance")
             .disabled(model.state != .ready || model.isComputingAuto)
-        if model.mode == .crop {
-            Button("Flip", systemImage: "arrow.left.and.right.righttriangle.left.righttriangle.right") { model.flip() }
-                .help("Flip")
-                .disabled(model.state != .ready)
-        }
     }
 }
 
@@ -327,8 +369,8 @@ struct EditorAspectPickers: View {
     }
 }
 
-/// Cancel: closes the editor, first asking in a pop-up that grows out of the button (as
-/// Photos does) when there are changes to lose.
+/// iPhone and iPad's Cancel: closes the editor, first asking in a pop-up that grows out of the
+/// button (as Photos does) when there are changes to lose. (The Mac has `EditorCancelShortcut`.)
 struct EditorCancelButton: View {
     let hasChanges: Bool
     let close: () -> Void
@@ -339,13 +381,6 @@ struct EditorCancelButton: View {
         Button("Cancel", systemImage: "xmark", role: .cancel) {
             if hasChanges { confirmingDiscard = true } else { close() }
         }
-        #if os(macOS)
-        // A word, as large as Done beside it, in the regular style. (On iPhone and iPad the bar
-        // gives it a glass circle the size of Done's.)
-        .buttonStyle(.glass)
-        .controlSize(.large)
-        .labelStyle(.titleOnly)
-        #endif
         .keyboardShortcut(.cancelAction)
         .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .hidden) {
             Button("Discard Changes", role: .destructive, action: close)
@@ -522,18 +557,5 @@ nonisolated enum EditorStripTaper {
         let f = a - Double(i)
         func mix(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * f }
         return Place(distance: sign * mix(distances), scale: mix(scales), opacity: mix(opacities))
-    }
-}
-
-extension ToolbarContent {
-    /// On the Mac, for an item whose button draws its own glass (an explicit button style): the
-    /// bar's glass behind it would add a second outline. On iPhone and iPad the bar styles these
-    /// buttons itself.
-    func editorOwnGlassOnMac() -> some ToolbarContent {
-        #if os(macOS)
-        sharedBackgroundVisibility(.hidden)
-        #else
-        self
-        #endif
     }
 }

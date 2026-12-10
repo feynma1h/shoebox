@@ -1,6 +1,9 @@
 import SwiftUI
 
 struct SidebarView: View {
+    /// Whether the sidebar column shows; its toolbar items are only there while it does (a hidden
+    /// column's items would fall into the bar's overflow menu).
+    var isColumnShown = true
     @Environment(Library.self) private var library
     @Environment(AppState.self) private var appState
     #if os(macOS)
@@ -51,10 +54,17 @@ struct SidebarView: View {
                 Button("Settings", systemImage: "gear") { appState.isShowingSettings = true }
             }
             #endif
-            ToolbarItem(placement: .primaryAction) {
-                Button("Add Drive or Folder", systemImage: "plus") { appState.presentFolderPicker() }
-                    .help("Add a drive or folder to browse")
+            // The Mac has no + here: at the window's smallest the sidebar's part of the bar holds
+            // only its own toggle, and the + would fall into the bar's overflow menu. The list's
+            // own row and File ▸ Add Drive or Folder… (⌘O) do the same.
+            #if os(iOS)
+            if isColumnShown {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Add Drive or Folder", systemImage: "plus") { appState.presentFolderPicker() }
+                        .help("Add a drive or folder to browse")
+                }
             }
+            #endif
         }
     }
 }

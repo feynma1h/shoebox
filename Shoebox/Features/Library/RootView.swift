@@ -9,17 +9,40 @@ struct RootView: View {
     @State private var appState = AppState()
     @State private var compactColumn = NavigationSplitViewColumn.detail
     /// Whether the sidebar shows. The Mac editor hides it while editing, as Photos for Mac does,
-    /// and gives back whatever it was (see `librarySidebar`).
-    @State private var columnVisibility = NavigationSplitViewVisibility.automatic
+    /// and gives back whatever it was (see `librarySidebar`). On the Mac it starts shown, said
+    /// outright: the split view otherwise restores the collapse of a window closed while editing,
+    /// with SwiftUI still taking it for shown, and its toggle falls into the bar's overflow menu.
+    @State private var columnVisibility: NavigationSplitViewVisibility = {
+        #if os(macOS)
+        .all
+        #else
+        .automatic
+        #endif
+    }()
+    /// Whether the Mac editor is open (see `MacEditorIsOpen`).
+    @State private var isEditing = false
+    #if os(macOS)
+    @State private var systemAppearance = SystemAppearance()
+    #endif
     @Namespace private var thumbnailNamespace
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility, preferredCompactColumn: $compactColumn) {
-            SidebarView()
+            // Its toolbar items go with the column: left in the bar with the column hidden (by
+            // the reader or the editor), they would fall into the bar's overflow menu.
+            SidebarView(isColumnShown: columnVisibility != .detailOnly)
+                .toolbar(removing: isEditing ? .sidebarToggle : nil)
         } detail: {
             DetailView()
                 .environment(\.librarySidebar, $columnVisibility)
+                .onPreferenceChange(MacEditorIsOpen.self) { isEditing = $0 }
         }
+        #if os(macOS)
+        // The window's one appearance setting. Dark while editing (the editor draws its own black
+        // behind the picture); otherwise the system's, named outright rather than nil: SwiftUI's
+        // views stay dark when the window goes back to following the system by itself.
+        .preferredColorScheme(isEditing ? .dark : systemAppearance.colorScheme)
+        #endif
         .mediaActionsHost()
         .environment(\.requestWriteGrant, WriteGrantRequest(owner: appState) { [appState, library] id in
             appState.presentWriteGrantPicker(for: id, in: library)
@@ -236,3 +259,25 @@ extension EnvironmentValues {
     /// for a while (the Mac editor). nil outside a `RootView`.
     @Entry var librarySidebar: Binding<NavigationSplitViewVisibility>? = nil
 }
+
+#if os(macOS)
+import AppKit
+
+/// The app's light or dark appearance (the system's, or the debug override), followed as it changes.
+@MainActor @Observable
+private final class SystemAppearance {
+    private(set) var colorScheme: ColorScheme
+    @ObservationIgnored private var observation: NSKeyValueObservation?
+
+    init() {
+        colorScheme = Self.colorScheme(of: NSApp.effectiveAppearance)
+        observation = NSApp.observe(\.effectiveAppearance) { [weak self] app, _ in
+            MainActor.assumeIsolated { self?.colorScheme = Self.colorScheme(of: app.effectiveAppearance) }
+        }
+    }
+
+    private static func colorScheme(of appearance: NSAppearance) -> ColorScheme {
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? .dark : .light
+    }
+}
+#endif

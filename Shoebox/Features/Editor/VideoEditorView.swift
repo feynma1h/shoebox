@@ -4,7 +4,7 @@ import SwiftUI
 /// Crop, with the photo editor's tools working on the frame at the playhead and the
 /// player showing the edit live. Done stores the recipe (see `EditStore`); the viewer
 /// then plays the edited video. As in Photos, the Video tab has a mute button beside
-/// the cancel button, and the other tabs Undo / Redo.
+/// the cancel button (after Info on the Mac), and the other tabs Undo / Redo.
 struct VideoEditorView: View {
     let item: MediaItem
     let onClose: () -> Void
@@ -16,6 +16,8 @@ struct VideoEditorView: View {
     @State private var saveCopyError: String?
     /// The controls' column beside the frame (wide windows; the top bar hides it).
     @State private var showsControls = true
+    /// The Mac's Info card (`showInfo`), the viewer's own.
+    @State private var info = ViewerModel()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     private var isRegular: Bool { sizeClass == .regular }
@@ -46,7 +48,8 @@ struct VideoEditorView: View {
     /// Closes the editor, giving the library's sidebar back as it was.
     private func close() {
         #if os(macOS)
-        withAnimation(.smooth) { librarySidebar.restore() } completion: { onClose() }
+        librarySidebar.restore()
+        onClose()
         #else
         onClose()
         #endif
@@ -60,7 +63,7 @@ struct VideoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
-            .onAppear { withAnimation(.smooth) { librarySidebar.hide() } }
+            .onAppear { librarySidebar.hide() }
             .onDisappear {
                 model.teardown()
                 librarySidebar.restore()
@@ -97,6 +100,9 @@ struct VideoEditorView: View {
             EditorScaffold(isRegular: isRegular, showsColumn: $showsControls,
                            cropping: model.tab == .crop && !editor.isDraggingCrop) {
                 stage
+                    #if os(macOS)
+                    .editorInfoCard(item: item, model: info)
+                    #endif
             } panel: {
                 if model.tab == .video {
                     videoControls(keepsRulerRoom: true)
@@ -128,8 +134,12 @@ struct VideoEditorView: View {
             .editorHoldToShowOriginal(Binding(get: { editor.showsOriginal }, set: { editor.showsOriginal = $0 }))
             .background {
                 EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                #if os(macOS)
+                EditorCancelShortcut(hasChanges: model.hasChanges, close: close)
+                #endif
             }
             .toolbar { toolbar }
+            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.tab.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
@@ -295,7 +305,7 @@ struct VideoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
-                      isSaving: isSavingCopy, showsControls: $showsControls,
+                      isSaving: isSavingCopy, showsControls: $showsControls, showsInfo: $info.showInfo,
                       revertToOriginal: revertToOriginal, close: close, done: done) {
             // Mute in the Video tab, rotate and flip in Crop, Undo / Redo in the others (⌘Z works in every tab).
             // On the Mac, Rotate and Auto Enhance in every picture tab.

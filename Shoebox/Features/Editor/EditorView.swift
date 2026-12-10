@@ -4,7 +4,7 @@ import SwiftUI
 /// Crop, for videos also the trim. Done stores the recipe (see `EditStore`); the file on the
 /// drive is never touched. Present it full screen on iPhone and iPad; on the Mac it takes the
 /// viewer's place in the window, as Photos for Mac's editor does. `onClose` is called after
-/// Done, Cancel or (on iPhone and iPad) Revert.
+/// Done, Cancel (Esc on the Mac) or (on iPhone and iPad) Revert.
 struct EditorView: View {
     let item: MediaItem
     /// The picture on screen when the editor opens (see `EditorModel.placeholder`).
@@ -21,9 +21,8 @@ struct EditorView: View {
             }
         }
         #if os(macOS)
-        // Photos for Mac edits in its dark appearance, whatever the system's. Set on the window
-        // and given back when the editor goes (`preferredColorScheme` leaves the window dark).
-        .background(EditorDarkWindow())
+        // `RootView` makes the window dark and takes away its sidebar button.
+        .preference(key: MacEditorIsOpen.self, value: true)
         #endif
     }
 }
@@ -39,8 +38,14 @@ final class EditorHandoff {
 }
 
 /// The library's sidebar while the Mac editor is open: hidden, as Photos for Mac hides it,
-/// then given back as it was (one the reader had hidden stays hidden). Call `hide` and
-/// `restore` inside the editor's opening and closing animations.
+/// then given back as it was (one the reader had hidden stays hidden).
+///
+/// Both happen at once, never animated: in the frame the editor takes the viewer's place (when
+/// the window also turns dark), and in the frame the viewer takes it back. The split view runs
+/// its own animation for a column, on AppKit's timing, and collapsing it was the costliest work
+/// in the opening (about 130 ms in one frame, then the sidebar's list laid out again at every
+/// width); inside the photo's move it made the move stutter. The photo is placed in window
+/// coordinates, so it doesn't move when the column goes or comes back.
 struct EditorLibrarySidebar: DynamicProperty {
     @Environment(\.librarySidebar) private var sidebar
     @State private var before: NavigationSplitViewVisibility?
@@ -49,17 +54,32 @@ struct EditorLibrarySidebar: DynamicProperty {
         #if os(macOS)
         guard let sidebar, before == nil else { return }
         before = sidebar.wrappedValue
-        sidebar.wrappedValue = .detailOnly
+        withTransaction(Self.immediate) { sidebar.wrappedValue = .detailOnly }
         #endif
     }
 
     func restore() {
         #if os(macOS)
         guard let sidebar, let before else { return }
-        sidebar.wrappedValue = before
+        withTransaction(Self.immediate) { sidebar.wrappedValue = before }
         self.before = nil
         #endif
     }
+
+    /// No animation, whatever animation the caller is in.
+    private static var immediate: Transaction {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return transaction
+    }
+}
+
+/// True while the Mac editor is open in the window. `RootView` then gives the window Photos for
+/// Mac's dark appearance, whatever the system's, and takes away the window's sidebar button (it
+/// would bring back the library's sidebar the editor hides).
+struct MacEditorIsOpen: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 extension EnvironmentValues {
@@ -101,6 +121,11 @@ private struct PhotoEditorView: View {
     /// from the Mac viewer it slides in as the photo moves to its place.
     @State private var showsControls: Bool
     @State private var isSettlingHandoff = false
+    /// Opened from the Mac viewer, the full-size picture is decoded once the photo has moved to its
+    /// place, so the move has the main thread to itself.
+    @State private var isMoving: Bool
+    /// The Mac's Info card (`showInfo`), the viewer's own.
+    @State private var info = ViewerModel()
     private var librarySidebar = EditorLibrarySidebar()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -114,16 +139,15 @@ private struct PhotoEditorView: View {
         self.onClose = onClose
         _model = State(initialValue: EditorModel(item: item, placeholder: placeholder, handoffFrame: handoffFrame))
         _showsControls = State(initialValue: handoffFrame == nil)
+        _isMoving = State(initialValue: handoffFrame != nil)
     }
 
     var body: some View {
         content
-            .onAppear {
-                // Without the move from the viewer, the sidebar goes on its own.
-                if model.handoffFrame == nil { withAnimation(.smooth) { librarySidebar.hide() } }
-            }
+            .onAppear { librarySidebar.hide() }
             .onDisappear { librarySidebar.restore() }
-            .task {
+            .task(id: isMoving) {
+                guard !isMoving else { return }
                 await model.load(library: library, maxPixelSize: Metrics.Editor.Pixels.preview)
                 #if DEBUG
                 EditorDebugLaunch.configure(model)
@@ -161,7 +185,8 @@ private struct PhotoEditorView: View {
 
     /// Opened from the Mac viewer: once the canvas is laid out in the window (its first layouts
     /// are at a provisional size, elsewhere), the photo has been drawn where the viewer had it;
-    /// it then moves to its own place as the editor's sidebar slides in and the library's goes.
+    /// it then moves to its own place as the editor's sidebar slides in. (The library's sidebar
+    /// has already gone, in the editor's first frame; see `EditorLibrarySidebar`.)
     private func settleHandoff(canvas: CGRect) {
         guard model.isAtHandoff, !isSettlingHandoff, let page = model.handoffFrame, canvas.intersects(page) else { return }
         isSettlingHandoff = true
@@ -169,7 +194,8 @@ private struct PhotoEditorView: View {
             withAnimation(.smooth) {
                 model.isAtHandoff = false
                 showsControls = true
-                librarySidebar.hide()
+            } completion: {
+                isMoving = false
             }
         }
     }
@@ -185,8 +211,8 @@ private struct PhotoEditorView: View {
     }
 
     /// Closes the editor. Opened from the Mac viewer, the photo first goes back to where the
-    /// viewer shows it, and the library's sidebar comes back as it was, so the viewer takes over
-    /// without a jump.
+    /// viewer shows it; then the library's sidebar comes back as it was, in the frame the viewer
+    /// takes over, so nothing jumps.
     private func close() {
         #if os(macOS)
         let movesBack = model.handoffFrame != nil && !model.isAtHandoff
@@ -195,8 +221,10 @@ private struct PhotoEditorView: View {
                 model.isAtHandoff = true
                 showsControls = false
             }
+        } completion: {
             librarySidebar.restore()
-        } completion: { onClose() }
+            onClose()
+        }
         #else
         onClose()
         #endif
@@ -235,6 +263,9 @@ private struct PhotoEditorView: View {
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
+                    #if os(macOS)
+                    .editorInfoCard(item: item, model: info)
+                    #endif
             } panel: {
                 tools(axis: .horizontal)
             } column: {
@@ -250,8 +281,12 @@ private struct PhotoEditorView: View {
             .editorHoldToShowOriginal($model.showsOriginal)
             .background {
                 EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                #if os(macOS)
+                EditorCancelShortcut(hasChanges: model.hasChanges, close: close)
+                #endif
             }
             .toolbar { toolbar }
+            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.mode.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
@@ -277,7 +312,7 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, revertToOriginal: revertToOriginal, close: close, done: done) {
+                      showsControls: $showsControls, showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else
@@ -331,46 +366,53 @@ struct EditorNotEditable: View {
     }
 }
 
-#if os(macOS)
-import AppKit
-
-/// Makes its window dark while it is in it, and gives the window back its own appearance
-/// when it goes.
-private struct EditorDarkWindow: NSViewRepresentable {
-    final class Coordinator {
-        weak var window: NSWindow?
-        var previous: NSAppearance?
+extension View {
+    /// The Mac editor's Info: the viewer's Info card, in the top-trailing corner over the picture
+    /// (the picture stays where it is), shown by the toolbar's Info button.
+    func editorInfoCard(item: MediaItem, model: ViewerModel) -> some View {
+        modifier(EditorInfoCard(item: item, model: model))
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+private struct EditorInfoCard: ViewModifier {
+    let item: MediaItem
+    let model: ViewerModel
+    @ScaledMetric(relativeTo: .body) private var width = Metrics.Viewer.Scaled.infoCardWidth
 
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let coordinator = context.coordinator
-        guard coordinator.window == nil else { return }
-        // The view joins its window after this first update.
-        Task { @MainActor in
-            guard coordinator.window == nil, let window = view.window else { return }
-            coordinator.window = window
-            coordinator.previous = window.appearance
-            window.appearance = NSAppearance(named: .darkAqua)
-        }
-    }
-
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
-        guard let window = coordinator.window else { return }
-        // After the update that removes the editor. SwiftUI's views don't follow the window back
-        // to inheriting its appearance by themselves (they stay dark), so tell them it changed.
-        let previous = coordinator.previous
-        Task { @MainActor in
-            window.appearance = previous
-            func notify(_ view: NSView) {
-                view.viewDidChangeEffectiveAppearance()
-                view.subviews.forEach(notify)
+    func body(content: Content) -> some View {
+        content.overlay {
+            if model.showInfo {
+                GeometryReader { proxy in
+                    InfoPanelView(item: item, style: .card(maxHeight: proxy.size.height))
+                        .frame(width: min(width, proxy.size.width))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+                .environment(model)
+                .transition(.opacity)
             }
-            window.contentView.map(notify)
         }
     }
 }
-#endif
+
+/// The open editor's Save as Copy, for the menu bar; nil when there is nothing to save (no edit,
+/// a drive that can't be written to, a copy already being saved).
+struct EditorSaveCopyAction {
+    let perform: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var editorSaveCopy: EditorSaveCopyAction?
+}
+
+/// File ▸ Save as Copy (⇧⌘S), the editors' ••• item, so it can be reached from the keyboard.
+struct EditorCommands: Commands {
+    @FocusedValue(\.editorSaveCopy) private var saveCopy
+
+    var body: some Commands {
+        CommandGroup(after: .saveItem) {
+            Button("Save as Copy") { saveCopy?.perform() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(saveCopy == nil)
+        }
+    }
+}
