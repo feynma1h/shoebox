@@ -30,6 +30,9 @@ final class ViewerModel {
     /// The info panel is stacked under the media (iPhone portrait) rather than beside it.
     /// Set by the viewer's layout; the media then shares the screen with the panel.
     var infoIsInline = false
+    /// The info is a card floating over the media (iPad): the media stays where it is
+    /// while the card comes and goes.
+    var infoFloats = false
     /// How far the media is pulled by a swipe that reveals or hides the info panel (iOS).
     var infoDragOffset: CGFloat = 0
     private(set) var isZoomed = false
@@ -125,7 +128,9 @@ final class ViewerModel {
     var infoCoversChrome: Bool { showInfo && infoIsInline }
 
     func toggleChrome() {
-        guard !infoCoversChrome else { return }
+        // The floating card keeps the bars up too: in Photos a tap on the media with the
+        // card open changes nothing.
+        guard !infoCoversChrome, !(showInfo && infoFloats) else { return }
         chromeVisible.toggle()
     }
 

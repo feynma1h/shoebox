@@ -76,6 +76,8 @@ struct ViewerChrome: View {
     /// bands, the filmstrip and the video controls fade out in step with it; the button
     /// row stays.
     var infoProgress: CGFloat = 0
+    /// Info is a card over the media (iPad), drawn here with the other controls.
+    var showsInfoCard = false
     let onClose: () -> Void
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -142,6 +144,10 @@ struct ViewerChrome: View {
                     .allowsHitTesting(infoProgress < 0.5)
                     .accessibilityHidden(infoProgress >= 0.5)
 
+                if showsInfoCard, model.showInfo, let item = model.currentItem {
+                    infoCard(item, frame: layout.infoCardFrame)
+                }
+
                 if let buttonRowMaxY = layout.buttonRowMaxY {
                     ViewerToolbarRow(model: model, actions: actions)
                         .dismissFade(.bars, model.dismissal)
@@ -151,6 +157,17 @@ struct ViewerChrome: View {
                 }
             }
             .frame(width: size.width, height: size.height, alignment: .top)
+    }
+
+    /// Info as Photos shows it on iPad: a card in the top-trailing corner that fades in
+    /// growing slightly from the info button's side, and leaves the media alone.
+    private func infoCard(_ item: MediaItem, frame: CGRect) -> some View {
+        InfoPanelView(item: item, isFloating: true, maxHeight: frame.height)
+            .frame(width: frame.width)
+            .padding(.leading, frame.minX)
+            .padding(.top, frame.minY)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .topTrailing)))
     }
 
     /// Solid strips in the viewer's background colour behind the top row and the button

@@ -185,7 +185,8 @@ struct ViewerPager: UIViewControllerRepresentable {
         /// follow the finger 1:1 through `model.infoProgress`, and letting go settles on the
         /// side the drag was heading for. Info beside the media: the media follows the
         /// finger a little; letting go far or fast enough shows or hides the panel (the
-        /// info button mirrors it: both drive `model.showInfo`).
+        /// info button mirrors it: both drive `model.showInfo`). Info in the floating card
+        /// (iPad): the same, with the media left still.
         private func handleInfoPan(_ pan: UIPanGestureRecognizer, revealing: Bool) {
             guard !model.infoIsInline else {
                 handleStackedInfoPan(pan)
@@ -195,7 +196,10 @@ struct ViewerPager: UIViewControllerRepresentable {
             switch pan.state {
             case .began, .changed:
                 if pan.state == .began { setPagingEnabled(false) }
-                model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
+                // Under the floating card (iPad) the media stays put, as in Photos.
+                if !model.infoFloats {
+                    model.infoDragOffset = ViewerMath.infoDragOffset(translationY: translation.y, revealing: revealing)
+                }
             case .ended, .cancelled, .failed:
                 setPagingEnabled(true)
                 let velocity = pan.velocity(in: pan.view)

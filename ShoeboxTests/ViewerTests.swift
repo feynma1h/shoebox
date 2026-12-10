@@ -571,6 +571,28 @@ struct ViewerModelTests {
         #expect(!model.setItems([], preferredID: items[7].id))
     }
 
+    @Test func infoStyleFollowsPhotosOnEachDevice() {
+        // iPad at regular width: a card over the media, portrait and landscape alike.
+        #expect(ViewerInfoStyle(isPad: true, regularWidth: true, compactHeight: false) == .floating)
+        // A narrow iPad window falls back to the iPhone layout.
+        #expect(ViewerInfoStyle(isPad: true, regularWidth: false, compactHeight: false) == .stacked)
+        // iPhone: under the media in portrait, beside it in landscape, Pro Max included.
+        #expect(ViewerInfoStyle(isPad: false, regularWidth: false, compactHeight: false) == .stacked)
+        #expect(ViewerInfoStyle(isPad: false, regularWidth: false, compactHeight: true) == .side)
+        #expect(ViewerInfoStyle(isPad: false, regularWidth: true, compactHeight: true) == .side)
+    }
+
+    @Test func floatingInfoKeepsTheChromeUp() {
+        let model = ViewerModel()
+        model.infoFloats = true
+        model.showInfo = true
+        model.toggleChrome()
+        #expect(model.chromeVisible)
+        model.showInfo = false
+        model.toggleChrome()
+        #expect(!model.chromeVisible)
+    }
+
     @Test func zoomingHidesChromeAndPagingResetsZoom() {
         let items = makeItems(3)
         let model = ViewerModel()
