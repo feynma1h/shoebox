@@ -4,7 +4,7 @@ import SwiftUI
 /// Crop, for videos also the trim. Done stores the recipe (see `EditStore`); the file on the
 /// drive is never touched. Present it full screen on iPhone and iPad; on the Mac it takes the
 /// viewer's place in the window, as Photos for Mac's editor does. `onClose` is called after
-/// Done, Cancel or (on iPhone and iPad) Revert.
+/// Done, Cancel (Esc on the Mac) or (on iPhone and iPad) Revert.
 struct EditorView: View {
     let item: MediaItem
     /// The picture on screen when the editor opens (see `EditorModel.placeholder`).
@@ -21,9 +21,8 @@ struct EditorView: View {
             }
         }
         #if os(macOS)
-        // Photos for Mac edits in its dark appearance, whatever the system's. Set on the window
-        // and given back when the editor goes (`preferredColorScheme` leaves the window dark).
-        .background(EditorDarkWindow())
+        // `RootView` makes the window dark and takes away its sidebar button.
+        .preference(key: MacEditorIsOpen.self, value: true)
         #endif
     }
 }
@@ -60,6 +59,14 @@ struct EditorLibrarySidebar: DynamicProperty {
         self.before = nil
         #endif
     }
+}
+
+/// True while the Mac editor is open in the window. `RootView` then gives the window Photos for
+/// Mac's dark appearance, whatever the system's, and takes away the window's sidebar button (it
+/// would bring back the library's sidebar the editor hides).
+struct MacEditorIsOpen: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 extension EnvironmentValues {
@@ -101,6 +108,11 @@ private struct PhotoEditorView: View {
     /// from the Mac viewer it slides in as the photo moves to its place.
     @State private var showsControls: Bool
     @State private var isSettlingHandoff = false
+    /// Opened from the Mac viewer, the full-size picture is decoded once the photo has moved to its
+    /// place, so the move has the main thread to itself.
+    @State private var isMoving: Bool
+    /// The Mac's Info card (`showInfo`), the viewer's own.
+    @State private var info = ViewerModel()
     private var librarySidebar = EditorLibrarySidebar()
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -114,6 +126,7 @@ private struct PhotoEditorView: View {
         self.onClose = onClose
         _model = State(initialValue: EditorModel(item: item, placeholder: placeholder, handoffFrame: handoffFrame))
         _showsControls = State(initialValue: handoffFrame == nil)
+        _isMoving = State(initialValue: handoffFrame != nil)
     }
 
     var body: some View {
@@ -123,7 +136,8 @@ private struct PhotoEditorView: View {
                 if model.handoffFrame == nil { withAnimation(.smooth) { librarySidebar.hide() } }
             }
             .onDisappear { librarySidebar.restore() }
-            .task {
+            .task(id: isMoving) {
+                guard !isMoving else { return }
                 await model.load(library: library, maxPixelSize: Metrics.Editor.Pixels.preview)
                 #if DEBUG
                 EditorDebugLaunch.configure(model)
@@ -170,6 +184,8 @@ private struct PhotoEditorView: View {
                 model.isAtHandoff = false
                 showsControls = true
                 librarySidebar.hide()
+            } completion: {
+                isMoving = false
             }
         }
     }
@@ -235,6 +251,9 @@ private struct PhotoEditorView: View {
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
+                    #if os(macOS)
+                    .editorInfoCard(item: item, model: info)
+                    #endif
             } panel: {
                 tools(axis: .horizontal)
             } column: {
@@ -250,6 +269,9 @@ private struct PhotoEditorView: View {
             .editorHoldToShowOriginal($model.showsOriginal)
             .background {
                 EditorUndoShortcuts(canUndo: model.canUndo, canRedo: model.canRedo, undo: model.undo, redo: model.redo)
+                #if os(macOS)
+                EditorCancelShortcut(hasChanges: model.hasChanges, close: close)
+                #endif
             }
             .toolbar { toolbar }
             .navigationTitle(model.mode.title)
@@ -277,7 +299,7 @@ private struct PhotoEditorView: View {
     private var toolbar: some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsControls: $showsControls, revertToOriginal: revertToOriginal, close: close, done: done) {
+                      showsControls: $showsControls, showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else
@@ -331,46 +353,30 @@ struct EditorNotEditable: View {
     }
 }
 
-#if os(macOS)
-import AppKit
-
-/// Makes its window dark while it is in it, and gives the window back its own appearance
-/// when it goes.
-private struct EditorDarkWindow: NSViewRepresentable {
-    final class Coordinator {
-        weak var window: NSWindow?
-        var previous: NSAppearance?
+extension View {
+    /// The Mac editor's Info: the viewer's Info card, in the top-trailing corner over the picture
+    /// (the picture stays where it is), shown by the toolbar's Info button.
+    func editorInfoCard(item: MediaItem, model: ViewerModel) -> some View {
+        modifier(EditorInfoCard(item: item, model: model))
     }
+}
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+private struct EditorInfoCard: ViewModifier {
+    let item: MediaItem
+    let model: ViewerModel
+    @ScaledMetric(relativeTo: .body) private var width = Metrics.Viewer.Scaled.infoCardWidth
 
-    func makeNSView(context: Context) -> NSView { NSView() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        let coordinator = context.coordinator
-        guard coordinator.window == nil else { return }
-        // The view joins its window after this first update.
-        Task { @MainActor in
-            guard coordinator.window == nil, let window = view.window else { return }
-            coordinator.window = window
-            coordinator.previous = window.appearance
-            window.appearance = NSAppearance(named: .darkAqua)
-        }
-    }
-
-    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
-        guard let window = coordinator.window else { return }
-        // After the update that removes the editor. SwiftUI's views don't follow the window back
-        // to inheriting its appearance by themselves (they stay dark), so tell them it changed.
-        let previous = coordinator.previous
-        Task { @MainActor in
-            window.appearance = previous
-            func notify(_ view: NSView) {
-                view.viewDidChangeEffectiveAppearance()
-                view.subviews.forEach(notify)
+    func body(content: Content) -> some View {
+        content.overlay {
+            if model.showInfo {
+                GeometryReader { proxy in
+                    InfoPanelView(item: item, style: .card(maxHeight: proxy.size.height))
+                        .frame(width: min(width, proxy.size.width))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
+                .environment(model)
+                .transition(.opacity)
             }
-            window.contentView.map(notify)
         }
     }
 }
-#endif
