@@ -63,8 +63,16 @@ struct SettingsSheet: View {
                 .toolbarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
+                        // Regular, not prominent: settings apply as they change, so Done only
+                        // closes the sheet and confirms nothing.
                         Button("Done") { dismiss() }
+                            .buttonStyle(.glass)
+                            .controlSize(.large)
+                            // Its whole word; the bar would otherwise squeeze it.
+                            .fixedSize()
                     }
+                    // The button draws its own glass.
+                    .sharedBackgroundVisibility(.hidden)
                 }
         }
     }

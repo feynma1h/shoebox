@@ -107,6 +107,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItem(placement: Self.cancel) {
             EditorCancelButton(hasChanges: hasChanges, close: close)
         }
+        .editorOwnGlassOnMac()
         #if os(iOS)
         // Cancel in a capsule of its own, the tools in the next.
         ToolbarSpacer(.fixed, placement: Self.leading)
@@ -148,6 +149,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             EditorDoneButton(hasChanges: hasChanges, action: done)
                 .disabled(!canFinish)
         }
+        .editorOwnGlassOnMac()
     }
 
     /// ••• as each platform's Photos draws it.
@@ -337,6 +339,13 @@ struct EditorCancelButton: View {
         Button("Cancel", systemImage: "xmark", role: .cancel) {
             if hasChanges { confirmingDiscard = true } else { close() }
         }
+        #if os(macOS)
+        // A word, as large as Done beside it, in the regular style. (On iPhone and iPad the bar
+        // gives it a glass circle the size of Done's.)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .labelStyle(.titleOnly)
+        #endif
         .keyboardShortcut(.cancelAction)
         .confirmationDialog("Discard changes?", isPresented: $confirmingDiscard, titleVisibility: .hidden) {
             Button("Discard Changes", role: .destructive, action: close)
@@ -347,7 +356,9 @@ struct EditorCancelButton: View {
     }
 }
 
-/// Done: yellow while there are changes (as in Photos), plain otherwise.
+/// Done. On iPhone and iPad the bar's confirmation placement draws it as Photos' circle,
+/// yellow while there are changes. On the Mac, as Photos for Mac's: the word in a plain capsule
+/// at the large size, not a prominent or tinted one.
 struct EditorDoneButton: View {
     let hasChanges: Bool
     let action: () -> Void
@@ -355,10 +366,12 @@ struct EditorDoneButton: View {
     var body: some View {
         Button("Done", systemImage: "checkmark", role: .confirm, action: action)
             .keyboardShortcut(.defaultAction)
-            .tint(hasChanges ? .yellow : nil)
             #if os(macOS)
-            // A word, as Photos for Mac's Done button is.
+            .buttonStyle(.glass)
+            .controlSize(.large)
             .labelStyle(.titleOnly)
+            #else
+            .tint(hasChanges ? .yellow : nil)
             #endif
     }
 }
@@ -509,5 +522,18 @@ nonisolated enum EditorStripTaper {
         let f = a - Double(i)
         func mix(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * f }
         return Place(distance: sign * mix(distances), scale: mix(scales), opacity: mix(opacities))
+    }
+}
+
+extension ToolbarContent {
+    /// On the Mac, for an item whose button draws its own glass (an explicit button style): the
+    /// bar's glass behind it would add a second outline. On iPhone and iPad the bar styles these
+    /// buttons itself.
+    func editorOwnGlassOnMac() -> some ToolbarContent {
+        #if os(macOS)
+        sharedBackgroundVisibility(.hidden)
+        #else
+        self
+        #endif
     }
 }
