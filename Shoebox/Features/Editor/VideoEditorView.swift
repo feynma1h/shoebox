@@ -138,6 +138,7 @@ struct VideoEditorView: View {
                 #endif
             }
             .toolbar { toolbar }
+            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.tab.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)

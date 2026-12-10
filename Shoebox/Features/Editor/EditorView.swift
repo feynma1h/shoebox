@@ -274,6 +274,7 @@ private struct PhotoEditorView: View {
                 #endif
             }
             .toolbar { toolbar }
+            .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.mode.title)
             #if os(iOS)
             .toolbarTitleDisplayMode(.inline)
@@ -377,6 +378,29 @@ private struct EditorInfoCard: ViewModifier {
                 .environment(model)
                 .transition(.opacity)
             }
+        }
+    }
+}
+
+/// The open editor's Save as Copy, for the menu bar; nil when there is nothing to save (no edit,
+/// a drive that can't be written to, a copy already being saved).
+struct EditorSaveCopyAction {
+    let perform: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var editorSaveCopy: EditorSaveCopyAction?
+}
+
+/// File ▸ Save as Copy (⇧⌘S), the editors' ••• item, so it can be reached from the keyboard.
+struct EditorCommands: Commands {
+    @FocusedValue(\.editorSaveCopy) private var saveCopy
+
+    var body: some Commands {
+        CommandGroup(after: .saveItem) {
+            Button("Save as Copy") { saveCopy?.perform() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(saveCopy == nil)
         }
     }
 }

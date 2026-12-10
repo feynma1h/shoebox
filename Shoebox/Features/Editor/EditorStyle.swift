@@ -87,9 +87,10 @@ struct EditorResetPill: View {
 /// tab's trailing tool, •••, the controls' toggle in wide windows, and Done.
 ///
 /// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
-/// the leading end; at the trailing end one capsule holding Info and the tab's tools (Rotate and
-/// Auto Enhance, mute in the Video tab), •••, and Done on its own. There is no Cancel: Esc
-/// discards the edits (`EditorCancelShortcut`), and the controls always show. Every item fits
+/// the leading end; at the trailing end one capsule holding •••, Info and the tab's tools (Rotate
+/// and Auto Enhance, mute in the Video tab), then Done on its own. There is no Cancel: Esc
+/// discards the edits (`EditorCancelShortcut`), and the controls always show (no toggle, as in
+/// Photos for Mac). Save as Copy is in ••• and the File menu (`EditorCommands`). Every item fits
 /// the window at its smallest, so none falls into the bar's overflow menu.
 struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View, More: View>: ToolbarContent {
     let isRegular: Bool
@@ -129,6 +130,7 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             modeSwitch
         }
         ToolbarItemGroup(placement: .primaryAction) {
+            moreMenu
             Button("Info", systemImage: showsInfo ? "info.circle.fill" : "info.circle") {
                 withAnimation { showsInfo.toggle() }
             }
@@ -136,10 +138,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
             .help("Info (⌘I)")
             .accessibilityValue(showsInfo ? "Shown" : "Hidden")
             tools
-        }
-        ToolbarSpacer(.fixed, placement: .primaryAction)
-        ToolbarItem(placement: .primaryAction) {
-            moreMenu
         }
         ToolbarSpacer(.fixed, placement: .primaryAction)
         ToolbarItem(placement: .primaryAction) {
@@ -194,6 +192,11 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         } label: {
             Label("More", systemImage: isSaving ? "hourglass" : Self.moreSymbol)
         }
+        #if os(macOS)
+        // A button like its neighbours in the capsule, as Photos for Mac's •••; with the
+        // indicator the bar draws the menu in a capsule of its own.
+        .menuIndicator(.hidden)
+        #endif
     }
 
     /// ••• as each platform's Photos draws it.

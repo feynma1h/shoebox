@@ -212,12 +212,15 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   (`Slider(value:in:neutralValue:)`). The Mac toolbar (`EditorToolbar`), as Photos for Mac's: at
   the leading end Revert to Original (only once there is an edit; clears every edit in the editor,
   one Undo step; Done then removes the stored recipe), a glass button at the large size in an item
-  of its own, then the segmented mode switch; at the trailing end one capsule holding Info (the
-  viewer's Info card over the picture, ⌘I) and `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto
-  Enhance `wand.and.stars`; mute in a video's Video tab), ••• as `ellipsis.circle` (Save as Copy),
-  and Done on its own after a fixed spacer, a word in the regular glass style at the large size.
-  There is no Cancel button and no Flip (Crop's sidebar has it): Esc closes, asking first when
-  there are changes (`EditorCancelShortcut`). The mode switch is the toolbar item itself, on the
+  of its own, then the segmented mode switch; at the trailing end one capsule holding ••• as
+  `ellipsis.circle` (Save as Copy; no menu indicator, which would give it a capsule of its own),
+  Info (the viewer's Info card over the picture, ⌘I) and `EditorMacTools` (Rotate `rotate.left`
+  ⌘R, Auto Enhance `wand.and.stars`; mute in a video's Video tab), then Done on its own after a
+  fixed spacer, a word in the regular glass style at the large size. Save as Copy is also File ▸
+  Save as Copy (⇧⌘S, `EditorCommands`, through the `editorSaveCopy` focused value). There is no
+  Cancel button, no controls toggle (the sidebar always shows, as in Photos for Mac) and no Flip
+  (Crop's sidebar has it): Esc closes, asking first when there are changes
+  (`EditorCancelShortcut`). The mode switch is the toolbar item itself, on the
   bar's shared glass, with no `.fixedSize()`: the bar then draws the track and sizes the segments
   as it does its own (61×36 pt here), and the selected pill fills its segment. Inside an HStack or
   a `GlassEffectContainer` the same picker loses the bar's sizing (57×28, no track, the pill

@@ -15,6 +15,7 @@ struct ShoeboxApp: App {
         #endif
         .commands {
             ShoeboxCommands(library: library)
+            EditorCommands()
         }
 
         #if os(macOS)
