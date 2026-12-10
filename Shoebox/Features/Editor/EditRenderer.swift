@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// nonisolated: call it from a background queue or a `@concurrent` function,
 /// never from the main actor at full resolution.
 ///
-/// Order: auto-enhance → filter → light → colour → detail → vignette → geometry
+/// Order: auto-enhance → filter → light → colour → black & white → detail → vignette → geometry
 /// (quarter turns, flip, straighten, crop). Radii scale with the image so a
 /// thumbnail and the full-size picture look alike.
 nonisolated enum EditRenderer {
@@ -54,25 +54,80 @@ nonisolated enum EditRenderer {
         }
         image = applyLight(recipe, to: image, longSide: longSide)
         image = applyColorAdjustments(recipe, to: image)
+        image = applyBlackAndWhite(recipe, to: image, longSide: longSide)
         image = applyDetail(recipe, to: image, longSide: longSide)
 
         let vignette = recipe.effective(.vignette)
         if abs(vignette) > 0.001 {
+            // Radius and Softness move the defaults (0.42 of the diagonal, falloff 0.6) either way.
+            let radius = 0.42 + recipe.effective(.vignetteRadius) * 0.25
+            let falloff = min(max(0.6 + recipe.effective(.vignetteSoftness) * 0.38, 0.05), 1)
             let filter = CIFilter.vignetteEffect()
             filter.inputImage = image
             filter.center = CGPoint(x: extent.midX, y: extent.midY)
-            filter.radius = Float(hypot(extent.width, extent.height) * 0.42)
+            filter.radius = Float(hypot(extent.width, extent.height) * radius)
             filter.intensity = Float(vignette)
-            filter.falloff = 0.6
+            filter.falloff = Float(falloff)
             image = filter.outputImage ?? image
         }
         return image.cropped(to: extent)
     }
 
-    /// Exposure, Brilliance, Highlights, Shadows, Contrast, Brightness, Black Point.
+    /// Black & White: a mix of the channels (Neutrals weighs warm against cool colours), its
+    /// own contrast (Tone) and film grain, faded in by Intensity.
+    private static func applyBlackAndWhite(_ recipe: EditRecipe, to input: CIImage, longSide: CGFloat) -> CIImage {
+        let intensity = recipe.effective(.blackAndWhite)
+        guard intensity > 0.001 else { return input }
+        let neutrals = recipe.effective(.blackAndWhiteNeutrals)
+        // Rec. 709 luma, shifted towards red (positive) or blue (negative), still summing to 1.
+        let red = 0.2126 + neutrals * 0.25, blue = 0.0722 - neutrals * 0.06
+        let green = 1 - red - blue
+        let weights = CIVector(x: red, y: green, z: blue, w: 0)
+        let mix = CIFilter.colorMatrix()
+        mix.inputImage = input
+        mix.rVector = weights
+        mix.gVector = weights
+        mix.bVector = weights
+        mix.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+        var mono = mix.outputImage ?? input
+
+        let tone = recipe.effective(.blackAndWhiteTone)
+        if abs(tone) > 0.001 {
+            let curves = CIFilter.colorCurves()
+            curves.inputImage = mono
+            curves.curvesData = LightCurve(contrast: tone, brightness: 0, blackPoint: 0, highlightLift: 0).tableData()
+            curves.curvesDomain = CIVector(x: 0, y: 1)
+            curves.colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+            mono = curves.outputImage ?? mono
+        }
+
+        let grain = recipe.effective(.blackAndWhiteGrain)
+        if grain > 0.001, let noise = CIFilter.randomGenerator().outputImage {
+            // Grey noise around zero, its grains a fixed share of the picture so a thumbnail
+            // and the full-size photo look alike.
+            let size = max(1, longSide / 1500)
+            let amount = grain * 0.2
+            let grey = CIFilter.colorMatrix()
+            grey.inputImage = noise.transformed(by: CGAffineTransform(scaleX: size, y: size))
+            let channel = CIVector(x: amount, y: 0, z: 0, w: 0)
+            grey.rVector = channel
+            grey.gVector = channel
+            grey.bVector = channel
+            grey.aVector = CIVector(x: 0, y: 0, z: 0, w: 0)
+            grey.biasVector = CIVector(x: -amount / 2, y: -amount / 2, z: -amount / 2, w: 0)
+            let add = CIFilter.additionCompositing()
+            add.inputImage = grey.outputImage?.cropped(to: input.extent)
+            add.backgroundImage = mono
+            mono = add.outputImage ?? mono
+        }
+        return blend(input, mono.cropped(to: input.extent), amount: intensity)
+    }
+
+    /// Exposure, Brilliance, Highlights, Shadows, Contrast, Brightness, Black Point (and Light,
+    /// through `resolved(_:)`).
     private static func applyLight(_ recipe: EditRecipe, to input: CIImage, longSide: CGFloat) -> CIImage {
         var image = input
-        let exposure = recipe.effective(.exposure)
+        let exposure = recipe.resolved(.exposure)
         if abs(exposure) > 0.001 {
             let filter = CIFilter.exposureAdjust()
             filter.inputImage = image
@@ -82,8 +137,8 @@ nonisolated enum EditRenderer {
 
         // Brilliance (approximate): lift shadows, hold back highlights, flatten contrast a little.
         let brilliance = recipe.effective(.brilliance)
-        let highlights = recipe.effective(.highlights)
-        let shadowAmount = min(max(recipe.effective(.shadows) * 0.9 + brilliance * 0.35, -1), 1)
+        let highlights = recipe.resolved(.highlights)
+        let shadowAmount = min(max(recipe.resolved(.shadows) * 0.9 + brilliance * 0.35, -1), 1)
         var highlightAmount = 1.0
         if highlights < 0 { highlightAmount += highlights * 0.9 }
         if brilliance > 0 { highlightAmount -= brilliance * 0.3 }
@@ -99,7 +154,7 @@ nonisolated enum EditRenderer {
 
         let curve = LightCurve(
             contrast: recipe.effective(.contrast) - brilliance * 0.15,
-            brightness: recipe.effective(.brightness) + brilliance * 0.1,
+            brightness: recipe.resolved(.brightness) + brilliance * 0.1,
             blackPoint: recipe.effective(.blackPoint),
             highlightLift: max(highlights, 0)
         )
@@ -114,17 +169,17 @@ nonisolated enum EditRenderer {
         return image
     }
 
-    /// Saturation, Vibrance, Warmth, Tint.
+    /// Saturation, Vibrance (and Color, through `resolved(_:)`), Warmth, Tint.
     private static func applyColorAdjustments(_ recipe: EditRecipe, to input: CIImage) -> CIImage {
         var image = input
-        let saturation = recipe.effective(.saturation)
+        let saturation = recipe.resolved(.saturation)
         if abs(saturation) > 0.001 {
             let filter = CIFilter.colorControls()
             filter.inputImage = image
             filter.saturation = Float(1 + saturation)
             image = filter.outputImage ?? image
         }
-        let vibrance = recipe.effective(.vibrance)
+        let vibrance = recipe.resolved(.vibrance)
         if abs(vibrance) > 0.001 {
             let filter = CIFilter.vibrance()
             filter.inputImage = image
@@ -207,6 +262,71 @@ nonisolated enum EditRenderer {
             return AutoEnhancement.Step(filter: filter.name, parameters: parameters)
         }
         return AutoEnhancement(steps: steps)
+    }
+
+    /// Averages of a photo, for the Mac's Auto buttons of Light, Color and White Balance.
+    struct Statistics: Equatable {
+        /// Mean of each channel, gamma-encoded sRGB, 0…1.
+        var red: Double
+        var green: Double
+        var blue: Double
+        /// Mean Rec. 709 luma of the gamma-encoded values.
+        var luminance: Double
+        /// Mean HSV saturation.
+        var saturation: Double
+    }
+
+    /// Measures `image` from a small copy (the averages hardly change with size).
+    static func statistics(of image: CGImage) -> Statistics? {
+        let longSide = 64
+        let scale = min(1, Double(longSide) / Double(max(image.width, image.height)))
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = data.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                                          bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                          bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        var red = 0.0, green = 0.0, blue = 0.0, saturation = 0.0
+        for index in stride(from: 0, to: data.count, by: 4) {
+            let r = Double(data[index]) / 255, g = Double(data[index + 1]) / 255, b = Double(data[index + 2]) / 255
+            red += r
+            green += g
+            blue += b
+            let high = max(r, g, b), low = min(r, g, b)
+            saturation += high > 0 ? (high - low) / high : 0
+        }
+        let count = Double(width * height)
+        red /= count
+        green /= count
+        blue /= count
+        return Statistics(red: red, green: green, blue: blue,
+                          luminance: 0.2126 * red + 0.7152 * green + 0.0722 * blue, saturation: saturation / count)
+    }
+
+    /// What a group's Auto button sets, worked out from the photo's averages: Light brings the
+    /// mean brightness towards mid-grey, Color the mean saturation towards a lively one, and
+    /// White Balance makes the average colour grey (the "grey world" rule). Other groups have none.
+    static func autoValues(for group: EditAdjustment.Group, statistics: Statistics) -> [EditAdjustment: Double] {
+        func clamp(_ value: Double) -> Double { min(max(value, -1), 1) }
+        switch group {
+        case .light:
+            return [.light: clamp((0.5 - statistics.luminance) * 2.5)]
+        case .color:
+            return [.color: clamp((0.45 - statistics.saturation) * 2)]
+        case .whiteBalance:
+            let mean = max((statistics.red + statistics.green + statistics.blue) / 3, 0.01)
+            // Bluer than red → warm it up; greener than red and blue → towards magenta.
+            return [.warmth: clamp((statistics.blue - statistics.red) / mean * 1.5),
+                    .tint: clamp((statistics.green - (statistics.red + statistics.blue) / 2) / mean * 2)]
+        default:
+            return [:]
+        }
     }
 
     private static func applying(_ auto: AutoEnhancement, to input: CIImage) -> CIImage {

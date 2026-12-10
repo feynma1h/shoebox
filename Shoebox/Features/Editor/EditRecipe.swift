@@ -23,8 +23,33 @@ nonisolated enum EditAdjustment: String, Codable, CaseIterable, Sendable, Identi
     case definition
     case noiseReduction
     case vignette
+    // Added for the Mac's grouped Adjust sidebar. Stored like the others (absent at 0), so
+    // recipes saved before them decode and fingerprint exactly as before.
+    /// The Light group's summary slider: moves Exposure, Brightness, Shadows and Highlights together.
+    case light
+    /// The Color group's summary slider: moves Saturation and Vibrance together.
+    case color
+    /// Black & White: how far the picture turns to black and white (its summary slider).
+    case blackAndWhite
+    /// Black & White: which colours come out lighter (positive: warm ones, negative: cool ones).
+    case blackAndWhiteNeutrals
+    /// Black & White: the contrast of the black-and-white picture.
+    case blackAndWhiteTone
+    /// Black & White: film grain.
+    case blackAndWhiteGrain
+    /// Vignette: how far in it reaches (negative: tighter, positive: wider).
+    case vignetteRadius
+    /// Vignette: how gradually it fades in.
+    case vignetteSoftness
 
     var id: String { rawValue }
+
+    /// The sliders of the Adjust dial on iPhone and iPad, in Photos' order. The rest are
+    /// the Mac sidebar's (any recipe still renders them all).
+    static let dial: [EditAdjustment] = [
+        .exposure, .brilliance, .highlights, .shadows, .contrast, .brightness, .blackPoint,
+        .saturation, .vibrance, .warmth, .tint, .sharpness, .definition, .noiseReduction, .vignette,
+    ]
 
     var title: String {
         switch self {
@@ -43,6 +68,14 @@ nonisolated enum EditAdjustment: String, Codable, CaseIterable, Sendable, Identi
         case .definition: "Definition"
         case .noiseReduction: "Noise Reduction"
         case .vignette: "Vignette"
+        case .light: "Light"
+        case .color: "Color"
+        case .blackAndWhite: "Intensity"
+        case .blackAndWhiteNeutrals: "Neutrals"
+        case .blackAndWhiteTone: "Tone"
+        case .blackAndWhiteGrain: "Grain"
+        case .vignetteRadius: "Radius"
+        case .vignetteSoftness: "Softness"
         }
     }
 
@@ -63,34 +96,84 @@ nonisolated enum EditAdjustment: String, Codable, CaseIterable, Sendable, Identi
         case .definition: "triangle.fill"
         case .noiseReduction: "aqi.medium"
         case .vignette: "circle.dashed.inset.filled"
+        case .light: "sun.max"
+        case .color: "paintpalette"
+        case .blackAndWhite: "circle.righthalf.filled"
+        case .blackAndWhiteNeutrals: "circle.lefthalf.filled"
+        case .blackAndWhiteTone: "circle.lefthalf.filled.inverse"
+        case .blackAndWhiteGrain: "circle.dotted"
+        case .vignetteRadius: "circle.dashed"
+        case .vignetteSoftness: "circle.dotted.circle"
         }
     }
 
     /// Values are stored in these units; the UI shows them × 100, like Photos.
     var range: ClosedRange<Double> {
         switch self {
-        case .sharpness, .definition, .noiseReduction: 0...1
+        case .sharpness, .definition, .noiseReduction, .blackAndWhite, .blackAndWhiteGrain: 0...1
         default: -1...1
         }
     }
 
-    /// Sections of the Mac sidebar, after Photos for Mac.
+    /// The groups of the Mac's Adjust sidebar, in Photos for Mac's order: each has a summary
+    /// slider (or none), an Auto button where one makes sense, and its own sliders under Options.
     nonisolated enum Group: String, CaseIterable, Identifiable, Sendable {
-        case light = "Light"
-        case color = "Color"
-        case detail = "Detail"
-        case vignette = "Vignette"
+        case light
+        case color
+        case blackAndWhite
+        case whiteBalance
+        case definition
+        case noiseReduction
+        case sharpen
+        case vignette
 
         var id: String { rawValue }
 
-        var adjustments: [EditAdjustment] {
+        var title: String {
             switch self {
-            case .light: [.exposure, .brilliance, .highlights, .shadows, .contrast, .brightness, .blackPoint]
-            case .color: [.saturation, .vibrance, .warmth, .tint]
-            case .detail: [.sharpness, .definition, .noiseReduction]
-            case .vignette: [.vignette]
+            case .light: "Light"
+            case .color: "Color"
+            case .blackAndWhite: "Black & White"
+            case .whiteBalance: "White Balance"
+            case .definition: "Definition"
+            case .noiseReduction: "Noise Reduction"
+            case .sharpen: "Sharpen"
+            case .vignette: "Vignette"
             }
         }
+
+        /// The slider under the group's name; nil when the group shows its sliders directly.
+        var summary: EditAdjustment? {
+            switch self {
+            case .light: .light
+            case .color: .color
+            case .blackAndWhite: .blackAndWhite
+            case .whiteBalance: nil
+            case .definition: .definition
+            case .noiseReduction: .noiseReduction
+            case .sharpen: .sharpness
+            case .vignette: .vignette
+            }
+        }
+
+        /// The group's own sliders: under Options, or (without a summary) shown directly.
+        var options: [EditAdjustment] {
+            switch self {
+            case .light: [.brilliance, .exposure, .highlights, .shadows, .brightness, .contrast, .blackPoint]
+            case .color: [.saturation, .vibrance]
+            case .blackAndWhite: [.blackAndWhiteNeutrals, .blackAndWhiteTone, .blackAndWhiteGrain]
+            case .whiteBalance: [.warmth, .tint]
+            case .definition, .noiseReduction, .sharpen: []
+            case .vignette: [.vignetteRadius, .vignetteSoftness]
+            }
+        }
+
+        /// Every slider of the group.
+        var adjustments: [EditAdjustment] { (summary.map { [$0] } ?? []) + options }
+
+        /// The group has an Auto button: Light and Color from the photo's own tones and
+        /// colours, White Balance from its average colour.
+        var hasAuto: Bool { self == .light || self == .color || self == .whiteBalance }
     }
 }
 
@@ -311,6 +394,23 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         isEnabled(adjustment) ? self[adjustment] : 0
     }
 
+    /// The value the renderer uses: `effective(_:)` plus what the Light and Color summary
+    /// sliders add to the sliders they move, kept inside the slider's range.
+    func resolved(_ adjustment: EditAdjustment) -> Double {
+        let light = effective(.light), color = effective(.color)
+        let added: Double = switch adjustment {
+        case .exposure: light * 0.35
+        case .brightness: light * 0.25
+        // Brightening lifts the shadows; darkening holds back the highlights.
+        case .shadows: max(light, 0) * 0.3
+        case .highlights: min(light, 0) * 0.4
+        case .saturation: color * 0.5
+        case .vibrance: color * 0.5
+        default: 0
+        }
+        return min(max(effective(adjustment) + added, adjustment.range.lowerBound), adjustment.range.upperBound)
+    }
+
     /// Switches a set adjustment off (value kept) or back on. An adjustment at 0 has
     /// nothing to switch.
     mutating func toggleEnabled(_ adjustment: EditAdjustment) {
@@ -373,7 +473,11 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? Self.currentVersion
         auto = try c.decodeIfPresent(AutoEnhancement.self, forKey: .auto)
         autoIntensity = try c.decodeIfPresent(Double.self, forKey: .autoIntensity) ?? 1
-        adjustments = try c.decodeIfPresent([EditAdjustment: Double].self, forKey: .adjustments) ?? [:]
+        // By name, skipping names this version doesn't know (from a later one).
+        let values = (try? c.decodeIfPresent([String: Double].self, forKey: .adjustments)) ?? [:]
+        adjustments = Dictionary(uniqueKeysWithValues: values.compactMap { name, value in
+            EditAdjustment(rawValue: name).map { ($0, value) }
+        })
         filter = (try? c.decodeIfPresent(EditFilter.self, forKey: .filter)) ?? .original
         filterIntensity = try c.decodeIfPresent(Double.self, forKey: .filterIntensity) ?? 1
         quarterTurns = try c.decodeIfPresent(Int.self, forKey: .quarterTurns) ?? 0

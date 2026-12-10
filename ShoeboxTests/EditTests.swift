@@ -989,3 +989,111 @@ struct CropAspectOrderTests {
         #expect(decoded == .ratio5x4)
     }
 }
+
+// MARK: - Mac Adjust groups and the newer adjustments
+
+struct AdjustGroupTests {
+    @Test func everyAdjustmentIsInExactlyOneGroupAndTheDialKeepsPhotosSliders() {
+        let grouped = EditAdjustment.Group.allCases.flatMap(\.adjustments)
+        #expect(Set(grouped) == Set(EditAdjustment.allCases))
+        #expect(grouped.count == EditAdjustment.allCases.count)
+        // The iPhone and iPad dial shows Photos' sliders only, in their order.
+        #expect(EditorTool.all.count == EditAdjustment.dial.count + 1)
+        #expect(!EditAdjustment.dial.contains(.light) && !EditAdjustment.dial.contains(.blackAndWhite))
+    }
+
+    @Test func newFieldsAreOnlyWrittenWhenSetSoOldRecipesKeepTheirFingerprint() throws {
+        var recipe = EditRecipe()
+        recipe[.exposure] = 0.4
+        let before = recipe.digest
+        recipe[.blackAndWhite] = 0.8
+        recipe[.vignetteRadius] = -0.3
+        #expect(recipe.digest != before)
+        recipe[.blackAndWhite] = 0
+        recipe[.vignetteRadius] = 0
+        #expect(recipe.digest == before)
+
+        recipe[.light] = 0.5
+        recipe[.blackAndWhiteGrain] = 0.6
+        let decoded = try JSONDecoder().decode(EditRecipe.self, from: JSONEncoder().encode(recipe))
+        #expect(decoded == recipe)
+
+        // An adjustment from a later version is skipped; the rest of the recipe still loads.
+        let future = try JSONDecoder().decode(EditRecipe.self,
+                                              from: Data(#"{"adjustments":{"exposure":0.2,"curves":0.5}}"#.utf8))
+        #expect(future[.exposure] == 0.2)
+        #expect(future.adjustments.count == 1)
+    }
+
+    @Test func summarySlidersMoveTheirOptionsAndStayInRange() {
+        var recipe = EditRecipe()
+        recipe[.light] = 1
+        recipe[.color] = -1
+        #expect(recipe.resolved(.exposure) > 0)
+        #expect(recipe.resolved(.shadows) > 0)
+        #expect(recipe.resolved(.saturation) < 0 && recipe.resolved(.vibrance) < 0)
+        recipe[.exposure] = 1
+        #expect(recipe.resolved(.exposure) == 1)
+        // Switched off, the summary adds nothing.
+        recipe.toggleEnabled(.light)
+        #expect(recipe.resolved(.shadows) == 0)
+    }
+
+    @Test func blackAndWhiteTakesTheColourOutAndTheNewSlidersRender() throws {
+        let image = TestImage.quadrant()
+        var recipe = EditRecipe()
+        recipe[.blackAndWhite] = 1
+        let mono = try #require(EditRenderer.render(image, recipe: recipe))
+        let red = TestImage.color(mono, x: 0.25, y: 0.25)
+        #expect(abs(red.r - red.g) <= 2 && abs(red.g - red.b) <= 2)
+        // Neutrals at its top lightens the red quadrant.
+        recipe[.blackAndWhiteNeutrals] = 1
+        let warm = try #require(EditRenderer.render(image, recipe: recipe))
+        #expect(TestImage.color(warm, x: 0.25, y: 0.25).r > red.r + 10)
+
+        for adjustment: EditAdjustment in [.blackAndWhiteTone, .blackAndWhiteGrain, .vignetteRadius, .vignetteSoftness] {
+            var each = EditRecipe()
+            each[.blackAndWhite] = 1
+            each[.vignette] = 0.5
+            each[adjustment] = adjustment.range.upperBound
+            let output = try #require(EditRenderer.render(image, recipe: each), "\(adjustment)")
+            #expect(output.width == image.width && output.height == image.height)
+        }
+    }
+
+    @Test func autoButtonsMoveTowardsANeutralPicture() {
+        let dark = EditRenderer.Statistics(red: 0.2, green: 0.2, blue: 0.2, luminance: 0.2, saturation: 0.1)
+        #expect(EditRenderer.autoValues(for: .light, statistics: dark)[.light]! > 0)
+        #expect(EditRenderer.autoValues(for: .color, statistics: dark)[.color]! > 0)
+        let blue = EditRenderer.Statistics(red: 0.3, green: 0.4, blue: 0.6, luminance: 0.4, saturation: 0.5)
+        let balance = EditRenderer.autoValues(for: .whiteBalance, statistics: blue)
+        #expect(balance[.warmth]! > 0)
+        #expect(EditRenderer.autoValues(for: .vignette, statistics: blue).isEmpty)
+        let grey = EditRenderer.statistics(of: TestImage.gradient())
+        #expect(grey != nil)
+    }
+}
+
+@MainActor
+struct AdjustGroupModelTests {
+    @Test func aGroupSwitchesOffAndOnAsOneStepAndRevertClearsInPlace() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let model = EditorModel(item: makeItem(), store: EditStore(directory: fixture.storage.appending(path: "Edits")))
+        #expect(!model.canToggle(.light))
+        model.recipe[.exposure] = 0.3
+        model.recipe[.light] = 0.5
+        model.toggle(.light)
+        #expect(model.isOff(.light))
+        #expect(model.recipe.resolved(.exposure) == 0)
+        model.undo()
+        #expect(!model.isOff(.light))
+
+        #expect(model.hasEdits)
+        model.clearEdits()
+        #expect(model.recipe == EditRecipe())
+        #expect(!model.hasEdits)
+        model.undo()
+        #expect(model.recipe[.light] == 0.5)
+    }
+}

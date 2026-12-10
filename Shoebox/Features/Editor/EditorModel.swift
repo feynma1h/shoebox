@@ -3,12 +3,12 @@ import CoreImage
 import Foundation
 import Observation
 
-/// A tool of the Adjust dial: Auto, then every slider.
+/// A tool of the Adjust dial: Auto, then every slider of the dial.
 nonisolated enum EditorTool: Hashable, Identifiable, Sendable {
     case auto
     case adjustment(EditAdjustment)
 
-    static let all: [EditorTool] = [.auto] + EditAdjustment.allCases.map { .adjustment($0) }
+    static let all: [EditorTool] = [.auto] + EditAdjustment.dial.map { .adjustment($0) }
 
     var id: String {
         switch self {
@@ -128,6 +128,8 @@ final class EditorModel {
     private(set) var previewCrop = EditCropRect.full
     private(set) var filterThumbnails: [EditFilter: CGImage] = [:]
     private(set) var isComputingAuto = false
+    /// The Mac's Adjust groups whose Auto is being worked out.
+    private(set) var autoGroupsInProgress: Set<EditAdjustment.Group> = []
 
     @ObservationIgnored private var isRestoringHistory = false
     @ObservationIgnored private var renderTask: Task<Void, Never>?
@@ -257,6 +259,53 @@ final class EditorModel {
         }
     }
 
+    // MARK: Adjust groups (Mac)
+
+    /// The group's sliders that have a value (switched on or off).
+    private func setAdjustments(in group: EditAdjustment.Group) -> [EditAdjustment] {
+        group.adjustments.filter { recipe.adjustments[$0] != nil }
+    }
+
+    /// The group has something to switch off or on.
+    func canToggle(_ group: EditAdjustment.Group) -> Bool { !setAdjustments(in: group).isEmpty }
+
+    /// Every set slider of the group is switched off.
+    func isOff(_ group: EditAdjustment.Group) -> Bool {
+        let set = setAdjustments(in: group)
+        return !set.isEmpty && set.allSatisfy { !recipe.isEnabled($0) }
+    }
+
+    /// The group's checkmark, as in Photos for Mac: switches all its set sliders off (values
+    /// kept), or back on. One Undo step.
+    func toggle(_ group: EditAdjustment.Group) {
+        let switchOn = isOff(group)
+        change {
+            for adjustment in setAdjustments(in: group) {
+                if switchOn {
+                    recipe.disabledAdjustments.remove(adjustment)
+                } else {
+                    recipe.disabledAdjustments.insert(adjustment)
+                }
+            }
+        }
+    }
+
+    /// The group's Auto button: sets its sliders from the photo's own averages.
+    func applyAuto(_ group: EditAdjustment.Group) {
+        guard group.hasAuto, let original, !autoGroupsInProgress.contains(group) else { return }
+        autoGroupsInProgress.insert(group)
+        Task {
+            let values = await Self.computeAuto(group, original)
+            autoGroupsInProgress.remove(group)
+            change {
+                for (adjustment, value) in values {
+                    recipe[adjustment] = value
+                    recipe.disabledAdjustments.remove(adjustment)
+                }
+            }
+        }
+    }
+
     func selectFilter(_ filter: EditFilter) {
         change {
             if recipe.filter != filter { recipe.filterIntensity = 1 }
@@ -354,6 +403,15 @@ final class EditorModel {
         store.save(recipe, for: item)
     }
 
+    /// Every edit removed in the editor, as the Mac's Revert to Original does (one Undo step);
+    /// Done then forgets the stored recipe.
+    func clearEdits() {
+        change { recipe = EditRecipe() }
+    }
+
+    /// There is an edit to revert (saved or not).
+    var hasEdits: Bool { !recipe.isEmpty }
+
     /// Revert to Original: forgets the stored recipe.
     func revertToOriginal() {
         recipe = EditRecipe()
@@ -413,6 +471,12 @@ final class EditorModel {
     @concurrent
     private static func computeAuto(_ image: CGImage) async -> AutoEnhancement {
         EditRenderer.autoEnhancement(for: image)
+    }
+
+    @concurrent
+    private static func computeAuto(_ group: EditAdjustment.Group, _ image: CGImage) async -> [EditAdjustment: Double] {
+        guard let statistics = EditRenderer.statistics(of: image) else { return [:] }
+        return EditRenderer.autoValues(for: group, statistics: statistics)
     }
 
     @concurrent
