@@ -717,9 +717,10 @@ private struct MacAdjustGroupHeader: View {
                 Button { model.applyAuto(group) } label: {
                     Text("Auto")
                         .textCase(.uppercase)
-                        .font(.caption.weight(.semibold))
+                        .font(.caption2.weight(.semibold))
                         .padding(.horizontal, mark)
-                        .padding(.vertical, mark)
+                        // Half as much above and below, so the capsule sits lower than the line's text.
+                        .padding(.vertical, mark / 2)
                         .overlay(Capsule().strokeBorder(.secondary))
                 }
                 .buttonStyle(.plain)

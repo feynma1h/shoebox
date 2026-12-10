@@ -13,6 +13,8 @@ struct VideoEditorView: View {
     @State private var model: VideoEditorModel
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
+    /// Where the Mac's photo bar has its items (`EditorPhotoBar`).
+    @State private var photoBar = EditorPhotoBar()
     @State private var saveCopyError: String?
     /// The Mac's Info card (`showInfo`), the viewer's own.
     @State private var info = ViewerModel()
@@ -32,6 +34,8 @@ struct VideoEditorView: View {
     private var editor: EditorModel { model.editor }
     /// Hidden while editing on the Mac (see `EditorLibrarySidebar`).
     private var librarySidebar = EditorLibrarySidebar()
+    /// The Mac's panel beside the video (`EditorPanelSlot`), shown from the start.
+    @Environment(\.editorPanelSlot) private var panelSlot
 
     /// The Mac's Revert to Original, once there is an edit to revert.
     private var revertToOriginal: (() -> Void)? {
@@ -61,7 +65,12 @@ struct VideoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
-            .onAppear { librarySidebar.hide() }
+            .onAppear {
+                librarySidebar.hide()
+                #if os(macOS)
+                panelSlot?.isPresented = true
+                #endif
+            }
             .onDisappear {
                 model.teardown()
                 librarySidebar.restore()
@@ -95,7 +104,7 @@ struct VideoEditorView: View {
 
     private var layout: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular,
+            EditorScaffold(isRegular: isRegular, minPictureWidth: photoBar.minWidth,
                            cropping: model.tab == .crop && !editor.isDraggingCrop) {
                 stage
                     #if os(macOS)
@@ -108,20 +117,11 @@ struct VideoEditorView: View {
                     tools(axis: .horizontal)
                 }
             } column: {
-                #if os(macOS)
-                if model.tab == .video {
-                    MacVideoSidebar(model: model)
-                } else {
-                    MacEditorSidebar(model: editor)
-                        .disabled(editor.state != .ready)
-                }
-                #else
                 if model.tab == .video {
                     videoColumn
                 } else {
                     tools(axis: .vertical)
                 }
-                #endif
             } bottom: {
                 if model.tab == .video {
                     videoControls(keepsRulerRoom: false)
@@ -138,7 +138,7 @@ struct VideoEditorView: View {
                 EditorCancelShortcut(hasChanges: model.hasChanges, close: close)
                 #endif
             }
-            .toolbar { toolbar }
+            .toolbar { toolbar(.photo) }
             .focusedSceneValue(\.editorSaveCopy, canSaveCopy ? EditorSaveCopyAction(perform: saveCopy) : nil)
             .navigationTitle(model.tab.title)
             #if os(iOS)
@@ -148,6 +148,19 @@ struct VideoEditorView: View {
             .statusBarHidden(!isRegular)
             #endif
         }
+        #if os(macOS)
+        .editorPanel(refresh: isSavingCopy) {
+            Group {
+                if model.tab == .video {
+                    MacVideoSidebar(model: model)
+                } else {
+                    MacEditorSidebar(model: editor)
+                        .disabled(editor.state != .ready)
+                }
+            }
+            .toolbar { toolbar(.panel) }
+        }
+        #endif
     }
 
     /// The Video tab's column on iPad: only the tab's name and the trimmed length (the trim
@@ -302,11 +315,11 @@ struct VideoEditorView: View {
         }
     }
 
-    private var toolbar: some ToolbarContent {
+    private func toolbar(_ part: EditorToolbarPart) -> some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
                       isSaving: isSavingCopy, showsInfo: $info.showInfo,
-                      revertToOriginal: revertToOriginal, close: close, done: done) {
+                      revertToOriginal: revertToOriginal, part: part, photoBar: $photoBar, close: close, done: done) {
             // Mute in the Video tab, rotate and flip in Crop, Undo / Redo in the others (⌘Z works in every tab).
             // On the Mac, Rotate and Auto Enhance in every picture tab.
             switch model.tab {
