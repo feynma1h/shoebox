@@ -271,10 +271,14 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
 
     /// Counter-clockwise quarter turns, 0...3, applied first.
     var quarterTurns = 0
+    /// Quarter turns in a whole turn.
+    static let quarterTurnsPerTurn = 4
     /// Mirrored left to right after the rotation (so "flip" is always horizontal on screen).
     var isFlipped = false
     /// Degrees, positive = clockwise, -45...45. The image is scaled up to keep the frame filled.
     var straighten: Double = 0
+    /// How far straighten turns the picture either way (degrees).
+    static let straightenRange: ClosedRange<Double> = -45...45
     /// nil = the whole canvas.
     var crop: EditCropRect?
     /// Remembered so the Crop tool reopens with the same constraint.
@@ -327,7 +331,7 @@ nonisolated struct EditRecipe: Codable, Hashable, Sendable {
     }
 
     var hasGeometryChanges: Bool {
-        quarterTurns % 4 != 0 || isFlipped || abs(straighten) >= 0.01 || !(crop?.isFull ?? true)
+        quarterTurns % Self.quarterTurnsPerTurn != 0 || isFlipped || abs(straighten) >= 0.01 || !(crop?.isFull ?? true)
     }
 
     /// Nothing to apply: the photo looks exactly like its file.
