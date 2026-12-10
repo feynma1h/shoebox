@@ -48,7 +48,8 @@ struct VideoEditorView: View {
     /// Closes the editor, giving the library's sidebar back as it was.
     private func close() {
         #if os(macOS)
-        withAnimation(.smooth) { librarySidebar.restore() } completion: { onClose() }
+        librarySidebar.restore()
+        onClose()
         #else
         onClose()
         #endif
@@ -62,7 +63,7 @@ struct VideoEditorView: View {
                 EditorDebugLaunch.configure(model)
                 #endif
             }
-            .onAppear { withAnimation(.smooth) { librarySidebar.hide() } }
+            .onAppear { librarySidebar.hide() }
             .onDisappear {
                 model.teardown()
                 librarySidebar.restore()

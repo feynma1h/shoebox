@@ -177,12 +177,18 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   Mac's does. Nothing fades: each viewer page records its frame in the window (`editorHandoff(id:)`,
   the only editor code in the viewer, on `ViewerPage`), the editor first draws the viewer's cached
   picture (`EditorModel.placeholder`) fitted in that frame (`isAtHandoff`), exactly where the viewer
-  had it, and once its canvas is laid out moves it to its place as the sidebar slides in and the
-  library's sidebar goes (`EditorLibrarySidebar` sets `RootView`'s `librarySidebar` column
-  visibility to `.detailOnly`, in the same animation). `EditorHandoffBlend` works out both ends of
-  the move in every frame, so the photo stays put in the window while the canvas itself moves.
-  Closing runs the same move backwards and gives the sidebar back as it was before the viewer
-  returns. The full-size picture is decoded only once the move has ended. The editor reports
+  had it, and once its canvas is laid out moves it to its place as the editor's sidebar slides in.
+  `EditorHandoffBlend` works out both ends of the move in every frame, so the photo stays put in
+  the window while the canvas itself moves. The library's sidebar goes at once, not animated, in
+  the editor's first frame, with the switch to the dark appearance (`EditorLibrarySidebar` sets
+  `RootView`'s `librarySidebar` column visibility to `.detailOnly` with animations disabled);
+  closing runs the move backwards, then gives the sidebar back the same way in the frame the
+  viewer returns. The split view animates a column on AppKit's own timing, and the collapse was
+  the opening's costliest work (about 130 ms in one frame, then the sidebar's list laid out again
+  at every width), so inside the move it made the move stutter: with the base branch's animated
+  collapse, Instruments' Animation Hitches counted 21 hitches over an opening and closing (worst
+  200 ms, during the move); with the collapse out of the move, 14, the long ones at the two swaps
+  where nothing is moving. The full-size picture is decoded only once the move has ended. The editor reports
   that it is open (`MacEditorIsOpen` preference), and `RootView` is the window appearance's only
   owner: its `preferredColorScheme` is dark while editing and otherwise the system's own scheme,
   named outright (`SystemAppearance`; with nil, SwiftUI's views stayed dark). Nothing sets

@@ -38,8 +38,14 @@ final class EditorHandoff {
 }
 
 /// The library's sidebar while the Mac editor is open: hidden, as Photos for Mac hides it,
-/// then given back as it was (one the reader had hidden stays hidden). Call `hide` and
-/// `restore` inside the editor's opening and closing animations.
+/// then given back as it was (one the reader had hidden stays hidden).
+///
+/// Both happen at once, never animated: in the frame the editor takes the viewer's place (when
+/// the window also turns dark), and in the frame the viewer takes it back. The split view runs
+/// its own animation for a column, on AppKit's timing, and collapsing it was the costliest work
+/// in the opening (about 130 ms in one frame, then the sidebar's list laid out again at every
+/// width); inside the photo's move it made the move stutter. The photo is placed in window
+/// coordinates, so it doesn't move when the column goes or comes back.
 struct EditorLibrarySidebar: DynamicProperty {
     @Environment(\.librarySidebar) private var sidebar
     @State private var before: NavigationSplitViewVisibility?
@@ -48,16 +54,23 @@ struct EditorLibrarySidebar: DynamicProperty {
         #if os(macOS)
         guard let sidebar, before == nil else { return }
         before = sidebar.wrappedValue
-        sidebar.wrappedValue = .detailOnly
+        withTransaction(Self.immediate) { sidebar.wrappedValue = .detailOnly }
         #endif
     }
 
     func restore() {
         #if os(macOS)
         guard let sidebar, let before else { return }
-        sidebar.wrappedValue = before
+        withTransaction(Self.immediate) { sidebar.wrappedValue = before }
         self.before = nil
         #endif
+    }
+
+    /// No animation, whatever animation the caller is in.
+    private static var immediate: Transaction {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        return transaction
     }
 }
 
@@ -131,10 +144,7 @@ private struct PhotoEditorView: View {
 
     var body: some View {
         content
-            .onAppear {
-                // Without the move from the viewer, the sidebar goes on its own.
-                if model.handoffFrame == nil { withAnimation(.smooth) { librarySidebar.hide() } }
-            }
+            .onAppear { librarySidebar.hide() }
             .onDisappear { librarySidebar.restore() }
             .task(id: isMoving) {
                 guard !isMoving else { return }
@@ -175,7 +185,8 @@ private struct PhotoEditorView: View {
 
     /// Opened from the Mac viewer: once the canvas is laid out in the window (its first layouts
     /// are at a provisional size, elsewhere), the photo has been drawn where the viewer had it;
-    /// it then moves to its own place as the editor's sidebar slides in and the library's goes.
+    /// it then moves to its own place as the editor's sidebar slides in. (The library's sidebar
+    /// has already gone, in the editor's first frame; see `EditorLibrarySidebar`.)
     private func settleHandoff(canvas: CGRect) {
         guard model.isAtHandoff, !isSettlingHandoff, let page = model.handoffFrame, canvas.intersects(page) else { return }
         isSettlingHandoff = true
@@ -183,7 +194,6 @@ private struct PhotoEditorView: View {
             withAnimation(.smooth) {
                 model.isAtHandoff = false
                 showsControls = true
-                librarySidebar.hide()
             } completion: {
                 isMoving = false
             }
@@ -201,8 +211,8 @@ private struct PhotoEditorView: View {
     }
 
     /// Closes the editor. Opened from the Mac viewer, the photo first goes back to where the
-    /// viewer shows it, and the library's sidebar comes back as it was, so the viewer takes over
-    /// without a jump.
+    /// viewer shows it; then the library's sidebar comes back as it was, in the frame the viewer
+    /// takes over, so nothing jumps.
     private func close() {
         #if os(macOS)
         let movesBack = model.handoffFrame != nil && !model.isAtHandoff
@@ -211,8 +221,10 @@ private struct PhotoEditorView: View {
                 model.isAtHandoff = true
                 showsControls = false
             }
+        } completion: {
             librarySidebar.restore()
-        } completion: { onClose() }
+            onClose()
+        }
         #else
         onClose()
         #endif
