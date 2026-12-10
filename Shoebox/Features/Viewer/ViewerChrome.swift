@@ -448,11 +448,12 @@ struct ViewerKeyCommands: View {
 
 #if os(macOS)
 private extension View {
-    /// The Mac's main action in the bar (Edit): the system's prominent style, large.
+    /// The Mac's main action in the bar (Edit): the system's prominent style, at the extra-large
+    /// size, the bar's own height for its items, so it is as tall as Back and the Info / Share group.
     @ViewBuilder
     func viewerMainAction(_ isMain: Bool) -> some View {
         if isMain {
-            buttonStyle(.glassProminent).controlSize(.large)
+            buttonStyle(.glassProminent).controlSize(.extraLarge)
         } else {
             self
         }
