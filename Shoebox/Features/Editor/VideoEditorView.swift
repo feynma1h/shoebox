@@ -14,8 +14,6 @@ struct VideoEditorView: View {
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
     @State private var saveCopyError: String?
-    /// The controls' column beside the frame (wide windows; the top bar hides it).
-    @State private var showsControls = true
     /// The Mac's Info card (`showInfo`), the viewer's own.
     @State private var info = ViewerModel()
     #if os(iOS)
@@ -97,7 +95,7 @@ struct VideoEditorView: View {
 
     private var layout: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular, showsColumn: $showsControls,
+            EditorScaffold(isRegular: isRegular,
                            cropping: model.tab == .crop && !editor.isDraggingCrop) {
                 stage
                     #if os(macOS)
@@ -130,6 +128,8 @@ struct VideoEditorView: View {
                         .padding(.top)
                         .transition(.opacity)
                 }
+            } modes: {
+                EditorModePill(axis: .vertical, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, symbol: \.symbol, title: \.title)
             }
             .editorHoldToShowOriginal(Binding(get: { editor.showsOriginal }, set: { editor.showsOriginal = $0 }))
             .background {
@@ -303,9 +303,9 @@ struct VideoEditorView: View {
     }
 
     private var toolbar: some ToolbarContent {
-        EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title },
+        EditorToolbar(isRegular: isRegular, modes: VideoEditorModel.Tab.allCases, mode: $model.tab, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready && !isSavingCopy,
-                      isSaving: isSavingCopy, showsControls: $showsControls, showsInfo: $info.showInfo,
+                      isSaving: isSavingCopy, showsInfo: $info.showInfo,
                       revertToOriginal: revertToOriginal, close: close, done: done) {
             // Mute in the Video tab, rotate and flip in Crop, Undo / Redo in the others (⌘Z works in every tab).
             // On the Mac, Rotate and Auto Enhance in every picture tab.

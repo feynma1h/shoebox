@@ -64,8 +64,8 @@ struct EditorMetrics: DynamicProperty {
     static func ruler(tick: CGFloat) -> CGFloat { 2 * tick }
 }
 
-/// Photos' small yellow "RESET", shown once the crop, straighten, rotation or aspect has
-/// changed, just inside the top of the crop box.
+/// Photos' small yellow "RESET" in a rounded rectangle, shown once the crop, straighten,
+/// rotation or aspect has changed, at the top of the crop area.
 struct EditorResetPill: View {
     let action: () -> Void
 
@@ -73,7 +73,7 @@ struct EditorResetPill: View {
         Button("Reset", action: action)
             .textCase(.uppercase)
             .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
+            .buttonBorderShape(.roundedRectangle)
             .controlSize(.small)
             .tint(.yellow)
             .foregroundStyle(.black)
@@ -83,8 +83,10 @@ struct EditorResetPill: View {
 /// The editors' top bar, shared by the photo and video editors.
 ///
 /// iPhone and iPad: Cancel, then the tab's tools (Undo / Redo, mute in the Video tab, rotate and
-/// flip in Crop); the mode switch in the middle (in the bottom bar on narrow screens); then the
-/// tab's trailing tool, •••, the controls' toggle in wide windows, and Done.
+/// flip in Crop); the tab's name in the middle (wide windows), with `EditorModePill` in the
+/// bottom bar on narrow screens (wide windows have it beside the picture instead); then the
+/// tab's trailing tool, ••• and Done. The controls always show beside the picture in wide
+/// windows, as in Photos (no toggle).
 ///
 /// The Mac, as Photos for Mac: Revert to Original (once there is an edit) and the mode switch at
 /// the leading end; at the trailing end one capsule holding •••, Info and the tab's tools (Rotate
@@ -97,11 +99,11 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     let modes: [Mode]
     @Binding var mode: Mode
     let title: (Mode) -> String
+    /// Each mode's icon, for iPhone's `EditorModePill`.
+    let symbol: (Mode) -> String
     let hasChanges: Bool
     let canFinish: Bool
     let isSaving: Bool
-    /// Whether the controls column shows beside the picture (iPad's wide windows).
-    @Binding var showsControls: Bool
     /// Whether the Mac's Info card shows over the picture.
     @Binding var showsInfo: Bool
     /// The Mac's Revert to Original, in its own capsule just before the mode switch; nil (no
@@ -155,19 +157,18 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         ToolbarItemGroup(placement: .topBarLeading) {
             tools
         }
-        ToolbarItem(placement: isRegular ? .principal : .bottomBar) {
-            modeSwitch
+        // On narrow screens the mode switch is `EditorModePill` in the bottom bar, as Photos for
+        // iPhone's; in wide windows it stands beside the picture (see `EditorScaffold`).
+        if !isRegular {
+            ToolbarItem(placement: .bottomBar) {
+                EditorModePill(axis: .horizontal, modes: modes, mode: $mode, symbol: symbol, title: title)
+            }
+            // The pill draws its own glass.
+            .sharedBackgroundVisibility(.hidden)
         }
-        // The segmented control draws its own capsule.
-        .sharedBackgroundVisibility(.hidden)
         ToolbarItemGroup(placement: .primaryAction) {
             trailing
             moreMenu
-            if isRegular {
-                Button(showsControls ? "Hide Controls" : "Show Controls", systemImage: "sidebar.trailing") {
-                    withAnimation(.snappy) { showsControls.toggle() }
-                }
-            }
         }
         ToolbarItem(placement: .confirmationAction) {
             EditorDoneButton(hasChanges: hasChanges, action: done)
@@ -176,14 +177,12 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         #endif
     }
 
+    /// The Mac's mode switch, as Photos for Mac's (iPhone and iPad have `EditorModePill`).
     private var modeSwitch: some View {
         Picker("Mode", selection: $mode.animation(.snappy)) {
             ForEach(modes) { Text(title($0)).tag($0) }
         }
         .pickerStyle(.segmented)
-        #if os(iOS)
-        .fixedSize()
-        #endif
     }
 
     private var moreMenu: some View {

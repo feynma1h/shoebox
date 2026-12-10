@@ -250,16 +250,16 @@ struct CropOverlay: View {
             }
 
             #if os(iOS)
-            // Reset just inside the top of the box. (The Mac has it in the sidebar.)
+            // Reset at the top of the crop area, centred, as in Photos: the same place for every
+            // photo and crop (over a box that reaches the top). The Mac has it in the sidebar.
             if isActive, model.hasGeometryChanges, !model.isDraggingCrop {
                 Color.clear
-                    .frame(width: rect.width, height: rect.height)
+                    .frame(width: area.width, height: area.height)
                     .overlay(alignment: .top) {
                         EditorResetPill { withAnimation(.snappy) { model.resetGeometry() } }
                             .fixedSize()
-                            .padding(.top, mark)
                     }
-                    .offset(x: rect.minX, y: rect.minY)
+                    .offset(x: area.minX, y: area.minY)
                     .transition(.opacity)
             }
             #endif
