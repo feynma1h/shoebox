@@ -57,19 +57,6 @@ extension Metrics.Editor {
         static let cropSettleDelay: Duration = .seconds(1)
     }
 
-    #if os(macOS)
-    /// The Mac editor's window.
-    nonisolated enum Window {
-        /// The narrowest the window can be while the editor is open, as Photos for Mac raises its
-        /// window's minimum from 750 to 820 pt when its editor opens (checked on screen). Ours is
-        /// wider because Revert to Original sits beside the centred mode switch over the photo:
-        /// about 690 pt for that side of the toolbar, plus the panel's 270. No system value
-        /// covers both toolbar parts, and measuring them as the window grew sent AppKit round its
-        /// constraint passes for good.
-        static let minWidth: CGFloat = 980
-    }
-    #endif
-
     /// Starting values for `@ScaledMetric` in the custom-drawn controls (ruler, Adjust dial,
     /// filter strip, trim bar). Each grows with the reader's text size; everything else in
     /// those controls is worked out from these three.

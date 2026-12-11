@@ -103,7 +103,7 @@ struct VideoEditorView: View {
 
     private var layout: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular,
+            EditorScaffold(isRegular: isRegular, modeTitles: VideoEditorModel.Tab.allCases.map(\.title),
                            cropping: model.tab == .crop && !editor.isDraggingCrop) {
                 stage
                     #if os(macOS)

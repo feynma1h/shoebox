@@ -266,7 +266,7 @@ private struct PhotoEditorView: View {
 
     private var editor: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular,
+            EditorScaffold(isRegular: isRegular, modeTitles: EditorModel.Mode.allCases.map(\.title),
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
