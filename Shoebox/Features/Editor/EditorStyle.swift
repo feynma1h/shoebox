@@ -113,8 +113,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
     var revertToOriginal: (() -> Void)? = nil
     /// Which part of the Mac's window toolbar this is (iPhone and iPad have one bar).
     var part: EditorToolbarPart = .photo
-    /// Where the Mac's photo bar has its items, so the photo's side keeps room for them.
-    var photoBar: Binding<EditorPhotoBar>? = nil
     let close: () -> Void
     let done: () -> Void
     @ViewBuilder let tools: Tools
@@ -126,30 +124,20 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         switch part {
         case .photo:
             // Revert at the photo's leading edge, left of the mode switch; an item of its own, so
-            // the switch stays centred. Until there is an edit it is there but unseen, so its room
-            // is measured (`EditorPhotoBar`) and the bar doesn't change as it comes and goes.
-            ToolbarItem(placement: .navigation) {
-                EditorRevertButton(action: revertToOriginal ?? {})
-                    .opacity(revertToOriginal == nil ? 0 : 1)
-                    .disabled(revertToOriginal == nil)
-                    .accessibilityHidden(revertToOriginal == nil)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
-                        // From its place in the bar (in the overflow menu it has none).
-                        guard frame.minX > 0 else { return }
-                        Task { @MainActor in photoBar?.update { $0.see(revert: frame) } }
-                    }
+            // the switch stays centred as it comes and goes.
+            if let revertToOriginal {
+                ToolbarItem(placement: .navigation) {
+                    EditorRevertButton(action: revertToOriginal)
+                }
+                // The button draws its own glass; the bar's behind it would add a second outline.
+                .sharedBackgroundVisibility(.hidden)
             }
-            // The button draws its own glass; the bar's behind it would add a second outline.
-            .sharedBackgroundVisibility(.hidden)
             // The switch is the item itself, on the bar's glass (no hand-made capsule around it): the
             // bar then sizes its segments as it does its own, and the selected one's pill fills its
             // segment instead of hugging the title. The principal placement centres it over the
             // photo, in the photo's part of the bar.
             ToolbarItem(placement: .principal) {
                 modeSwitch
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                        Task { @MainActor in photoBar?.update { $0.see(modes: width) } }
-                    }
             }
         case .panel:
             ToolbarItemGroup {
@@ -228,40 +216,6 @@ struct EditorToolbar<Mode: Hashable & Identifiable, Tools: View, Trailing: View,
         #else
         "ellipsis"
         #endif
-    }
-}
-
-/// Where the Mac photo bar's items are, measured on screen: Revert at the leading edge (in the
-/// window) and the centred mode switch's width. Each keeps the most it has been seen to need (in
-/// the overflow menu the switch shrinks to a button), so the room it asks for only grows and the
-/// window's minimum that follows from it can't feed back into it.
-struct EditorPhotoBar: Equatable {
-    private(set) var revert: CGRect = .zero
-    private(set) var modes: CGFloat = 0
-
-    mutating func see(revert frame: CGRect) {
-        if frame.maxX > revert.maxX { revert = frame }
-    }
-
-    mutating func see(modes width: CGFloat) {
-        modes = max(modes, width)
-    }
-
-    /// The narrowest the photo's side can be with both in the bar: the switch centred, clear of
-    /// Revert by the system's spacing on each side. nil until both have been measured.
-    var minWidth: CGFloat? {
-        guard revert.width > 0, modes > 0 else { return nil }
-        let spacing = ViewSpacing().distance(to: ViewSpacing(), along: .horizontal)
-        return 2 * (revert.maxX + spacing) + modes
-    }
-}
-
-private extension Binding where Value == EditorPhotoBar {
-    /// Writes only a real change: a write redraws the toolbar, which measures its items again.
-    func update(_ change: (inout EditorPhotoBar) -> Void) {
-        var next = wrappedValue
-        change(&next)
-        if next != wrappedValue { wrappedValue = next }
     }
 }
 

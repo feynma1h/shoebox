@@ -116,8 +116,6 @@ private struct PhotoEditorView: View {
     @State private var model: EditorModel
     @State private var confirmingRevert = false
     @State private var isSavingCopy = false
-    /// Where the Mac's photo bar has its items (`EditorPhotoBar`).
-    @State private var photoBar = EditorPhotoBar()
     @State private var saveCopyError: String?
     /// The Mac's panel beside the picture (`EditorPanelSlot`). Opened from the Mac viewer it
     /// slides in as the photo moves to its place; otherwise it shows from the start (on iPad the
@@ -267,7 +265,7 @@ private struct PhotoEditorView: View {
 
     private var editor: some View {
         NavigationStack {
-            EditorScaffold(isRegular: isRegular, minPictureWidth: photoBar.minWidth,
+            EditorScaffold(isRegular: isRegular, modeTitles: EditorModel.Mode.allCases.map(\.title),
                            cropping: model.mode == .crop && !model.isDraggingCrop) {
                 EditorCanvas(model: model, insets: EditorLayout.insets, cropInsets: EditorLayout.cropInsets)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { settleHandoff(canvas: $0) }
@@ -325,7 +323,7 @@ private struct PhotoEditorView: View {
     private func toolbar(_ part: EditorToolbarPart) -> some ToolbarContent {
         EditorToolbar(isRegular: isRegular, modes: EditorModel.Mode.allCases, mode: $model.mode, title: { $0.title }, symbol: { $0.symbol },
                       hasChanges: model.hasChanges, canFinish: model.state == .ready, isSaving: isSavingCopy,
-                      showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, part: part, photoBar: $photoBar, close: close, done: done) {
+                      showsInfo: $info.showInfo, revertToOriginal: revertToOriginal, part: part, close: close, done: done) {
             #if os(macOS)
             EditorMacTools(model: model)
             #else
