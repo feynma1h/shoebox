@@ -228,6 +228,7 @@ private struct PhotoEditorView: View {
                 panelSlot?.isPresented = false
             }
         } completion: {
+            panelSlot?.editorWillClose()
             librarySidebar.restore()
             onClose()
         }
