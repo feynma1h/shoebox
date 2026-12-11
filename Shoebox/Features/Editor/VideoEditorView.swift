@@ -48,6 +48,7 @@ struct VideoEditorView: View {
     /// Closes the editor, giving the library's sidebar back as it was.
     private func close() {
         #if os(macOS)
+        panelSlot?.editorWillClose()
         librarySidebar.restore()
         onClose()
         #else

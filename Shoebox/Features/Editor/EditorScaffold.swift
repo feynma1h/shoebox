@@ -96,6 +96,24 @@ final class EditorPanelSlot {
     #if os(macOS)
     /// The window the host is in.
     @ObservationIgnored fileprivate weak var window: NSWindow?
+    /// The window's width before the editor widened it, to give back when it closes.
+    @ObservationIgnored fileprivate var widenedFrom: CGFloat?
+
+    /// Call just before the editor goes, in the frame the viewer takes its place: the window gets
+    /// back the width it had before the editor widened it (unless the reader has resized it since),
+    /// as Photos for Mac's does, so the viewer shows the photo exactly where the closing move put
+    /// it.
+    func editorWillClose() {
+        isWideEnough = false
+        defer { widenedFrom = nil }
+        guard let window, let content = window.contentView, let width = widenedFrom,
+              content.bounds.width == Metrics.Editor.Window.minWidth else { return }
+        // The editor's minimum is still the window's until SwiftUI lays out again.
+        window.contentMinSize.width = min(window.contentMinSize.width, width)
+        var frame = window.frame
+        frame.size.width -= content.bounds.width - width
+        window.setFrame(frame, display: true)
+    }
     #endif
 }
 
@@ -133,6 +151,7 @@ private struct EditorPanelHost: ViewModifier {
             if let window = slot.window, let content = window.contentView {
                 let shortfall = Metrics.Editor.Window.minWidth - content.bounds.width
                 if shortfall > 0 {
+                    slot.widenedFrom = content.bounds.width
                     var frame = window.frame
                     frame.size.width += shortfall
                     window.setFrame(frame, display: true)
