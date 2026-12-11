@@ -263,10 +263,13 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   window toolbar over it, as Photos for Mac's. AppKit gives an inspector that only when it belongs
   to the window's split view (one inside the detail column, where the editor is, stays under the
   window's single toolbar band), so `RootView` holds it (`editorPanelHost`) and the open editor
-  hands it its panel and the panel's toolbar items (`editorPanel`, through `EditorPanelSlot`). The
-  host draws the panel in a view whose only input is the slot: drawn again on every redraw of the
-  window's root, it built the panel's toolbar items afresh each time, the bar updated the root
-  again, and AppKit gave up after endless constraint passes. The panel's closure is called when the
+  hands it its panel and the panel's toolbar items (`editorPanel`, through `EditorPanelSlot`). Three
+  things keep AppKit from going round its constraint passes for good (each crashed it): the host
+  draws the panel in a view whose only input is the slot (drawn on every redraw of the window's
+  root, it built the toolbar items afresh, and the bar updated the root again); the inspector is
+  never empty (`Color.clear` before an editor hands it a panel); and Save as Copy's focused value
+  compares equal for the same photo (a closure that never did made the bar take its items again on
+  every pass). The panel's closure is called when the
   host draws, so what it reads from the models keeps it current; the editor's own state it reads
   (Save as Copy in progress) is passed as `refresh`, which hands the host a fresh panel. The
   editor sets `isPresented` in its own animation, so the panel slides in as the photo moves from
@@ -274,8 +277,7 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   The Mac toolbar (`EditorToolbar`, in two parts, `EditorToolbarPart`), as Photos for Mac's. Over
   the photo: Revert to Original at the leading edge (shown once there is an edit; clears every edit
   in the editor, one Undo step; Done then removes the stored recipe), a glass button in an item of
-  its own, and the segmented mode switch centred (the principal placement). Until there is an edit
-  Revert is there but unseen, so the switch never moves and Revert's room can be measured. Over the
+  its own, and the segmented mode switch centred (the principal placement). Over the
   panel: one capsule holding ••• as `ellipsis.circle` (Save as Copy; no menu indicator, which
   would give it a capsule of its own), Info (the viewer's Info card over the picture, ⌘I) and
   `EditorMacTools` (Rotate `rotate.left` ⌘R, Auto Enhance `wand.and.stars`; mute in a video's
@@ -294,13 +296,17 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   Done) hide the bar's glass behind them (`.sharedBackgroundVisibility(.hidden)`), or two
   outlines show.
   As in Photos for Mac, which grows its window when its editor opens (750 to 820 pt here) and keeps
-  that as the minimum while editing, the window can't be narrower than the photo's bar and the
-  panel need, and grows to that if it is (`EditorWindowMinimum`). The photo's side needs Revert's
-  trailing edge in the window plus the system spacing on each side of the centred switch
-  (`EditorPhotoBar`, measured from the real items, each keeping the most it has needed so the
-  minimum can't feed back into the measurement); the panel's width is measured in the host. It is
-  set on the window itself: a minimum width on the picture in SwiftUI fought the full-height
-  panel. The window's own minimum comes back when the editor closes.
+  that as the minimum while editing, the window's content can't be narrower than the photo's bar
+  and the panel need, and grows to that (`EditorPanelSlot.minimumWidth`, a minimum width on the
+  window's whole content, panel included, which `windowResizability(.contentMinSize)` follows).
+  It is needed, not only tidier: a window too narrow for the full-height panel crashed AppKit the
+  same way. The photo's bar's room comes from off-screen stand-ins as the editor opens
+  (`EditorPhotoBarProbe`): Revert, the switch at the extra-large size (a little wider than the bar
+  draws it, so the room errs on the generous side) and where the window's own buttons end, with the
+  system spacing twice before Revert and once after, mirrored so the switch stays centred. Not the
+  bar's own items: in a narrow window they start in the overflow menu, where they can't be measured,
+  and the room the bar gives them changes with the window. The panel's width is its widest while
+  the editor is open, so a squeezed panel can't lower the minimum and move the window again.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.
 - Adjust's sliders: `EditAdjustment.dial` are Photos' iPhone/iPad sliders (the dial). The Mac adds
