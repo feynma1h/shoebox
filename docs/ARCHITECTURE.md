@@ -295,18 +295,23 @@ queues (`DriveIO`), never on the main actor or the Swift cooperative pool.
   hugging its title), so Revert is a separate item. Buttons that draw their own glass (Revert,
   Done) hide the bar's glass behind them (`.sharedBackgroundVisibility(.hidden)`), or two
   outlines show.
-  As in Photos for Mac, which grows its window when its editor opens (750 to 820 pt, checked on
-  screen) and keeps that as the minimum while editing, the editor's window is at least
-  `Metrics.Editor.Window.minWidth` (980 pt: wider than Photos' because Revert sits beside the
-  centred switch, about 690 pt for the photo's side of the bar plus the 270 pt panel). The host
-  grows the window to it, to the right so the viewer's photo stays put for the opening move, and
-  only then lets the panel show and sets the minimum on the window's whole content: shown in a
+  As in Photos for Mac, which grows its window when its editor opens and keeps that as the
+  minimum while editing, the window grows to what the editor needs before its panel may show, and
+  only then does the window's whole content get that minimum (`EditorPanelHost.fit`): shown in a
   narrower window, the panel and the window growing to fit it went round AppKit's layout without
-  end (100% CPU, then a crash). When the editor closes (`EditorPanelSlot.editorWillClose`, in the
-  frame the viewer takes over) the window gets back the width it had, as Photos' does, so the
-  viewer shows the photo exactly where the closing move left it. An earlier attempt measured the
-  bar's items instead: in a narrow window they start in the overflow menu, and they move with the
-  window, which fed back into the minimum.
+  end (100% CPU, then a crash). What it needs is the photo's side of the bar plus the panel. The
+  photo's side comes from off-screen stand-ins as the editor opens (`EditorPhotoBarProbe`): Revert,
+  the switch at the extra-large size (a little wider than the bar draws it, so the room errs on the
+  generous side) and where the window's own buttons end, with the system spacing twice before
+  Revert and once after, mirrored so the switch stays centred. Not the bar's own items: in a narrow
+  window they start in the overflow menu, and they move with the window. The panel's width is
+  measured once it shows and kept for the next editor, so the first time the window grows twice
+  (for the photo's side, then the panel), outside any layout. A window that can't grow that far
+  (against the screen's edge) keeps the panel back. The window grows to the right, so the viewer's
+  photo stays put for the opening move; when the editor closes (`EditorPanelSlot.editorWillClose`,
+  in the frame the viewer takes over) it gets back the width it had, as Photos' does, so the viewer
+  shows the photo exactly where the closing move left it. About 983 pt here, against Photos' 820:
+  Revert sits beside the centred switch.
 - Holding M shows the original (`editorHoldToShowOriginal`, which takes keyboard focus when the
   editor opens), as the press-and-hold on the picture does.
 - Adjust's sliders: `EditAdjustment.dial` are Photos' iPhone/iPad sliders (the dial). The Mac adds
