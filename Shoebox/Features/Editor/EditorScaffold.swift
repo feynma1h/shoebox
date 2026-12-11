@@ -14,8 +14,6 @@ import SwiftUI
 ///   is in the toolbar over the picture.
 struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View, Modes: View>: View {
     let isRegular: Bool
-    /// The Mac's mode names, for the room its part of the toolbar needs (`EditorPhotoBarProbe`).
-    var modeTitles: [String] = []
     /// The Crop page (grey); plain again while a crop handle is dragged.
     let cropping: Bool
     @ViewBuilder var picture: Picture
@@ -57,14 +55,9 @@ struct EditorScaffold<Picture: View, Panel: View, Column: View, Bottom: View, Mo
     }
 
     #if os(macOS)
-    @Environment(\.editorPanelSlot) private var panelSlot
-
     private var regular: some View {
         pictureAndBottom
             .background(page.ignoresSafeArea())
-            .background {
-                EditorPhotoBarProbe(modeTitles: modeTitles) { panelSlot?.needPicture(width: $0) }
-            }
     }
     #else
     private var regular: some View {
@@ -96,25 +89,14 @@ final class EditorPanelSlot {
     var isPresented = false
     /// The open editor's panel, toolbar included; nil while no editor is open.
     fileprivate var content: (() -> AnyView)?
-    /// The panel's widest while the editor is open (the inspector keeps its own width until a
-    /// narrow window squeezes it, which mustn't lower the window's minimum and move it again).
-    fileprivate var width: CGFloat = 0
-    /// The narrowest the picture's side can be with its part of the toolbar out of the overflow
-    /// menu (`EditorPhotoBarProbe`).
-    fileprivate var pictureWidth: CGFloat = 0
-
-    fileprivate func needPicture(width: CGFloat) {
-        if width > pictureWidth { pictureWidth = width }
-    }
-
-    /// As Photos for Mac does while editing (it grows its window from 750 to 820 pt when its
-    /// editor opens): the window's content can't be narrower than the picture's side and the
-    /// panel need. A panel squeezed by a window too narrow for it also sent AppKit round its
-    /// constraint passes for good. nil while no editor is open.
-    fileprivate var minimumWidth: CGFloat? {
-        guard content != nil, pictureWidth > 0, width > 0 else { return nil }
-        return pictureWidth + width
-    }
+    /// The window is at least the editor's minimum width (`Metrics.Editor.Window`). The panel waits
+    /// for it: shown in a narrower window, the panel and the window growing to fit it sent AppKit
+    /// round its constraint passes for good.
+    fileprivate var isWideEnough = false
+    #if os(macOS)
+    /// The window the host is in.
+    @ObservationIgnored fileprivate weak var window: NSWindow?
+    #endif
 }
 
 extension EnvironmentValues {
@@ -141,15 +123,40 @@ extension View {
 private struct EditorPanelHost: ViewModifier {
     @State private var slot = EditorPanelSlot()
 
+    /// As Photos for Mac does when its editor opens: the window grows (to the right, so the
+    /// viewer's photo stays where it was for the editor's opening move) to the editor's minimum,
+    /// then the panel may show.
+    private func widen() {
+        let slot = slot
+        // After this layout pass.
+        Task { @MainActor in
+            if let window = slot.window, let content = window.contentView {
+                let shortfall = Metrics.Editor.Window.minWidth - content.bounds.width
+                if shortfall > 0 {
+                    var frame = window.frame
+                    frame.size.width += shortfall
+                    window.setFrame(frame, display: true)
+                }
+            }
+            slot.isWideEnough = true
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .environment(\.editorPanelSlot, slot)
-            .inspector(isPresented: Bindable(slot).isPresented) {
+            .inspector(isPresented: Binding(get: { slot.isPresented && slot.isWideEnough },
+                                            set: { slot.isPresented = $0 })) {
                 EditorPanelContent(slot: slot)
             }
-            // On the window's whole content, panel included: the window keeps to its content's
-            // minimum size (`windowResizability(.contentMinSize)`) and grows to it.
-            .frame(minWidth: slot.minimumWidth)
+            // While editing, on the window's whole content, panel included (the window keeps to its
+            // content's minimum size). Only once the window is that wide, so it never has to grow
+            // in the middle of a layout.
+            .frame(minWidth: slot.content != nil && slot.isWideEnough ? Metrics.Editor.Window.minWidth : nil)
+            .background { EditorWindowReader { slot.window = $0 } }
+            .onChange(of: slot.content != nil) { _, isEditing in
+                if isEditing { widen() } else { slot.isWideEnough = false }
+            }
     }
 }
 
@@ -164,9 +171,6 @@ private struct EditorPanelContent: View {
             content()
                 // As the scaffold's own controls.
                 .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
-                    if width > slot.width { slot.width = width }
-                }
         } else {
             // Never empty: an empty inspector sent AppKit round its constraint passes for good.
             Color.clear
@@ -185,78 +189,27 @@ private struct EditorPanelProvider<Refresh: Equatable>: ViewModifier {
             .onDisappear {
                 slot?.content = nil
                 slot?.isPresented = false
-                slot?.width = 0
-                slot?.pictureWidth = 0
             }
     }
 }
 
-/// What the photo's part of the Mac toolbar needs, worked out as the editor opens from off-screen
-/// stand-ins rather than the bar's own items: in a narrow window those start in the overflow
-/// menu, where they can't be measured until the window has grown, and the room they're given
-/// changes with the window, which would feed back into the window's minimum. Revert at the leading
-/// edge after the window's buttons, with the system spacing twice before it (as the bar places it)
-/// and once after, mirrored on the other side so the mode switch can stay centred between them.
-private struct EditorPhotoBarProbe: View {
-    let modeTitles: [String]
-    let report: (CGFloat) -> Void
-
-    @State private var revert: CGFloat = 0
-    @State private var modes: CGFloat = 0
-    @State private var windowButtons: CGFloat = 0
-
-    var body: some View {
-        ZStack {
-            EditorRevertButton {}
-                .fixedSize()
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { revert = $0 }
-            // At the extra-large size: a little wider than the bar draws it (it sizes its own
-            // segments), so the room errs on the generous side, never into the overflow menu.
-            Picker("Mode", selection: .constant(0)) {
-                ForEach(modeTitles.indices, id: \.self) { Text(modeTitles[$0]).tag($0) }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .controlSize(.extraLarge)
-            .fixedSize()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { modes = $0 }
-            EditorWindowButtonsEdge { windowButtons = $0 }
-        }
-        // Unseen, but still made: a hidden view's AppKit view never joins the window.
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .onChange(of: [revert, modes, windowButtons], initial: true) {
-            guard revert > 0, modes > 0, windowButtons > 0 else { return }
-            let spacing = ViewSpacing().distance(to: ViewSpacing(), along: .horizontal)
-            // Twice the spacing before Revert, once after it.
-            let leading = windowButtons + 2 * spacing + revert + spacing
-            report(2 * leading + modes)
-        }
-    }
-}
-
-/// Where the window's close, minimise and zoom buttons end, from the window's leading edge.
-private struct EditorWindowButtonsEdge: NSViewRepresentable {
-    let report: (CGFloat) -> Void
+/// The window a view is in, once it is in one. Only reads it.
+private struct EditorWindowReader: NSViewRepresentable {
+    let report: (NSWindow?) -> Void
 
     func makeNSView(context: Context) -> Reader { Reader() }
 
     func updateNSView(_ view: Reader, context: Context) {
         view.report = report
+        report(view.window)
     }
 
-    /// Reads the window once it is in one; never changes it.
     final class Reader: NSView {
-        var report: ((CGFloat) -> Void)?
+        var report: ((NSWindow?) -> Void)?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            // After this layout pass, once the window has its title bar.
-            Task { @MainActor [weak self] in
-                guard let self, let zoom = window?.standardWindowButton(.zoomButton), let bar = zoom.superview else { return }
-                report?(bar.convert(zoom.frame, to: nil).maxX)
-            }
+            report?(window)
         }
     }
 }
